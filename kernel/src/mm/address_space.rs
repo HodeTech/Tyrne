@@ -798,6 +798,31 @@ mod tests {
     }
 
     #[test]
+    fn committed_mismatch_uses_full_scope_and_preserves_leaf_result() {
+        let mmu = FakeMmu::new();
+        let mut target = fake_inner(&mmu, frame(0x4000));
+        let wrong = frame(0x8000);
+        let va = VirtAddr(0x1000);
+        let page = frame(0x2000);
+        let flags = MappingFlags::USER;
+        let mut frames = VecFrameProvider::default();
+        let installed = mmu.map(&mut target, va, page, flags, &mut frames).unwrap();
+        // Simulate a disagreement after commit. The conservative full
+        // recovery is also responsible for the original obligation.
+        installed.ignore();
+        super::flush_after_mutation(&mmu, &target, tyrne_hal::MapperFlush::new(va, wrong));
+        assert_eq!(mmu.tlb_all_count(), 1);
+        assert_eq!(mmu.translate(&target, va), Ok((page, flags)));
+        let (removed, actual) = mmu.unmap(&mut target, va).unwrap();
+        removed.ignore();
+        super::flush_after_mutation(&mmu, &target, tyrne_hal::MapperFlush::new(va, wrong));
+        assert_eq!(actual, page);
+        assert_eq!(mmu.translate(&target, va), Err(MmuError::NotMapped));
+        assert!(mmu.tlb_address_invalidations().is_empty());
+        assert_eq!(mmu.tlb_all_count(), 2);
+    }
+
+    #[test]
     fn isolated_same_root_reuse_and_partial_batches() {
         for full in [false, true] {
             let mmu = if full {

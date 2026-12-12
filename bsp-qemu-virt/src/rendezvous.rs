@@ -109,7 +109,12 @@ pub(crate) fn release(word: &AtomicU32, mut within: impl FnMut() -> bool) -> u32
             Err(_) => break,
         }
     }
-    0
+    // A peer can abort in the final budget check. Preserve its cause.
+    if word.load(Acquire) == ABORTED {
+        ABORTED
+    } else {
+        0
+    }
 }
 
 #[cfg(test)]
@@ -176,6 +181,14 @@ mod tests {
         handoff.store(ABORTED, Release);
         assert_eq!(release(&handoff, || true), ABORTED);
         assert_eq!(handoff.load(Acquire), ABORTED);
+        let cutoff = AtomicU32::new(0);
+        assert_eq!(
+            release(&cutoff, || {
+                cutoff.store(ABORTED, Release);
+                false
+            }),
+            ABORTED
+        );
         let aborted = AtomicU32::new(0);
         assert_eq!(
             release(&aborted, || {

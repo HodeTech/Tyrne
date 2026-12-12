@@ -316,14 +316,14 @@ impl QemuVirtMmu {
     }
 
     fn editable(
-        &self,
-        space: &QemuVirtAddressSpace,
+        self,
+        space: QemuVirtAddressSpace,
         va: VirtAddr,
         mapping: Option<(PhysFrame, MappingFlags)>,
     ) -> bool {
         #[cfg(feature = "memory-check")]
         if space.generation != 0 || self.permit.is_some() {
-            return self.permit.is_some_and(|p| p.edit(space, va, mapping));
+            return self.permit.is_some_and(|p| p.edit(&space, va, mapping));
         }
         let _ = (self, va, mapping);
         boot_editable(space.root)
@@ -373,11 +373,11 @@ unsafe impl Mmu for QemuVirtMmu {
     }
 
     fn activate(&self, as_: &Self::AddressSpace) {
-        crate::primary::require_primary();
         #[cfg(feature = "memory-check")]
         if as_.generation != 0 || self.permit.is_some() {
             switch_failure();
         }
+        crate::primary::require_primary();
         switch_low(Some(as_));
     }
 
@@ -411,7 +411,7 @@ unsafe impl Mmu for QemuVirtMmu {
             return Err(MmuError::InvalidFlags);
         }
 
-        if !self.editable(as_, va, Some((pa, flags))) || bootstrap_table(pa) {
+        if !self.editable(*as_, va, Some((pa, flags))) || bootstrap_table(pa) {
             return Err(MmuError::ProtectedTable);
         }
 
@@ -452,7 +452,7 @@ unsafe impl Mmu for QemuVirtMmu {
         if !ttbr0_contains(va) {
             return Err(MmuError::AddressOutOfRange);
         }
-        if !self.editable(as_, va, None) {
+        if !self.editable(*as_, va, None) {
             return Err(MmuError::ProtectedTable);
         }
         // SAFETY: same argument as `map`, but on the unmap path: walk
@@ -652,6 +652,9 @@ const fn va_index(va: VirtAddr, shift: u32) -> usize {
 ///   descriptors at every populated slot reached by this walk).
 /// - The frames at every level reachable from `root` must be exclusively
 ///   owned by this address space for the duration of the call.
+///   Exclude competing edits and software readers through unpublished
+///   boot ownership or the closed ADR-0054 grant. Never allocate a
+///   new path under an installed shared root.
 /// - `frames` must supply page-aligned frames the caller has the right
 ///   to plumb into `root`'s table chain.
 ///
@@ -747,7 +750,9 @@ unsafe fn walk_and_install_leaf(
 /// `parent_table` must be a valid table frame and `idx` must be less
 /// than [`ENTRIES_PER_TABLE`]. Any frame returned by `frames` must
 /// satisfy the [`FrameProvider`] contract and be accessible via the
-/// kernel direct map. Audit: UNSAFE-2026-0025.
+/// kernel direct map. Keep an immutable tree or a read lease on
+/// non-allocating reads. The allocating path requires sole unpublished
+/// ownership. Audit: UNSAFE-2026-0025.
 unsafe fn walk_or_alloc_table(
     parent_table: PhysFrame,
     idx: usize,

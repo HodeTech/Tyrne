@@ -517,6 +517,13 @@ impl MapperFlush {
 /// and synchronize completion before reopening or reclaiming storage.
 /// Root identity and a local flush alone cannot establish this.
 ///
+/// `Send + Sync` permits sharing the driver. It does not grant edit
+/// authority. Copies of a root identity can refer to the same storage.
+/// Serialize changes to each tree, including through every such alias.
+/// Exclude software readers during edits and retain the tree across
+/// activation and the full walk. An implementation must enforce these
+/// requirements internally or through its construction invariants.
+///
 /// Numeric frame values describe mappings. Callers that dereference a frame
 /// separately prove the backing and access are valid. Host fakes may model
 /// identities, leaf changes and invalidation without accessing backing memory

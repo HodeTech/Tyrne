@@ -195,10 +195,11 @@ pub(super) fn exercise() {
         round(&here, LEAVE);
     }
     round(&here, INSPECT);
+    round(&here, WRITE);
     if members() > 1 {
+        // No intervening command may hide a premature copy report.
         round(&here, COPY);
     }
-    round(&here, WRITE);
     // Keep TTBR0 installed through both same-PA permission reduction
     // and replacement by a different PA at the same low VA.
     first.remove(store);

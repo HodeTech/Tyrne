@@ -82,8 +82,9 @@ fn wait(here: &Local, ready: impl Fn() -> bool) {
     while within() {
         stop_check();
         if ready() {
+            let in_time = within();
             stop_check();
-            require(within());
+            require(in_time);
             return;
         }
         core::hint::spin_loop();

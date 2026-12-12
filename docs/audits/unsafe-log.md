@@ -202,6 +202,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, commit 2a4af80): Primary access.** `primary.rs::Owned::claim` checks table slot identity, then borrows the primary cell under its local witness. A saved raw address alone cannot exclude a conflicting borrower.
 
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Private controller storage.** CPU 0 initializes the management cell before setup. Only CPU 0 publishes and checks the inert stale identity on its masked run stack before enabling IRQs. Peers use atomic registration fields. Concurrent access to the primary cell would violate its ownership proof.
+
 ### UNSAFE-2026-0011 — `unsafe impl Sync for TaskStack`
 
 - **Introduced:** 2026-04-21, T-004 / A5 BSP bootstrap.
@@ -654,6 +656,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Sealed owner activation.** mmu::activate_run checks the RunRoot owner against Local. Only the admitted CPU may switch to its frozen root or the idle regime with interrupts masked. The high regime and per-owner stack survive the empty L0 interval. Reusing a peer root or trusting cached identity could cross task authority. Every returning IRQ, including an unacknowledged IRQ, validates the interrupted regime.
 
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Live and retired roots.** The sole TTBR0 switch sequence retains its empty-root interval. A checked member may install the isolated generation through its exact lease. On detach the same path must verify the empty root. Generic and pinned activation reject tagged roots. PA equality cannot restore an expired identity.
+
 ### UNSAFE-2026-0024 — `TLBI VAE1` / `TLBI VMALLE1` asm + barriers in `QemuVirtMmu::invalidate_tlb_*`
 
 - **Introduced:** 2026-05-08, [T-016 — MMU activation](../analysis/tasks/phase-b/T-016-mmu-activation.md) Stage 3 (`bsp-qemu-virt/src/mmu.rs` skeleton).
@@ -692,6 +696,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 - **Reviewed by:** implementing agent, following `b2step7_r2_code` and `b2step7_r2_security`. Independent second security reviewer required before merge.
 
 **Review recording (2026-12-12, PR #50):** Independent approvals for the local invalidation and VAE1 encoding amendments in this entry are recorded by [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`. These are scoped agent verdicts.
+
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Scope of invalidation.** Ordinary VAE1 and VMALLE1 remain local, including unrelated switches. Only the isolated writer under 0047 uses VMALLE1IS with more than one member. Both the address and full paths issue the full sequence and collect all acknowledgements. A local flush cannot discharge an ignored shared token.
 
 ### UNSAFE-2026-0025 — `QemuVirtMmu::map` / `unmap` page-table descriptor writes
 
@@ -753,6 +759,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, commit 2a4af80): Frozen tables.** `mmu.rs::map` and `unmap` reject protected roots and post-seal edits for every instance. Instance-local gates would miss a fresh driver.
 
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Shared walk exclusion.** Only the closed controller edits isolated leaves. No competing software walk or change during mutation. Fresh paths are constructed off-CPU from 0049 backing. Read leases cover complete immutable walks. Hardware AF and dirty updates remain disabled. Copying the address-space value cannot establish exclusion.
+
 ### UNSAFE-2026-0026 — PMM frame-zeroing via `core::ptr::write_bytes` in `Pmm::alloc_frame`
 
 - **Introduced:** 2026-05-10, [T-017 — Physical Memory Manager](../analysis/tasks/phase-b/T-017-physical-memory-manager.md) commit 2 (`kernel/src/mm/pmm.rs`'s `alloc_frame` body). New entry rather than an Amendment of UNSAFE-2026-0001 per the [ADR-0035 §Dependency chain step 5](../decisions/0035-physical-memory-manager.md#dependency-chain) adjudication-deferred verdict — UNSAFE-2026-0001's original scope ("`Pl011Uart::new(PL011_UART_BASE)` — wraps the MMIO base of the QEMU virt PL011 in the BSP's concrete `Console` type") is semantically distant from PMM frame-zeroing (writing 4 KiB of zeros to a PA derived from a freshly-allocated frame). The two operations share the surface-level shape "kernel-static / identity-mapped raw-pointer access" but differ on what they touch (typed MMIO base wrapper vs. RAM zero-fill), what they prove ownership through (well-known QEMU virt PL011 MMIO base address vs. just-set bitmap bit), and what their failure mode is (MMIO write to a wrong base = silent firmware confusion vs. RAM write to a wrong PA = bitmap-or-extent corruption). The honest record is a fresh entry with its own Operation / Invariants / Rejected-alternatives shape.
@@ -798,6 +806,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
 **Amendment (2026-12-12, commit 2a4af80): Loader lifetime.** `main.rs::kernel_main_high` and `perf_bench.rs::run` release the exclusive PMM transaction after commit or rollback. A failed load parks before publication. Blindly freeing reachable intermediates could expose reused memory.
+
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Physical reuse.** The primary checks every newly allocated word before use and seeds only private unmapped data. The 0049 inventory returns each allocation under separate bounded PMM access after the final lease and sweep. A matching allocation count alone cannot justify reuse.
 
 ### UNSAFE-2026-0027 — task-loader frame byte-copy via `core::ptr::copy_nonoverlapping` in `task_loader::load_image`
 
@@ -987,6 +997,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Pinned caller.** preempt::syscall requires the generation-bearing binding, unique table slot and actual owner root. The exclusive table guard, unchanged mappings and retained physical leaves cover the entire call. A missing table or window selects private empty authority. A guard conflict or a different nonempty window is terminal. An unchecked pointer would not enforce exclusivity.
 
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Pinned copy backing.** The admitted peer retains the isolated data page across both passes and the final eight-byte read. Neither admission closure nor a fresh lookup can revoke it. The masked writer waits for the exact report. No shared copy to user is permitted.
+
 ### UNSAFE-2026-0031 — boot-time high-half migration trampoline + `TTBR0_EL1` free
 
 - **Introduced:** 2026-05-30, [T-022 — high-half kernel mapping](../analysis/tasks/phase-b/T-022-high-half-kernel-mapping.md) / [ADR-0033](../decisions/0033-kernel-high-half-migration.md). The boot-time migration that moves the running kernel from the low identity (`TTBR0_EL1`) to the high half (`TTBR1_EL1`), freeing `TTBR0_EL1` for per-task userspace.
@@ -1131,6 +1143,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Attribution (2026-12-12, T-083).** The initial implementation was 9f90c5d. The first review corrections were committed in cae5940. The final Busy cutoff recheck was added in cae5940.
 
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Allocator exclusion.** The controller uses separate nonblocking PMM transactions before edits or after completed retirement. No PMM reference survives any protocol wait. Holding the allocator across a rendezvous would enlarge the failure domain.
+
 ### UNSAFE-2026-0036 — QEMU secondary entry and terminal publication
 
 - **Introduced:** 2026-12-12, T-079.
@@ -1229,6 +1243,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Sealed boot grants.** CPU 0 alone prepares disjoint owner tables, actor roots and fixed IPC routes. No release precedes grant checks and verified interface mapping. Every executing owner acquires Execute before sending work or qualification probes. Partial preparation cannot admit any actor.
 
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Masked shared interval.** Execute precedes all memory operations. All owners use their own high stack with the high vector installed. Normal timer arming and user service require a separate conditional handoff. Observing a ready bit cannot substitute for that handoff.
+
 ### UNSAFE-2026-0042 — Complete asynchronous entry and return
 
 - **Introduced:** 2026-12-12, T-081.
@@ -1250,6 +1266,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, 02e4a64 and T-082 second review).** In `run.rs` the naked failure and panic tails put one constant in W4. In `run_vectors.s` the fault vector supplies a third constant. Mask all classes, bound the C1-verified affinity index and release-store only the cause to the owning static word before sticky failure. No cause comes from a user register. Formatted diagnostics could consume a corrupt stack or a stranded console lock. The stack verifier follows the three stackless tails and includes the silent peer sink alongside PL011 for indirect dispatch.
 
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): IRQ service.** A work IRQ can interrupt busy EL0 or the stackless idle boundary. It does not advance the timer or substitute for a completed queue operation. Same frame integrity and masked checks apply even on a no-switch path. A bare interrupt count cannot authorize dispatch.
+
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Stack and fault boundary.** The new masked call chain lies below the existing 832-byte reservation. No application exception may resume during a tree edit. Any probe fault takes the high stackless terminal tail. The stack bound includes indirect frame providers and the enlarged setup path.
 
 ### UNSAFE-2026-0043 — Retained preemptive banks
 
@@ -1287,6 +1305,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Terminal observer.** The stackless 0045 tail addresses only validated peers after setup. The new TYRNE_COMPLETE, TYRNE_REMOTE and TYRNE_BUSY words are owner-written atomics separate from TYRNE_STOPPED. A missing or late failure must never authorize success. A single idle snapshot cannot distinguish a sleeping receiver from permanent completion. The test-only proof words have no runtime interface.
 
 **Attribution (2026-12-12, T-083).** The initial implementation was 9f90c5d. The first review corrections were committed in cae5940. Read the preceding rejection criterion as a missing acknowledgement or late failure. Either prohibits success.
+
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Abort before stop.** Fault, panic and invariant tails unconditionally release-store Aborted before FAILED, including while the controller attempts release. A peer acquiring Aborted goes directly to its terminal acknowledgement. Another stop flag cannot safely resolve the handoff race.
 
 ### UNSAFE-2026-0045 — Directed work and stackless terminal SGIs
 
@@ -1332,6 +1352,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Reviewed by:** Implementing agent, independent verdicts recorded after source review.
 - **Status:** Active.
 
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Control ordering.** Private runs force the controller CAS against an already published abort or abort after real IPC completion. A disposable mismatch after committed leaf changes discharges both pending obligations through the full synchronizing driver. No production hook is present.
+
 ### UNSAFE-2026-0048 — Installed translation and permission observations
 
 - **Introduced:** 2026-12-12, T-084 under ADR-0054.
@@ -1341,6 +1363,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Rejected alternatives:** A software walk and the high alias both bypass the cached low translation. AT alone cannot qualify eviction of a primed load or store.
 - **Reviewed by:** Implementing agent, independent verdicts recorded after source review.
 - **Status:** Active.
+
+**Amendment (2026-12-12, commit 501bdfc and T-084 first review): Physical identity controls.** A disposable test maps the second tree’s unused, initialized replacement only in the first tree, with equal bytes and read-only permissions. No competing access or reuse follows. Require the user PAR identity check to fail even with the right data. Private stale activation checks the empty root at rejection.
 
 ### UNSAFE-2026-0049 — Isolated page inventory
 

@@ -1,5 +1,5 @@
-// Only in disposable exports. All probes retain the real scratch tree,
-// original pages and masked run stack until terminal acknowledgement.
+// Only in disposable exports. Fault probes retain their scratch pages
+// and masked run stack through terminal acknowledgement.
 #[unsafe(no_mangle)]
 static TYRNE_PRIVATE: [u8; 16] = *b"TYRNE_MEM_PROOF\0";
 #[unsafe(no_mangle)]
@@ -94,9 +94,11 @@ fn delay(here: &Local, op: u32, epoch: u32) {
         let start = count();
         if case() == 7 {
             // The real controller's ordinary deadline must fire first.
-            let mut within = budget(hz * 2);
-            while within() {
-                stop_check();
+            for _ in 0..2 {
+                let mut within = budget(hz);
+                while within() {
+                    stop_check();
+                }
             }
             fail();
         }
@@ -118,16 +120,92 @@ fn before_release(hz: u64) {
 }
 
 fn last_report(here: &Local) {
-    if here.id() != 1 || !matches!(case(), 8 | 9) {
-        return;
-    }
-    witness(0, case().into());
-    if case() == 8 {
+    if here.id() == 1 && case() == 8 {
+        witness(0, case().into());
         wait(here, || TYRNE_PROOF[2].load(Acquire) == 1);
+        fail()
     }
-    if case() == 9 {
-        wait(here, || TYRNE_HANDOFF.load(Acquire) == RELEASED);
+}
+
+pub(crate) fn after_release() {
+    if case() == 9 && Local::admitted().id() == 1 {
+        require(TYRNE_HANDOFF.load(Acquire) == RELEASED);
+        witness(0, case().into());
         witness(1, 1);
+        fail()
     }
-    fail()
+}
+
+fn stale(old: &Space) {
+    if case() == 10 {
+        require(installed(empty_root()) && ROOT.load(Acquire) == old.root.as_usize());
+        witness(0, case().into());
+        Driver::new().activate(old);
+        witness(1, 1);
+        fail()
+    }
+}
+
+fn closing(here: &Local, epoch: u32) {
+    if case() == 11 {
+        let op = OP.load(Acquire);
+        require(here.id() == 1 && !GATE.complete(epoch, members()));
+        require(GATE.holds(1, epoch) == (op != BEFORE));
+        require(installed(if matches!(op, BEFORE | AFTER) {
+            empty_root()
+        } else {
+            ROOT.load(Acquire)
+        }));
+        if op == COPY {
+            require(LOOKUPS.load(Acquire) == 2);
+        }
+        witness(0, case().into());
+        witness(1, epoch);
+        let start = count();
+        let duration = CPU.get(here).frequency_hz() / 5;
+        wait(here, || count().wrapping_sub(start) >= duration);
+        require(GATE.next(1) == Some(epoch) && !GATE.closed(epoch, members()));
+        witness(2, epoch);
+    }
+}
+
+// The second tree owns an unused, initialized page with identical data.
+// No aliasing mapping or incompatible access exists before permanent stop.
+static ALTERNATE: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) fn backing(root: PhysFrame, va: VirtAddr, pa: PhysFrame) -> PhysFrame {
+    if case() == 12
+        && GENERATION.load(Acquire) == 1
+        && ROOT.load(Acquire) == root.as_usize()
+        && va == VA
+        && DATA.load(Acquire) == 0xaabb_ccdd
+    {
+        let other = frame(ALTERNATE.load(Acquire));
+        require(other != pa && other.as_usize() != 0);
+        return other;
+    }
+    pa
+}
+
+pub(super) fn rejected() {
+    if case() == 10 && installed(empty_root()) {
+        witness(2, 1);
+    }
+}
+
+use tyrne_kernel::mm::address_space::WRONG_TARGET;
+
+fn mismatch(root: usize) {
+    if case() == 13 {
+        WRONG_TARGET.store(root, Release);
+    }
+}
+
+pub(super) fn recovery() {
+    if WRONG_TARGET.load(Acquire) != 0 {
+        witness(0, case().into());
+        let count = TYRNE_PROOF[1].load(Relaxed);
+        witness(1, count + 1);
+        witness(2, GATE.epoch());
+    }
 }
