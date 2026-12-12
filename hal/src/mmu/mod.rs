@@ -760,3 +760,32 @@ mod address_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod mapping_flags_tests {
+    use super::MappingFlags;
+
+    #[test]
+    fn mapping_flags_operations_preserve_known_and_unknown_bits() {
+        let unknown = MappingFlags::from_raw(1 << 31);
+        let user = MappingFlags::USER;
+        let write = MappingFlags::WRITE;
+        let all = user.union(write).union(unknown);
+
+        assert_eq!(all, user | write | unknown);
+        assert_eq!(all.intersection(user), user);
+        assert_eq!(all & unknown, unknown);
+        assert_eq!(all.difference(user), write | unknown);
+        assert!(all.contains(user | write | unknown));
+        assert!(!user.contains(write));
+        assert!(user.contains(MappingFlags::empty()));
+        assert!(!unknown.is_empty());
+        assert!(MappingFlags::default().is_empty());
+        assert!(MappingFlags::EMPTY.is_empty());
+
+        let mut combined = user;
+        combined |= unknown;
+        assert_eq!(combined.raw(), user.raw() | (1 << 31));
+        assert_eq!(MappingFlags::from_raw(combined.raw()), combined);
+    }
+}
