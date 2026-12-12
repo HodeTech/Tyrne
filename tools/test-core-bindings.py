@@ -98,6 +98,17 @@ pub static ROLLBACK_VERIFIED: core::sync::atomic::AtomicBool =
     assert_eq!(pmm.stats().free_frames, before_rollback);""")
             replace(main, "free + 4, pmm_stats", "free + 5, pmm_stats")
             replace(main, "four table frames retained", "four table frames and live leaf retained")
+    elif case == "table-identity":
+        anchor = "        let mut fallback;"
+        replace(svc, anchor, r"""        let foreign = crate::TABLE_A.borrow(here);
+""" + anchor)
+        replace(svc, ".claim(here, identity)", """.claim(here, {
+                    assert_ne!(identity, core::ptr::from_ref(&*foreign).cast_mut());
+                    core::ptr::from_ref(&*foreign).cast_mut()
+                })""")
+        replace(svc, "reject(Rejection::Table));", r"""{ tyrne_hal::Console::write_bytes(
+                    crate::CONSOLE.get(here), b"tyrne: private table conflict\n");
+                    reject(Rejection::Table) });""")
     elif case == "table-conflict":
         # Any early mutable IPC borrow would now panic. Signal the
         # precise failure arm, using the same named masked rejection park.
@@ -124,6 +135,17 @@ pub static ROLLBACK_VERIFIED: core::sync::atomic::AtomicBool =
                 "if console_write(HELLO_CONSOLE_CAP, GREETING).is_err() { loop { core::hint::spin_loop(); } }")
         replace(svc, "        SyscallEffect::Reschedule => {", r'''        SyscallEffect::Reschedule => {
             tyrne_hal::Console::write_bytes(crate::CONSOLE.get(&here), b"tyrne: private yield\n");''')
+        if case == "yield-identity":
+            replace(svc, "!= Some((expected.0, expected.1))",
+                    "!= Some((expected.0, tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE))")
+        elif case == "yield-root":
+            anchor = "                if res.is_err()"
+            replace(svc, anchor, "                crate::mmu::activate_empty();\n" + anchor)
+        if case in ("yield-root", "yield-identity"):
+            anchor = "                if res.is_err()"
+            replace(svc, anchor, r'''                tyrne_hal::Console::write_bytes(crate::CONSOLE.get(&here),
+                    b"tyrne: private resumed\n");
+''' + anchor)
         # B and A return to the FIFO one more time. These additions run
         # inside the existing exclusive cooperative switch blocks.
         for anchor in ['.expect("task A: ipc_send failed");', '.expect("task B: yield_now after reply failed");']:
@@ -145,7 +167,12 @@ def verify(log, trace, count, console, symbols, cpus, case):
             "invalid state reached a normal outcome")
     require(not any(marker in trace for marker in ("fault", "Abort", "Undefined Instruction")),
             "unexpected exception diagnostic")
-    if case in ("wrong-root", "table-conflict"):
+    if case in ("yield-identity", "yield-root"):
+        require(log.count(YIELD) == 1 and log.index(YIELD) < log.index("received IPC")
+                and events == [guest.SVC] and "panic" not in log
+                and "Exception return" not in trace.split(guest.SVC)[-1],
+                "yield did not switch away or returned to the rejected task")
+    elif case in ("wrong-root", "table-conflict", "table-identity"):
         marker = MISMATCH if case == "wrong-root" else CONFLICT
         require(log.count(marker) == 1 and "panic" not in log and events == [guest.SVC]
                 and guest.SVC + "\n...from EL0 to EL1" in trace
@@ -162,7 +189,7 @@ def verify(log, trace, count, console, symbols, cpus, case):
 def inspect(request, symbols, args, version):
     words = import_module("test-preempt").words
     cause = words(request, symbols, "TYRNE_SVC_REJECTION")
-    require(cause == [{"wrong-root": 3, "table-conflict": 4}.get(args.failure, 0)],
+    require(cause == [{"wrong-root": 3, "table-conflict": 4, "table-identity": 4, "yield-identity": 5, "yield-root": 3}.get(args.failure, 0)],
             f"unexpected cooperative SVC rejection {cause}")
 
 
@@ -175,7 +202,7 @@ def main():
         args.artifacts = args.artifacts.resolve()
         args.artifacts.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix="tyrne-binding-") as tmp:
-        for case in ("yield", "wrong-root", "table-conflict", "partial-load", "quarantine"):
+        for case in ("yield", "yield-identity", "yield-root", "wrong-root", "table-identity", "table-conflict", "partial-load", "quarantine"):
             tree = Path(tmp) / case
             tree.mkdir()
             extract_archive(archive, tree)
@@ -194,7 +221,7 @@ def main():
                 image = tree / f"userland/hello/hello.{profile}.bin"
                 print(case, profile, "EL0", hashlib.sha256(image.read_bytes()).hexdigest())
                 guest.run(argparse.Namespace(elf=elf, smp=1, debug_console=False, el2=False,
-                                             unimp=True, timeout=10, failure=case), verify, (MISMATCH, CONFLICT), inspect=inspect)
+                                             unimp=True, timeout=10, failure=case), verify, (MISMATCH, CONFLICT, "tyrne: private resumed"), inspect=inspect)
                 print("PASS", case, profile, flush=True)
 
 

@@ -204,6 +204,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, commit 501bdfc and T-084 first review): Private controller storage.** CPU 0 initializes the management cell before setup. Only CPU 0 publishes and checks the inert stale identity on its masked run stack before enabling IRQs. Peers use atomic registration fields. Concurrent access to the primary cell would violate its ownership proof.
 
+**Clarification (2026-12-12, PR 51): Retired implementation and live successor.** `1849b83` removed the original `StaticCell` implementation. This entry stays Active for the `Primary` and `Owned` implementations and access paths in `primary.rs` covered by its T-078 amendments. Those sites use checked affinity, initialization and borrow state.
+
 ### UNSAFE-2026-0011 — `unsafe impl Sync for TaskStack`
 
 - **Introduced:** 2026-04-21, T-004 / A5 BSP bootstrap.
@@ -260,6 +262,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
 **Amendment (2026-12-12, commit 2a4af80): Pinned scheduler pointer.** `primary.rs::PerCore::as_mut_ptr` checks the initialized primary bank for a conflicting borrow. Only pinned masked callers may form later momentary references. A RefMut spanning the transfer would prevent resumption.
+
+**Clarification (2026-12-12, PR 51): Retired helper and live successors.** `1849b83` retired `StaticCell::as_mut_ptr`. The entry stays Active for the checked raw `Owned::as_mut_ptr` and `PerCore::as_mut_ptr` handoffs. The bridge still owes exclusive short borrows and an initialized pinned slot that remains live through suspension.
 
 ### UNSAFE-2026-0014 — Scheduler free-function momentary `&mut` pattern
 
@@ -345,6 +349,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, commit 4c5f922): Caller preflight.** `ipc_send_and_yield` and `ipc_recv_and_yield` check the live registration before mutation. A check only on switch would miss immediate delivery and enqueue.
 
 **Amendment (2026-12-12, commit f6bbb84): Validated handoff.** `yield_now`, `ipc_recv_and_yield` and `run_dispatched` pass a copied pair to `main.rs::activation` before switching. A second raw scheduler access is unnecessary and the hook captures only a pinned witness.
+
+**Clarification (2026-12-12, PR 51): Live activation location.** `3b7d672` removed `activate_address_space_handle`. The live `main.rs::activation` closure verifies the selected task and address-space binding before installing a retained root. The raw-switch borrow obligations still apply at its callers.
 
 ### UNSAFE-2026-0015 — generic-timer system-register reads (`CNTPCT_EL0`, `CNTFRQ_EL0`)
 
@@ -551,6 +557,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, commit 69605fb and T-081 first review): Retire partial IRQ entry.** vectors.s retains synchronous entry and masked fatal handling. The old 192-byte frame and irq_entry are removed. Their reserved bytes and partial register set cannot support asynchronous return. The separate run path is recorded under 0042 and the old IRQ take obligation is exercised there.
 
+**Clarification (2026-12-12, PR 51): Mixed historical and live vector scope.** `69605fb` retired the old returning IRQ trampoline. This entry stays Active for the compatibility vector installation and fatal tails in `main.rs`, `vectors.s` and `exceptions.rs`. Complete run-mode IRQ entry and return use UNSAFE-2026-0042.
+
 ### UNSAFE-2026-0021 — EL1 virtual generic-timer compare-register writes
 
 - **Introduced:** 2026-04-28, [T-012 — Exception infrastructure and interrupt delivery](../analysis/tasks/phase-b/T-012-exception-and-irq-infrastructure.md). Lights up the IRQ-armed half of the [`Timer`](../../hal/src/timer.rs) trait the time-source half (T-009 / UNSAFE-2026-0015) left as `unimplemented!()`.
@@ -585,6 +593,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Timer and directed wake.** Only a timer IRQ may quiesce and rearm the local source. A completed work SGI leaves its current deadline intact. In the private masked-WFI proof a real first work EOI precedes local rearm. An aggregate timer or work count would not establish this order.
 
 **Clarification (2026-12-12, T-083).** The ordered first work EOI and no intervening timer checks were introduced in cae5940 after the original proof in 9f90c5d.
+
+**Clarification (2026-12-12, PR 51): Live timer operation.** The old IRQ-side mask in `exceptions.rs::irq_entry` retired with the partial IRQ frame in `69605fb`. This entry stays Active for the local virtual timer register operations in `cpu.rs`, `gic.rs` and `run.rs`, under the owner validation in [ADR-0056](../decisions/0056-pinned-timer-handles.md).
 
 ### UNSAFE-2026-0022 — page-table descriptor writes in `mmu_bootstrap`
 
@@ -817,6 +827,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Attribution (2026-12-12, T-084).** The shared implementation dates to 501bdfc, the first review controls to 604360d and second review corrections to e363155.
 
+**Evidence limit (2026-12-12, PR 51):** Host Miri exercised the supported PMM fixtures. Its integer-to-pointer diagnostics identify paths where Stacked Borrows cannot track the original allocation provenance. Passing those runs establishes the exercised host behavior. The target direct-map mapping, lifetime and exclusive-ownership arguments remain source-audit obligations, with zero-fill and physical reuse exercised separately in QEMU.
+
 ### UNSAFE-2026-0027 — task-loader frame byte-copy via `core::ptr::copy_nonoverlapping` in `task_loader::load_image`
 
 - **Introduced:** 2026-05-14, [T-019 — Task loader](../analysis/tasks/phase-b/T-019-task-loader.md) commit 2 (`kernel/src/obj/task_loader.rs`'s `load_image` image-page loop body). New entry rather than an Amendment of [UNSAFE-2026-0026](#unsafe-2026-0026--pmm-frame-zeroing-via-coreptrwrite_bytes-in-pmmalloc_frame) per the [`justify-unsafe`](../../.agents/skills/justify-unsafe/SKILL.md) skill's audit-tag scoping discipline: UNSAFE-2026-0026's scope is *PMM-internal frame zero-fill* (4 KiB of zeros to a PA derived from a just-set bitmap bit), while UNSAFE-2026-0027's scope is *post-PMM kernel-orchestrated byte copy* (variable-length bytes from a `.rodata`-resident `&[u8]` to a PA derived from a fresh `pmm.alloc_frame()` value). The two operations share the surface-level shape "kernel writes into a PMM-allocated frame via raw pointer" but differ on the source (constant zeros vs caller-supplied slice), the operation primitive (`write_bytes` vs `copy_nonoverlapping`), the size (always `PAGE_SIZE` vs `0..=PAGE_SIZE`), and the ownership-proof chain (just-set bitmap bit vs `PhysFrame` value just returned by `alloc_frame`). Per [T-019 §Acceptance criteria][t-019-ac]'s `unsafe`-discipline bullet, the honest record is a fresh entry.
@@ -862,6 +874,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-05-15, T-019 commit 7 — review-round 4 follow-up): argument-preflight alignment check closes a preventable root-frame leak path.** PR #31 review-round 4 P2 observed that `load_image` did not validate `image_base_va` alignment in its argument preflight (row 1); an unaligned base surfaced from the first `cap_map` call inside the image-page loop as `MmuError::MisalignedAddress` → `LoadError::MapFailed`. By that point `cap_create_address_space` had already allocated the root L0 frame for the new AS, which then leaked via the v1 baseline rollback (the existing test `rolls_back_on_misaligned_image_base_va` *asserted* this leak with `pmm.stats().free_frames == pmm_before - 1`, accepting it as the documented v1 trade-off). Fix: row 1's argument preflight now checks `image_base_va.0.is_multiple_of(PAGE_SIZE)` and rejects with new variant `LoadError::MisalignedImageBaseVa(VirtAddr)` before any `cap_create_address_space` invocation — PMM byte-stable on rejection (no root-frame leak). This does not change the `copy_nonoverlapping` site itself but eliminates an internal-API-misuse path that consumed a frame per call. The renamed test `rejects_misaligned_image_base_va_with_pmm_byte_stable` now asserts `pmm.stats().free_frames == pmm_before`. `LoadError` taxonomy grows 9 → 10 variants; the exhaustiveness regression test (`load_error_variants_pattern_match_exhaustively`) is updated and would compile-fail if the new variant is silently removed. Two follow-up doc fixes also landed in the same commit (review-round 4 P3): (a) `accepts_image_disjoint_from_pmm_extent` test switched from a heap-allocated `Vec` to a `.rodata`-resident `static [u8; 8]` so disjointness from the PMM extent is structurally guaranteed (the previous silent `if {...} return` skip path is replaced with a hard premise `assert!`); (b) the `LoadError::FrameBudgetExceeded` variant doc-comment was refreshed from "intermediate_budget = 6 is the safe upper bound" (stale since round 3 F1) to a reference to the exact `intermediate_frame_count(...)` helper.
 
 **Amendment (2026-05-31, T-025 / [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md) — a new read-only caller, `QemuVirtMmu::translate`, reuses this walker).** ADR-0038 adds `Mmu::translate` (the realised [ADR-0009](../decisions/0009-mmu-trait.md) walk query) for the syscall copy-user path (gate #1). The aarch64 impl ([`bsp-qemu-virt/src/mmu.rs`](../../bsp-qemu-virt/src/mmu.rs)) reuses **this entry's** `walk_or_alloc_table` in its read-only mode (`unmap = true` + `NullFrameProvider`) for the L0→L2 descent, then a single `core::ptr::read_volatile` of the L3 leaf — **no descriptor is written and no frame is allocated**. The operation is strictly a *subset* of what this entry already audits: the same index-bounded (`< ENTRIES_PER_TABLE`) volatile reads through the high-half direct map (`phys_to_kernel_va`), minus every write; block / absent descriptors surface as `MmuError::BlockMapped` / `NotMapped` exactly as the existing unmap-path read does. The invariants this entry relies on (valid root, index bounds, high-half-direct-map reads) cover the read-only walk verbatim — **no new write site, no new invariant.** Host-tested via `FakeMmu::translate` + the `QemuVirtMmu` read-only walk; the kernel-side per-page copy that consumes it is audited under UNSAFE-2026-0030 (its 2026-05-31 Amendment). **AF filter (follow-on `d0e5a17`):** `QemuVirtMmu::translate` also rejects an L3 leaf whose Access Flag is clear (`AF = 0` → `MmuError::NotMapped`), since such a page would take an Access-Flag fault on a real access. This is a pure **read-only guard** — it tests a bit of the already-read L3 leaf descriptor and adds **no write site, no frame allocation, and no new invariant** (covered by this same read-only-walk amendment; called out here so a reader of the 3-line check finds its rationale).
+
+**Evidence limit (2026-12-12, PR 51):** Host Miri exercises loader tests with host backing. Integer-to-pointer warnings limit the aliasing and provenance conclusions of that evidence. Valid mapped destination, disjoint source and exclusive frame ownership on the target require the loader and BSP audit. The bare-metal BSP and disposable guest proof modules require target verification.
 
 [t-019-ac]: ../analysis/tasks/phase-b/T-019-task-loader.md#acceptance-criteria
 [UNSAFE-2026-0026]: #unsafe-2026-0026--pmm-frame-zeroing-via-coreptrwrite_bytes-in-pmmalloc_frame
@@ -934,6 +948,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
   **Review recording (2026-12-12, T-075).** Independent code and security reviewers approved the synchronous spill and its stack-lifetime contract. The [linked regression check](../../tools/check-svc-fp-state.py) at `619fcff` passed eight profile/feature variants. The [Step 12 security record](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step12.md) records both rounds, the approved review boundary through `77d8f3c` and the runtime evidence limits.
 
 **Amendment (2026-12-12, commit 2a4af80): Caller and return.** `syscall.rs::syscall_entry` revalidates task and installed root after yielding. Retaining a borrowed caller table across a switch would alias another dispatch.
+
+**Amendment (2026-12-12, PR 51): Compatibility origin proof and live scope.** `ad578a6` gated the compatibility SVC entry on all four saved DAIF bits under [ADR-0055](../decisions/0055-cooperative-interrupt-mask.md). `0040f23` removed the historical current-EL smoke caller. The live `vectors.s` lower-EL trampoline passes its initialized GPR frame to `syscall_entry`. The private [origin probe](../../tools/el0-boundary-proof.rs) issues SVC zero on the primary after vector installation and before scheduler dispatch, with a valid aligned SP_EL1. Its naked body preserves the incoming stack and the unique symbol lets the observer bind the exact exception PC. Safe Rust cannot issue the architectural trap. The [compatibility matrix](../../tools/test-el0-boundaries.py) checks current-EL origin, each missing saved mask and a nonzero immediate in independent guests. Run-mode SVC uses UNSAFE-2026-0044.
 
 ### UNSAFE-2026-0030 — validated copy-from/to-user byte move via `core::ptr::copy_nonoverlapping`
 
@@ -1366,6 +1382,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Attribution (2026-12-12, T-084).** The shared implementation dates to 501bdfc, the first review controls to 604360d and second review corrections to e363155.
 
+**Amendment (2026-12-12, source `ad578a6`, first recorded in `3ba273d`): Separate abort observation from initiation.** `run.rs::observed_stop` replaced `memory_stop`. A masked high-EL1 peer that acquires the sticky failure in `mmu/shared.rs` branches directly to `run_vectors.s::tyrne_run_stop` and relinquishes access without attributing the original fault to itself. The assembly terminal branch requires no return or access to the stack. The initiating failure uses the separate terminal publication path. The entry stays Active for the shared rendezvous and its stop behavior.
+
 ### UNSAFE-2026-0048 — Installed translation and permission observations
 
 - **Introduced:** 2026-12-12, T-084 under ADR-0054.
@@ -1434,3 +1452,20 @@ The following register supplements all 93 Phase C amendment headings on the [ori
 **Amendment (2026-12-12, commit ad578a6).** For 0020, 0029 and 0032 the lower trampoline now checks all saved DAIF bits with the already spilled x2 before calling Rust. The linked disassembly, positive returns and two missing-mask guests distinguish it from the current-EL rejection. For 0041, 0042, 0044 and 0047 an observer that acquires an abort branches to the masked assembly stop without publishing an initiating cause. Both before-release and after-release controls require exactly one initiator and both stopped owners. For 0045 the private setup probe uses the same configured source and target banks under masks before Execute. It cannot authorize a production send.
 
 [Startup controls](../../tools/test-startup-timer.py), [EL0 controls](../../tools/test-el0-boundaries.py), [linked frame check](../../tools/check-svc-fp-state.py), [scheduler](../../kernel/src/sched/mod.rs), [MMU](../../bsp-qemu-virt/src/mmu.rs), [isolated owner](../../bsp-qemu-virt/src/mmu/shared/owner.rs) and [control matrix](../analysis/reports/2026-12-12-phase-c-checklist.md).
+
+**Attribution clarification (2026-12-12, PR 51).** The two headings above cite source commits `3b7d672` and `ad578a6`. Both paragraphs and the preceding amendment register were recorded in `3ba273d`. Register rows label log-recording revisions. Where implementation and recording differ, subsequent amendments identify their roles explicitly.
+
+## PR 51 second corrective scope, 2026-12-12
+
+This amendment covers the source changes in the same commit as this section. It includes the symbol-export attributes, linked assembly and private guest Rust templates for this PR. It leaves the repository-wide standard unchanged. The new report will identify this commit after the object exists.
+
+| Existing entries | Verified boundary and reason for the operation |
+|---|---|
+| 0017, 0020, 0036 | Reset alone establishes masked EL1, stack and BSS before the physical Rust entry. The exported boot record and shared stack shift bind the secondary stub, linker and Rust layout. A Rust call alone cannot choose an initial SP or install the vector slots. |
+| 0011, 0014, 0029, 0032 | Only one cooperative user stack can be registered. The vector reserves the GPR frame at its exact top before spilling FP state. Check that address before the first Rust read and retain the stack across yield. Sealed execution and root identity still govern resumption. |
+| 0021, 0041 | The timer handle and bank are verified inside the IRQ guard. The primary compatibility path and each run bank deny EL0 access to timer and performance counters with privileged writes and readback. Unsupported PMU versions stop. |
+| 0030, 0033 | Both copy passes reject a frame outside the direct map before conversion. The SDK exit trap has an explicit nonreturning fallback if an invalid context unexpectedly resumes. |
+| 0042 through 0046 | The sole assembly callers own complete frames with no nested access. The IRQ handler checks timer status while the saved frame governs interrupted masks. Dedicated exports address static per-owner observations or linked flat bytes, never references passed between CPUs. |
+| 0024, 0047, 0049 | A single manager checks the root, generation and live inventory before driver detach, full completion and release. The PMM lock covers the allocator call only. Fresh-page reads and seeds occur after transfer of exclusive ownership, before publication. Expected allocation and release errors return through the guard. A generic reference cannot supply these hardware and ownership proofs. |
+
+The [entry checks](../../tools/docs_audit.py) cover both run declarations and the private EL1 declaration and call. The ordinary symbolic audit scans all proof templates. Neither check establishes the truth of an invariant. See the [isolated ownership decision](../decisions/0057-phase-c-isolated-owner.md).

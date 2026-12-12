@@ -225,18 +225,17 @@ def verify(log, trace, n, console, symbols, cpus, case):
     if case == "after":
         require(state["HANDOFF"] == [1], "released state survived application failure")
         successful(state, n)
-        remote["verify"](log, trace, n, console, symbols, cpus, "late")
-        return
+        return remote["verify"](log, trace, n, console, symbols, cpus, "late")
     if case in ("normal", "delay", "races", "mismatch"):
         require(state["HANDOFF"] == [2], "no transfer to applications")
         successful(state, n)
-        remote["verify"](log, trace, n, console, symbols, cpus, "normal")
+        busy = remote["verify"](log, trace, n, console, symbols, cpus, "normal")
         if case == "normal":
             for index in (0, 1, 2, 11, 12, 14, 15, 19):
                 changed = state["MEMORY"].copy()
                 changed[index] ^= 1
                 irq.reject(successful, dict(state, MEMORY=changed), n)
-        return
+        return busy
     initiator = int(case not in ("missing", "stale"))
     trap = case in ("break", "permission")
     causes = [0] * 4
@@ -274,6 +273,7 @@ def verify(log, trace, n, console, symbols, cpus, case):
     writes, pairs = remote["lifecycle"](trace, n, False)
     target = ((1 << n) - 1) ^ (1 << initiator)
     require(writes == ({(target << 16) | 2: 1} if target else {}) and not any(pairs), "unexpected SGI or IAR")
+    return 0
 
 
 def maintenance(dis):
@@ -316,15 +316,47 @@ def exercise(elf, n, console, case):
     args = argparse.Namespace(elf=elf, smp=n, debug_console=console, el2=False, unimp=True,
                               timeout=20, failure=case, races=[])
     def check(log, trace, count, enabled, symbols, cpus, failure):
-        verify(log, trace, count, enabled, symbols, cpus, failure)
-        args.busy = sum(symbols["final"]["BUSY"])
+        args.busy = verify(log, trace, count, enabled, symbols, cpus, failure)
+        if failure == "normal" and count > 1:
+            remote["busy_controls"](trace, count, symbols)
     guest.run(args, check, observed=observed, inspect=inspect, extra_trace=(*irq.GIC_EVENTS, "gic_dist_write"))
     print("PASS", elf.name, n, case, "busy deliveries", args.busy, flush=True)
     return args.busy
 
 
+def claim_bound(dis):
+    """Require the pinned LLVM lowering to have an acyclic 16-store claim."""
+    inside = False
+    body = {}
+    for line in dis.splitlines():
+        label = re.fullmatch(r"[0-9a-f]+ <(.*)>:", line)
+        if label:
+            inside = "17claim_boot_domain" in label[1] and "8isolated" in label[1]
+        elif inside and line.strip():
+            match = re.fullmatch(r"([0-9a-f]+):\s+(\S+)(.*)", line)
+            require(match is not None, "unknown linked claim instruction")
+            body[int(match[1], 16)] = match[2], match[3]
+    for op in ("ldxrb", "stxrb"):
+        require(sum(m == op for m, _ in body.values()) == 16, f"unexpected {op} count")
+    for pc, (op, args) in body.items():
+        if op in ("b", "cbnz", "cbz", "tbnz", "tbz") or op.startswith("b."):
+            target = re.search(r"(?:^|\s)0x([a-f0-9]+)\s+<", args)
+            require(target and int(target[1], 16) in body and int(target[1], 16) > pc,
+                    "back edge or escape in boot claim")
+        else:
+            require(op in ("adr", "adrp", "add", "stp", "ldp", "ldxrb", "stxrb", "cmp",
+                           "csel", "csetm", "tst", "clrex", "mov", "nop", "ret"),
+                    f"unrecognized boot claim instruction {op}")
+        require(op in ("b", "ret") or pc + 4 in body, "claim fallthrough outside checked code")
+    return next(pc for pc, (op, _) in body.items() if op == "stxrb")
+
+
 def check_image(dis, elf, console):
-    irq.check_frame(dis, preempt=True)
+    store = claim_bound(dis)
+    back_edge = re.sub(rf"^{store+4:x}:.*$", f"{store+4:x}: b 0x{store:x} <retry>", dis, flags=re.M)
+    irq.reject(claim_bound, back_edge)
+    print("PASS bounded exclusive claim", elf.name)
+    remote["check_remote_frame"](dis)
     maintenance(dis)
     irq.reject(maintenance, dis.replace("vmalle1is", "vmalle1"))
     irq.reject(maintenance, dis + "\n1234 <peer>:\n1234: tlbi vae1, x1")

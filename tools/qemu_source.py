@@ -11,13 +11,17 @@ def head_archive(root: Path) -> bytes:
         return subprocess.check_output(["git", *args], cwd=root)
 
     revision = git("rev-parse", "--verify", "HEAD").strip().decode()
+    tree = git("rev-parse", "--verify", revision + "^{tree}").strip().decode()
     # Include the working copy and index in the check. In particular, a
     # staged snapshot must never be presented as the committed revision.
     status = git("status", "--porcelain=v1", "--untracked-files=all",
                  "--ignore-submodules=none")
-    if status or revision != git("rev-parse", "--verify", "HEAD").strip().decode():
+    if status:
         raise ValueError("private guest tests require a clean HEAD\n" + os.fsdecode(status).rstrip())
-    tree = git("rev-parse", revision + "^{tree}").strip().decode()
+    # Status is relative to the current HEAD. Check the index against the
+    # captured tree before exporting that fixed commit.
+    if git("diff-index", "--cached", "--name-only", "-z", tree, "--"):
+        raise ValueError("private guest tests require a clean HEAD: index differs from captured tree")
     print(f"Source tree {tree} revision {revision}", flush=True)
     return git("archive", revision)
 

@@ -50,13 +50,22 @@ case "$PERF_SAMPLES" in
  partial) [[ "$count" -ne 1 ]] || exit 1 ;;
  replace) printf 'replacement ELF' > "$input" ;;
 esac
+if [[ "$PERF_GREETING" == before_ready ]]; then echo 'hello from userspace'; fi
+echo "tyrne: core 0 ready aff=0x0 target=0x0 pc=0xffffffff40081980 present=0x1 online=0x1"
 case "$PERF_GREETING" in
  on) printf 'hello from userspace\r\n' ;;
  mixed) if [[ "$count" -eq 1 ]]; then echo 'hello from userspace'; fi ;;
  double) printf 'hello from userspace\nhello from userspace\n' ;;
 esac
-echo "tyrne: core 0 ready aff=0x0 present=0x1 online=0x1"
+case "$PERF_SAMPLES" in
+ missing_exit|exit_after_completion) ;;
+ *) echo 'tyrne: userspace task exited' ;;
+esac
+if [[ "$PERF_SAMPLES" == duplicate_exit ]]; then echo 'tyrne: userspace task exited'; fi
+if [[ "$PERF_GREETING" == after_exit ]]; then echo 'hello from userspace'; fi
 echo "tyrne: all tasks complete"
+if [[ "$PERF_SAMPLES" == exit_after_completion ]]; then echo 'tyrne: userspace task exited'; fi
+if [[ "$PERF_GREETING" == after_completion ]]; then echo 'hello from userspace'; fi
 case "$PERF_SAMPLES" in
  extra) echo "tyrne: core 1 ready aff=0x1 present=0x3 online=0x3" ;;
  duplicate) echo "tyrne: boot-to-end elapsed = 1000 ns" ;;
@@ -190,19 +199,42 @@ esac
         # Simulate an observer descheduled until after both exit and timeout.
         import qemu_deadline
         from unittest.mock import patch
-        with patch.object(qemu_deadline.subprocess, "Popen") as popen:
+        with patch.object(qemu_deadline.subprocess, "Popen") as popen, \
+                patch.object(qemu_deadline.os, "killpg") as killpg:
             child = popen.return_value
             child.wait.side_effect = subprocess.TimeoutExpired("fixture", 1)
             child.poll.return_value = 0
             with self.assertRaisesRegex(SystemExit, "premature QEMU exit"):
                 qemu_deadline.observe(["fixture"], 1, None)
-            child.terminate.assert_not_called()
+            killpg.assert_not_called()
+
+    def test_zero_exit_racing_term_requires_qemu_acknowledgment(self):
+        import qemu_deadline
+        from unittest.mock import patch
+        with tempfile.TemporaryFile() as trace, \
+                patch.object(qemu_deadline.subprocess, "Popen") as popen, \
+                patch.object(qemu_deadline.os, "killpg") as killpg:
+            child = popen.return_value
+            child.wait.side_effect = [subprocess.TimeoutExpired("fixture", 1), 0, 0]
+            child.poll.return_value = None
+            with self.assertRaisesRegex(SystemExit, "without acknowledging TERM"):
+                qemu_deadline.observe(["fixture"], 1, trace)
+            killpg.assert_called_once()
 
     def test_invalid_samples_never_count(self):
-        for sample in ("extra", "duplicate", "panic", "malformed", "zero_time", "failed", "early"):
+        for sample in ("extra", "duplicate", "panic", "malformed", "zero_time", "failed", "early",
+                       "missing_exit", "duplicate_exit", "exit_after_completion"):
             with self.subTest(sample=sample):
                 self.env["PERF_SAMPLES"] = sample
                 run = self.run_harness(1)
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn("zero valid samples", run.stderr)
+
+    def test_misordered_greeting_never_counts(self):
+        for greeting in ("before_ready", "after_exit", "after_completion"):
+            with self.subTest(greeting=greeting):
+                self.env["PERF_GREETING"] = greeting
+                run = self.run_harness(1, "--require-all", "--debug-console")
                 self.assertEqual(run.returncode, 1, run.stdout)
                 self.assertIn("zero valid samples", run.stderr)
 

@@ -117,3 +117,27 @@ fn only_the_originating_deadline_records_a_new_failure() {
     assert_eq!(gate.acquire(&failure, || false), Decision::Observed);
     assert_eq!(gate.acquire(&failure, || true), Decision::Observed);
 }
+
+#[test]
+fn racing_setup_deadlines_share_one_diagnostic() {
+    let gate = Gate::new();
+    let failed = AtomicU32::new(0);
+    let start = std::sync::Barrier::new(2);
+    let expire = || {
+        start.wait();
+        false
+    };
+    let (primary, peer) = std::thread::scope(|threads| {
+        let other = threads.spawn(|| gate.acquire(&failed, expire));
+        (
+            gate.decide(2, &failed, expire, || {}),
+            other.join().unwrap(),
+        )
+    });
+    assert!(matches!(
+        (primary, peer),
+        (Decision::Expired, Decision::Observed) | (Decision::Observed, Decision::Expired)
+    ));
+    assert_eq!(failed.load(Acquire), 1);
+    assert!(!gate.committed_execute());
+}

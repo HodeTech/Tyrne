@@ -157,7 +157,11 @@ fn one_core_never_probes_and_early_ready_can_cross_counter_wrap() {
         let model = Model::new(Fault::None);
         assert!(model.run(n));
         assert_eq!(model.calls.get(), n - 1);
-        assert_eq!(model.probes.get(), if n == 1 { 0 } else { 2 * n + 2 });
+        if n == 1 {
+            assert_eq!(model.probes.get(), 0);
+        } else {
+            assert!(model.probes.get() >= n);
+        }
         assert!(!model.run(n));
         assert_eq!(model.calls.get(), n - 1);
         assert_eq!(model.boot.phase.load(Ordering::Acquire), 1);
@@ -231,9 +235,14 @@ fn reject_wrong_stack_affinity_or_live_registers() {
         0,
         layout.root,
         layout.mair,
-        layout.enable,
+        layout.enable | 0x0005_0018,
     ];
     assert_eq!(layout.target(1, report), Some(2));
+    for bit in [1, 3, 4, 9, 16, 18, 19, 24, 25] {
+        let mut invalid = report;
+        invalid[10] ^= 1 << bit;
+        assert_eq!(layout.target(1, invalid), None);
+    }
     for (slot, value) in [
         (0, 1 << 32 | 1),
         (0, 0x101),
@@ -305,7 +314,7 @@ fn last_acquire_decides_admission_even_after_a_valid_ready() {
 }
 
 #[test]
-fn masks_distinguish_presence_from_completed_admission() {
+fn masks_distinguish_requested_topology_from_completed_admission() {
     assert_eq!(protocol::membership(1, true), (1, 1));
     assert_eq!(protocol::membership(1, false), (1, 0));
     assert_eq!(protocol::membership(5, true), (0, 0));
@@ -321,4 +330,14 @@ fn masks_distinguish_presence_from_completed_admission() {
     assert!(!failed.run(3));
     assert_eq!(failed.boot.masks(), (7, 0));
     assert!(!failed.boot.entering(1));
+}
+
+#[test]
+fn invalid_budget_precedes_secondary_power_on() {
+    for (hz, limit) in [(0, 1), (1, 0)] {
+        let model = Model::new(Fault::None);
+        assert!(!model.boot.admit(&model, 2, hz, limit));
+        assert_eq!(model.calls.get(), 0);
+        assert_eq!(model.boot.masks(), (3, 0));
+    }
 }

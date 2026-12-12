@@ -101,6 +101,8 @@ fn table_identity_never_materializes_an_alias() {
     // This tests the raw identity handoff. Audit: UNSAFE-2026-0013.
     let registered = unsafe { TABLE.as_mut_ptr(&here) };
     assert!(TABLE.claim(&here, std::ptr::null_mut()).is_none());
+    let mut unrelated = 13;
+    assert!(TABLE.claim(&here, &raw mut unrelated).is_none());
     let shared = TABLE.borrow(&here);
     assert!(TABLE.claim(&here, registered).is_none());
     assert_eq!(*shared, 13);

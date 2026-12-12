@@ -85,6 +85,10 @@ impl<const N: usize> ZeroedFrameBacking<N> {
 /// no intermediate page tables; its purpose is to validate the behaviour
 /// of kernel code against the [`Mmu`] contract, not to model `VMSAv8`.
 pub struct FakeAddressSpace {
+    /// Test-only allocation tag. Ordinary fake roots start at zero.
+    pub isolated_generation: u32,
+    /// Allow a fixture to withhold the final detach report.
+    pub complete_detach: bool,
     root: PhysFrame,
     mappings: HashMap<VirtAddr, (PhysFrame, MappingFlags)>,
 }
@@ -98,6 +102,8 @@ impl FakeAddressSpace {
     fn new(root: PhysFrame) -> Self {
         Self {
             root,
+            isolated_generation: 0,
+            complete_detach: true,
             mappings: HashMap::new(),
         }
     }

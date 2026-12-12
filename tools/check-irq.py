@@ -22,7 +22,7 @@ EL0_ENTRY = 0x800000
 SYNDROMES = {"timer": 0x6232F806, "daif": 0x620793E4}
 
 
-def check_frame(dis, *, preempt=False):
+def check_frame(dis, *, preempt=False, remote=False):
     symbols = {label: int(addr, 16) for addr, label in
                re.findall(r"^([0-9a-f]+) <(tyrne_\w+)>:$", dis, re.M)}
     ops = {int(addr, 16): " ".join(op.partition("//")[0].lower().split())
@@ -72,12 +72,23 @@ def check_frame(dis, *, preempt=False):
             for i, expected in enumerate(expected_ops):
                 pc = symbols[label] + 4 * i
                 require(ops[pc] == expected, f"{label} {pc:#x} expected {expected}, got {ops[pc]}")
-        stop = symbols["tyrne_run_stop"]
         reject = f"{symbols['tyrne_rejected']:#x} <tyrne_rejected>"
-        affinity = ["mrs x2, mpidr_el1", "ubfx x3, x2, #32, #8", f"cbnz x3, {reject}",
-                    "and x2, x2, #0xffffff", "cmp x2, #0x3", f"b.hi {reject}"]
-        require([ops[stop + 16 + 4*i] for i in range(len(affinity))] == affinity,
-                "terminal slot must use the complete CPU affinity")
+        affinity = ["mrs x2, mpidr_el1", "ubfx x3, x2, #32, #8", f"cbnz x3, {reject}"]
+        indexed = affinity + ["and x2, x2, #0xffffff", "cmp x2, #0x3", f"b.hi {reject}"]
+        stop = symbols["tyrne_run_stop"]
+        tails = [(symbols["tyrne_run_failure"] + 4, indexed), (stop + 16, indexed)]
+        if remote or "tyrne_notify_stop" in symbols:
+            require("tyrne_notify_stop" in symbols, "missing remote stop notification")
+            notify = f"{stop:#x} <tyrne_run_stop>"
+            start = symbols["tyrne_notify_stop"]
+            require([ops[start + 4*i] for i in range(4, 8)] ==
+                    ["cmp w0, #0x2", f"b.lo {notify}", "cmp w0, #0x4", f"b.hi {notify}"],
+                    "remote stop notification must bound the admitted count")
+            tails.append((start + 32, affinity + [
+                "and w2, w2, #0xffffff", "cmp w2, w0", f"b.hs {notify}"]))
+        for start, expected in tails:
+            require([ops[start + 4*i] for i in range(len(expected))] == expected,
+                    f"terminal affinity check failed at {start:#x}")
         require(ops[stop + 56] == "stlr w1, [x3]" and
                 ops[stop + 60] == f"b {reject}",
                 "post-acknowledgement access")
@@ -89,23 +100,25 @@ def check_frame(dis, *, preempt=False):
 
 
 GIC_EVENTS = ("gic_cpu_read", "gic_cpu_write", "gic_set_irq")
+GIC_INTERFACE = re.compile(r"gic_cpu_(read|write) cpu (\d+) iface \1 at (0x\w+):? (0x\w+)")
 
 
 def bank_events(trace, count):
     banks = [[] for _ in range(count)]
     for line in trace.splitlines():
         if line.startswith(("gic_cpu_read ", "gic_cpu_write ")):
-            match = re.fullmatch(r"gic_cpu_(read|write) cpu (\d+) iface \1 at (0x\w+):? (0x\w+)", line)
+            match = GIC_INTERFACE.fullmatch(line)
             require(match, f"unrecognized GIC interface trace {line}")
             action, cpu, address, value = match.groups()
             offset = int(address, 16)
             if offset in (12, 16):
+                require(int(cpu) < count, "unexpected GIC CPU")
                 banks[int(cpu)].append((action, offset, int(value, 16)))
         elif line.startswith("gic_set_irq irq 27 "):
             match = re.fullmatch(r"gic_set_irq irq 27 level ([01]) cpumask (0x\w+) target (0x\w+)", line)
             require(match, f"unrecognized PPI trace {line}")
             level, mask, target = (int(v, 0) for v in match.groups())
-            require(mask == target and mask in (1, 2, 4, 8), "unexpected PPI destination")
+            require(mask == target and mask in {1 << i for i in range(count)}, "unexpected PPI destination")
             banks[mask.bit_length() - 1].append(("level", level))
     return banks
 
@@ -123,11 +136,12 @@ def check_gic(trace, count, case):
 
 
 def check_failure(request, symbols, args, version):
-    # QEMU 8.2 does not print SPSR. Guest frame comparison and handler
-    # mask checks apply on both versions. Never infer support from silence.
+    # QEMU 8.2 omits the saved SPSR field. Require it on newer versions
+    # even if their trace has no SPSR lines. Timer frames are also checked
+    # inside the guest.
     symbols["trace_spsr"] = version["major"] >= 9
     if not symbols["trace_spsr"]:
-        print("QEMU before 9: saved SPSR verified in guest only")
+        print("QEMU before 9: saved SPSR can be absent from the emulator trace")
     address = symbols["TYRNE_FAILED"] - guest.OFFSET
     state = request("human-monitor-command", **{"command-line": f"xp /1wx {address:#x}"})
     print("sticky failure", state.strip())
@@ -144,7 +158,56 @@ def trace_values(trace, prefix, fields):
     return values
 
 
+def check_single_cpu_exceptions(trace, symbols, case):
+    # GIC lines may appear between exception fields. Keep the entire ordered
+    # exception stream so a correct field from another event cannot satisfy it.
+    fields = [line for line in trace.splitlines() if line.startswith((
+        "Taking exception", "...from EL", "...with ESR", "...with SPSR",
+        "...with ELR", "...to EL", "Exception return"))]
+    sections = "\n".join(fields).split("\nTaking exception ")
+    spin = symbols["tyrne_irq_spin"]
+    require(sections[0] == f"Exception return from AArch64 EL1 to AArch64 EL1 PC {spin:#x}",
+            "unexpected initial EL1 entry")
+    origins = [1] * 4 + [0] * (1 if case else 4)
+    require(len(sections) == len(origins) + 1, "unexpected single-CPU exception count")
+    spsr = symbols["trace_spsr"] or any(line.startswith("...with SPSR") for line in fields)
+
+    for index, (section, origin) in enumerate(zip(sections[1:], origins)):
+        trap = case and origin == 0
+        header = (PRIV if trap else IRQ + "0").removeprefix("Taking exception ")
+        ec = 0x18 if trap else 0
+        vector = symbols["tyrne_run_vectors"] + (0x400 if trap else 0x280 if origin else 0x480)
+        saved_status = 0xA0000345 if origin else 0xA0000340
+        entry = (
+            re.escape(header) + f"\n\\.\\.\\.from EL{origin} to EL1\n"
+            + rf"\.\.\.with ESR {ec:#x}/(0x[\da-f]+)\n"
+            + (rf"\.\.\.with SPSR {saved_status:#x}\n" if spsr else "")
+            + r"\.\.\.with ELR (0x[\da-f]+)\n"
+            + rf"\.\.\.to EL1 PC {vector:#x} PSTATE 0x3c5"
+        )
+        if not trap:
+            entry += r"\nException return from AArch64 EL1 to AArch64 EL([01]) PC (0x[\da-f]+)"
+        match = re.fullmatch(entry, section)
+        require(match, f"invalid IRQ or privilege exception fields in event {index + 1}")
+        syndrome, saved = (int(word, 0) for word in match.groups()[:2])
+        if trap:
+            require(syndrome == SYNDROMES[case] and saved == EL0_ENTRY, "wrong privilege syndrome or address")
+        else:
+            allowed = (spin, spin + 4) if origin else (EL0_ENTRY, EL0_ENTRY + 4)
+            require(saved in allowed, "unexpected saved exception address")
+            destination = (origin, saved)
+            if index == 3:
+                destination = (0, EL0_ENTRY)
+            elif index == 7:
+                destination = (1, symbols["tyrne_irq_finish"])
+            require(tuple(int(word, 0) for word in match.groups()[2:]) == destination,
+                    f"IRQ returned to the wrong PC or EL in event {index + 1}")
+
+
 def check_exception_fields(trace, count, symbols, case):
+    if count == 1:
+        check_single_cpu_exceptions(trace, symbols, case)
+        return
     # QEMU may interleave lines from different vCPUs. The field inventories
     # cover every event without depending on cross-CPU line order.
     el1_irqs = 4 * count
@@ -249,6 +312,32 @@ def reject(check, *args):
     raise ValueError(f"negative control passed {check.__name__}")
 
 
+def paired_controls(trace, symbols, case):
+    no_spsr = re.sub(r"^\.\.\.with SPSR [^\n]+\n", "", trace, flags=re.M)
+    legacy = dict(symbols, trace_spsr=False)
+    check_single_cpu_exceptions(no_spsr, legacy, case)
+    strict = dict(symbols, trace_spsr=True)
+    reject(check_single_cpu_exceptions, no_spsr, strict, case)
+    # Exercise event binding even on a host whose QEMU omits the SPSR field.
+    with_spsr = re.sub(
+        r"(\.\.\.from EL([01]) to EL1\n\.\.\.with ESR [^\n]+\n)",
+        lambda match: match[1] + f"...with SPSR 0xa000034{5 if match[2] == '1' else 0}\n",
+        no_spsr)
+    check_single_cpu_exceptions(with_spsr, strict, case)
+    for prefix in ("...with SPSR", "...to EL1 PC"):
+        lines = with_spsr.splitlines()
+        entries = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+        first, last = entries[0], entries[-1]
+        lines[first], lines[last] = lines[last], lines[first]
+        reject(check_single_cpu_exceptions, "\n".join(lines), strict, case)
+    spin = symbols["tyrne_irq_spin"]
+    first_elr = re.search(r"^\.\.\.with ELR (0x[\da-f]+)$", with_spsr, re.M)
+    moved = spin + 4 if int(first_elr[1], 0) == spin else spin
+    changed = with_spsr[:first_elr.start(1)] + f"{moved:#x}" + with_spsr[first_elr.end(1):]
+    reject(check_single_cpu_exceptions, changed, strict, case)
+    print("PASS synthetic rejection: swapped event fields and saved PC unrelated to return")
+
+
 def controls(log, trace, count, console, symbols, cpus, case):
     args = (count, console, symbols, cpus, case)
     verify(log, trace, *args)
@@ -264,6 +353,8 @@ def controls(log, trace, count, console, symbols, cpus, case):
     reject(verify, log, trace.replace(eoi, "", 1), *args)
     reject(verify, log, eoi + "\n" + trace, *args)
     reject(verify, log, trace.replace("level 0", "level 1", 1), *args)
+    if count == 1:
+        paired_controls(trace, symbols, case)
     print("PASS synthetic rejection: missing or spurious EOI and failed deassertion")
     print("PASS synthetic rejection: canary, source, report, missed/extra IRQ, fault and mask")
 
@@ -271,6 +362,7 @@ def controls(log, trace, count, console, symbols, cpus, case):
 def privilege_controls(log, trace, count, console, symbols, cpus, case):
     args = (count, console, symbols, cpus, case)
     verify(log, trace, *args)
+    paired_controls(trace, symbols, case)
     # Older QEMU omits the SPSR line. Normalize the known single-core
     # trace shape for this parser test, after verifying the original.
     if not symbols["trace_spsr"] and "...with SPSR" not in trace:

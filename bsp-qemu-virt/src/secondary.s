@@ -1,3 +1,5 @@
+.global __peer_stack_bytes
+.equ __peer_stack_bytes, (1 << {stack_shift})
 /* ADR-0050. QEMU PSCI CPU_ON64 enters with MMU off, x0 = id.
  * No data access until high, no stack until the unique slot claim.
  * Audit: UNSAFE-2026-0036. */
@@ -98,7 +100,7 @@ tyrne_secondary_high:
     b tyrne_rejected
 .Lclaimed:
     adrp x1, __secondary_stacks
-    add x1, x1, x19, lsl #14
+    add x1, x1, x19, lsl #{stack_shift}
     mov sp, x1
     mov x0, x19
     bl tyrne_peer_main

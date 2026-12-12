@@ -55,8 +55,13 @@ export LC_ALL=C
 #
 SNAPSHOT_DIR=""
 SNAPSHOT_ELF=""
+OBSERVER_PID=""
 # shellcheck disable=SC2317,SC2329  # 0.9/0.11: invoked indirectly by EXIT, INT and TERM traps
 cleanup_in_flight() {
+    if [[ -n "$OBSERVER_PID" ]]; then
+        kill -TERM "$OBSERVER_PID" 2>/dev/null || true
+        wait "$OBSERVER_PID" 2>/dev/null || true
+    fi
     if [[ -n "$SNAPSHOT_DIR" ]]; then
         if [[ -n "$SNAPSHOT_ELF" ]]; then rm -f "$SNAPSHOT_ELF"; fi
         rm -f "$SNAPSHOT_DIR/uart"
@@ -64,22 +69,9 @@ cleanup_in_flight() {
         SNAPSHOT_DIR=""
     fi
 }
-# Three traps with distinct semantics:
-#   EXIT — runs cleanup on any exit path (normal completion, `exit N`, signal-
-#          handler `exit`, untrapped error). No explicit exit needed; whatever
-#          exit code the script is already on propagates.
-#   INT  — Ctrl-C from terminal. Clean up, then exit 130 (= 128 + SIGINT 2),
-#          matching the Bash convention so callers can detect "user
-#          interrupted" via `$?`. Without an explicit `exit`, the trap returns
-#          and the iteration loop continues — ignoring Ctrl-C entirely, which
-#          is precisely what we do NOT want.
-#   TERM — kill / SIGTERM from a parent process or job system. Same shape as
-#          INT but exit 143 (= 128 + SIGTERM 15).
-# EXIT fires after INT/TERM's `exit` triggers, finds the globals already
-# cleared (because cleanup_in_flight ran first), and is a no-op.
 trap 'cleanup_in_flight' EXIT
-trap 'cleanup_in_flight; exit 130' INT
-trap 'cleanup_in_flight; exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # ─── Defaults ─────────────────────────────────────────────────────────────────
 
@@ -260,30 +252,43 @@ while [[ "$i" -le "$ITERATIONS" ]]; do
     # process failure from contributing a sample even after valid UART.
     status=0
     python3 "$SCRIPT_DIR/qemu_deadline.py" "$TIMEOUT_S" "$SNAPSHOT_DIR/uart" \
-        "$RUN_QEMU" $PROFILE_FLAG --smp 1 "$SNAPSHOT_ELF" || status=$?
-    OUTPUT=$(<"$SNAPSHOT_DIR/uart")
+        "$RUN_QEMU" $PROFILE_FLAG --smp 1 "$SNAPSHOT_ELF" &
+    OBSERVER_PID=$!
+    wait "$OBSERVER_PID" || status=$?
+    OBSERVER_PID=""
     read -r SAMPLE GREETINGS LATE_GREETINGS CPUS < <(awk '
         { sub(/\r$/, "") }
         /panic|[Aa]bort|[Ff]ault|Undefined Instruction/ { bad = 1 }
         /^tyrne: core / {
-            if ($0 !~ /^tyrne: core 0 ready .* present=0x1 online=0x1$/ || done || sample != "") bad = 1
+            if ($0 !~ /^tyrne: core 0 ready aff=0x0 (.* )?present=0x1 online=0x1$/ ||
+                cores || greetings || exits || done || sample != "") bad = 1
             cores++
         }
         $0 == "hello from userspace" {
-            if (sample == "") greetings++
-            else late++
+            if (sample != "") late++
+            else {
+                if (cores != 1 || exits || done) bad = 1
+                greetings++
+            }
         }
-        $0 == "tyrne: all tasks complete" { done++ }
+        $0 == "tyrne: userspace task exited" {
+            if (cores != 1 || exits || done || sample != "") bad = 1
+            exits++
+        }
+        $0 == "tyrne: all tasks complete" {
+            if (exits != 1 || done || sample != "") bad = 1
+            done++
+        }
         /boot-to-end elapsed/ {
             if ($0 !~ /^tyrne: boot-to-end elapsed = [1-9][0-9]* ns$/ ||
                 done != 1 || sample != "") bad = 1
             sample = $5
         }
         END {
-            if (bad || done != 1 || cores != 1 || sample == "") sample = "-"
+            if (bad || done != 1 || exits != 1 || cores != 1 || sample == "") sample = "-"
             print sample, greetings + 0, late + 0, cores + 0
         }
-    ' <<< "$OUTPUT")
+    ' "$SNAPSHOT_DIR/uart")
 
     if [[ "$SAMPLE" != "-" && "$status" == 0 ]]; then
         OBSERVED_CPUS=$CPUS

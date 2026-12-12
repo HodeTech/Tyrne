@@ -18,6 +18,11 @@ RAW_STRING = re.compile(r"(?:br|cr|r)(\#*)\"")
 SLASH_SUFFIX = re.compile(r"[ \t\r\n`]*/[ \t\r\n`]*([0-9][\w-]*)(?![\w-])")
 SHORT_ID = re.compile(r"[0-9]{4}(?![\w-])")
 SOURCE_SPACE = re.compile(r"\s*")
+ENTRY_CONTRACTS = {
+    "bsp-qemu-virt/src/run.rs": ("tyrne_timer_entry", "UNSAFE-2026-0042"),
+    "bsp-qemu-virt/src/preempt.rs": ("tyrne_svc_entry", "UNSAFE-2026-0044"),
+    "tools/el0-boundary-proof.rs": ("tyrne_private_el1_svc", "UNSAFE-2026-0029"),
+}
 
 
 class SyntaxErrorAt(ValueError):
@@ -551,6 +556,39 @@ def source_redirections(code, assembly=False):
     return sorted(result)
 
 
+def check_entry_contract(corpus, path, text, code, newlines, name, identity, *, declaration=True):
+    if declaration:
+        pattern = (r"^[ \t]*(?:pub(?:\([^\r\n]*\))?[ \t]+)?"
+                   rf"unsafe[ \t]+extern[ \t]+fn[ \t]+{name}\b")
+    else:
+        pattern = rf"^[ \t]*unsafe[ \t]*\{{[ \t]*{name}\(\)"
+        name += " call"
+    matches = list(re.finditer(pattern, code, re.MULTILINE))
+    if len(matches) != 1:
+        corpus.issue(path, 1, "unsafe-contract", f"Expected one unsafe {name} site")
+        return
+    line = bisect_right(newlines, matches[0].start() - 1) + 1
+    comments, docs = [], []
+    for previous in reversed(physical_lines(text)[:line - 1]):
+        previous = previous.strip()
+        if previous.startswith("#[") and previous.endswith("]") and not (comments or docs):
+            continue
+        if previous.startswith("///") and not previous.startswith("////"):
+            docs.append(previous[3:].strip())
+        elif previous.startswith("//") and not docs:
+            comments.append(previous[2:].strip())
+        else:
+            break
+    if declaration and "# Safety" not in docs:
+        corpus.issue(path, line, "unsafe-contract", f"{name} requires a # Safety rustdoc section")
+    comment = "\n".join(reversed(comments))
+    safety = re.search(r"(?m)^SAFETY:[ \t]*\S", comment)
+    if not safety:
+        corpus.issue(path, line, "unsafe-contract", f"{name} requires an adjacent SAFETY justification")
+    elif identity not in comment_tags(comment[safety.end():])[1]:
+        corpus.issue(path, line, "unsafe-contract", f"{name} requires adjacent Audit: {identity}")
+
+
 def check_unsafe(corpus):
     log_path = "docs/audits/unsafe-log.md"
     document = corpus.load(log_path)
@@ -621,6 +659,11 @@ def check_unsafe(corpus):
         for begin, end, _ in strings:
             visible[begin:end] = re.sub(r"[^\r\n]", " ", text[begin:end])
         code = "".join(visible)
+        if path in ENTRY_CONTRACTS:
+            name, identity = ENTRY_CONTRACTS[path]
+            check_entry_contract(corpus, path, text, code, newlines, name, identity)
+            if path == "tools/el0-boundary-proof.rs":
+                check_entry_contract(corpus, path, text, code, newlines, name, identity, declaration=False)
         string_starts = [begin for begin, _, _ in strings]
         resolved = {}
         for begin, argument, rust in source_redirections(code, Path(path).suffix in (".s", ".S")):

@@ -13,6 +13,29 @@ use tyrne_kernel::mm::address_space::isolated::Registration;
 use tyrne_kernel::mm::AddressSpaceError;
 
 type Store = Isolated<Driver>;
+
+impl tyrne_kernel::mm::address_space::isolated::IsolatedDriver for Driver {
+    fn generation(space: &Space) -> u32 {
+        space.generation
+    }
+
+    fn detach_and_sweep(&self, space: &Space) -> bool {
+        let Some(mut permit) = self.permit else {
+            return false;
+        };
+        if permit.role != Role::Sweep || !permit.matches(space) || !permit.writer() {
+            return false;
+        }
+        // Only the exclusive owner can advance the closed epoch. DETACH
+        // verifies every empty root. complete performs full TLBI and SYNC.
+        round(&require_primary(), DETACH);
+        permit.epoch = GATE.epoch();
+        require(permit.matches(space) && permit.writer() && installed(empty_root()));
+        permit.complete();
+        stop_check();
+        true
+    }
+}
 const FIRST: u64 = 0x1133_5577;
 const OTHER: u64 = 0x2244_6688;
 const NEW: u64 = 0xaabb_ccdd;
@@ -26,8 +49,9 @@ fn allocate<R>(here: &Access, f: impl FnOnce(&mut BspPmm) -> R) -> R {
         .unwrap_or_else(|_| crate::run::fail())
 }
 
-fn take(pmm: &mut BspPmm, seed: Option<u64>) -> PhysFrame {
-    let page = pmm.alloc_frame().unwrap_or_else(|| crate::run::fail());
+fn take(here: &Access, seed: Option<u64>) -> PhysFrame {
+    // Ownership moves out before zero checking or any terminal action.
+    let page = allocate(here, BspPmm::alloc_frame).unwrap_or_else(|| crate::run::fail());
     require(!bootstrap_table(page));
     let raw = phys_to_kernel_va(page.addr()).0 as *const u64;
     for i in 0..PAGE_SIZE / 8 {
@@ -69,7 +93,7 @@ impl Tree {
         // reissued, left every member on the empty root. Construction runs
         // closed, so nobody can install this allocation before it is complete.
         require(installed(empty_root()));
-        let pages: [PhysFrame; 7] = allocate(here, |pmm| {
+        let pages: [PhysFrame; 7] = {
             [
                 None,
                 None,
@@ -79,8 +103,8 @@ impl Tree {
                 Some(OTHER),
                 Some(NEW),
             ]
-            .map(|seed| take(pmm, seed))
-        });
+            .map(|seed| take(here, seed))
+        };
         let [root, l1, l2, l3, first, second, _] = pages;
         require(generation != 0);
         // A tagged identity is usable only after manager registration
@@ -179,13 +203,14 @@ impl Tree {
     fn recycle_leaf(&mut self, here: &Access) {
         let old = self.pages[4];
         require(PAGE.load(Acquire) == self.pages[6].as_usize());
-        self.pages[4] = allocate(here, |pmm| {
+        allocate(here, |pmm| {
             // SAFETY: Sole former leaf, removed and synchronized. Its
             // replacement uses another PA. No outstanding access or
             // token. Only PMM can retire it. Audit: UNSAFE-2026-0049.
-            unsafe { pmm.free_frame(old) }.unwrap_or_else(|_| crate::run::fail());
-            take(pmm, Some(FRESH))
-        });
+            unsafe { pmm.free_frame(old) }
+        })
+        .unwrap_or_else(|_| crate::run::fail());
+        self.pages[4] = take(here, Some(FRESH));
         require(self.pages[4] == old);
         note(0, 12);
     }
@@ -195,26 +220,23 @@ impl Tree {
         let driver = self.authorize(store, Role::Pair, Some([self.pages[index], self.pages[5]]));
         let results = store.unmap_pair(self.id, &driver, [VA, SECOND]);
         require(results == [Ok(self.pages[index]), Ok(self.pages[5])]);
-        round(here, DETACH);
-        self.authorize(store, Role::Sweep, None)
-            .invalidate_tlb_all();
-        stop_check();
-        let mmu = Driver::new();
+        let mmu = self.authorize(store, Role::Sweep, None);
         store
             .retire(&mmu, self.id)
             .unwrap_or_else(|_| crate::run::fail());
         require(store.resolve(&mmu, self.id).is_err());
         GENERATION.store(0, Release);
         ROOT.store(0, Release);
-        allocate(here, |pmm| {
-            for page in self.pages {
+        for page in self.pages {
+            allocate(here, |pmm| {
                 // SAFETY: Both leaves removed, full sweep after every
                 // CPU detached, object retired, no pending token or
                 // borrower. Inventory consumed exactly once. Numerical
                 // PMM checks are insufficient. Audit: UNSAFE-2026-0049.
-                unsafe { pmm.free_frame(page) }.unwrap_or_else(|_| crate::run::fail());
-            }
-        });
+                unsafe { pmm.free_frame(page) }
+            })
+            .unwrap_or_else(|_| crate::run::fail());
+        }
         note(0, 13);
     }
 }

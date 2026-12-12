@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -196,14 +197,27 @@ def traces(log, trace, count, console, symbols, cpus, failure=None):
             previous = lines.index(marker)
         banks = {check_row(row, index, count, symbols, cpus[index]) for index, row in enumerate(records)}
         require(len(banks) == count, "scheduler bank reused across CPUs")
+        require(cpus[0]["PSTATE"] & 0x3CF == 0x3C5, "primary did not stop in masked EL1h")
     require(trace.count("...handled as PSCI call") == calls, "firmware call not handled as PSCI")
     require(len(re.findall(re.escape(HVC) + r"\n\.\.\.from EL1 to EL2\n\.\.\.with ESR [^\n]+\n\.\.\.handled as PSCI call", trace)) == calls,
             "unexpected firmware exception origin")
 
 
+def is_parked(cpu, address):
+    return cpu["PC"] in (address, address + 4) and cpu["PSTATE"] & 0x3CF == 0x3C5
+
+
 def check_park(cpu, address):
-    require(cpu["PC"] in (address, address + 4) and cpu["PSTATE"] & 0x3CF == 0x3C5,
-            f"expected masked EL1h WFE at {address:#x}, got {cpu}")
+    require(is_parked(cpu, address), f"expected masked EL1h WFE at {address:#x}, got {cpu}")
+
+
+def sample_cpus(request, count):
+    request("stop")
+    try:
+        regs = request("human-monitor-command", **{"command-line": "info registers -a"})
+        return stopped_cpus(regs, count)
+    finally:
+        request("cont")
 
 
 def check_row(row, index, count, s, cpu, *, parked=True):
@@ -222,7 +236,7 @@ def check_row(row, index, count, s, cpu, *, parked=True):
     require(v["pc"] == s["tyrne_record_pc"]
             and v["el"] == 1 and v["daif"] == 0x3c0 and v["tcr"] == 0x2b5103590
             and v["ttbr0"] == 0 and v["ttbr1"] == s["__boot_pt_l0_hh"] - OFFSET
-            and v["mair"] == 0xff00 and v["sctlr"] & 0x1205 == 0x1005, "wrong execution regime")
+            and v["mair"] == 0xff00 and v["sctlr"] & 0x030d121f == 0x0005101d, "wrong execution regime")
     require(s["__bss_start"] <= v["bank"] < s["__boot_pt_start"] and v["bank"] % 8 == 0
             and v["present"] == v["online"] == (1 << count) - 1, "invalid bank or membership")
     if index and parked:
@@ -231,9 +245,27 @@ def check_row(row, index, count, s, cpu, *, parked=True):
     return v["bank"]
 
 
-def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), inspect=None, observed=None):
+def primary_mask_control(log, trace, count, console, symbols, cpus, failure):
+    traces(log, trace, count, console, symbols, cpus, failure)
+    if failure:
+        return
+    unmasked = {**cpus, 0: {**cpus[0], "PSTATE": cpus[0]["PSTATE"] & ~0x80}}
+    try:
+        traces(log, trace, count, console, symbols, unmasked)
+    except ValueError as error:
+        require(str(error) == "primary did not stop in masked EL1h", str(error))
+        print("PASS synthetic rejection: primary terminal IRQ mask clear")
+    else:
+        raise ValueError("unmasked terminal primary was accepted")
+
+
+def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), inspect=None, observed=None,
+        wait_for_observed=False, artifact_prefix=None):
     def expired(*_):
         raise TimeoutError("independent boot deadline exceeded")
+
+    def interrupted(signum, _):
+        raise SystemExit(128 + signum)
 
     with tempfile.TemporaryDirectory(prefix="tyrne-smp-") as work:
         uart, trace = (Path(work) / name for name in ("uart", "trace"))
@@ -256,9 +288,12 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
                 require("error" not in obj, f"QMP {obj}")
             raise ValueError("early emulator exit")
 
-        signal.signal(signal.SIGALRM, expired)
-        signal.alarm(args.timeout)
+        handlers = {}
         try:
+            for sig, handler in ((signal.SIGALRM, expired), (signal.SIGINT, interrupted),
+                                 (signal.SIGTERM, interrupted)):
+                handlers[sig] = signal.signal(sig, handler)
+            signal.alarm(args.timeout)
             greeting = q.stdout.readline()
             require(greeting, "early emulator exit before QMP greeting")
             version = json.loads(greeting)["QMP"]["version"]["qemu"]
@@ -279,14 +314,16 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
                     print("deadline CPU state", stopped_cpus(registers, args.smp))
                     raise TimeoutError("guest did not reach expected stop")
                 text = uart.read_text(errors="replace")
-                if any(marker in text for marker in (FAILED, UNSUPPORTED, "boot-to-end elapsed", "panic", *stop_on)):
+                if not wait_for_observed and any(
+                        marker in text for marker in (FAILED, UNSUPPORTED, "boot-to-end elapsed", "panic", *stop_on)):
                     break
                 if trap_stop and trace.exists() and trap_stop in trace.read_text(errors="replace"):
                     break
                 if observed and observed(request, symbols, args):
                     break
                 time.sleep(.01)
-            time.sleep(.03)
+            if not wait_for_observed:
+                time.sleep(.03)
             request("stop")
             require(request("query-status")["status"] == "paused", "guest did not pause")
             registers = request("human-monitor-command", **{"command-line": "info registers -a"})
@@ -301,11 +338,17 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
             verify(uart.read_text(), trace.read_text(), args.smp, args.debug_console, symbols, cpus, args.failure)
         finally:
             signal.alarm(0)
-            if q.poll() is None:
-                q.kill()
-                q.wait(timeout=2)
+            try:
+                if q.poll() is None:
+                    q.kill()
+                    q.wait(timeout=2)
+            finally:
+                for sig, handler in handlers.items():
+                    signal.signal(sig, handler)
             for path in (uart, trace):
                 if path.exists():
+                    if artifact_prefix is not None:
+                        shutil.copyfile(path, artifact_prefix.with_suffix(f".{path.name}.log"))
                     print(path.read_text(errors="replace"), end="")
 
 
@@ -326,7 +369,7 @@ def main():
     if args.failure == FAILED and (args.smp != 2 or args.el2):
         parser.error("bad-token control requires exactly two CPUs at EL1 reset")
     try:
-        run(args)
+        run(args, primary_mask_control)
     except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1

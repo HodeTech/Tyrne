@@ -388,10 +388,19 @@ const FIRST_ADVANCES: usize = 13;
 const SECOND_ADVANCES: usize = 14;
 const EXPECTED_EXIT: usize = 15;
 const WIDTH: usize = 16;
+// SAFETY: The unique TYRNE_OBS export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0043.
 #[unsafe(no_mangle)]
 static TYRNE_OBS: [[AtomicU32; WIDTH]; 4] = [const { [const { AtomicU32::new(0) }; WIDTH] }; 4];
+// SAFETY: The unique TYRNE_STOPPED export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0043.
 #[unsafe(no_mangle)]
 static TYRNE_STOPPED: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+// SAFETY: The unique TYRNE_STOP export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0043.
 #[unsafe(no_mangle)]
 static TYRNE_STOP: AtomicU32 = AtomicU32::new(0);
 
@@ -604,6 +613,10 @@ fn syscall(here: &Local, local: &Bank, i: usize, frame: &Frame) -> SyscallEffect
 ///
 /// Only the masked lower-AArch64 run vector supplies this complete frame.
 /// No nested entry or other owner may access the live stack.
+// SAFETY: Only the lower-EL trampoline owns this complete masked frame.
+// It ends the Rust borrow before restoring registers. No safe ABI can
+// establish this exception-stack lifetime.
+// Audit: UNSAFE-2026-0044.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn tyrne_svc_entry(raw: *mut Frame) {
     let here = Local::admitted();

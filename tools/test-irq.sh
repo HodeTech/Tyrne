@@ -11,11 +11,16 @@ cd "$root"
 python3 tools/qemu_source.py --export "$work/source"
 
 normal_target=${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}
+if command -v sha256sum >/dev/null 2>&1; then
+    hash_file=(sha256sum)
+else
+    hash_file=(shasum -a 256)
+fi
 normal_images() {
     local path
     for path in "$normal_target"/aarch64-unknown-none/{debug,release}/tyrne-bsp-qemu-virt \
         userland/hello/hello{,.debug,.release}.bin; do
-        if [[ -f $path ]]; then shasum -a 256 "$path"; else printf 'Absent %s\n' "$path"; fi
+        if [[ -f $path ]]; then "${hash_file[@]}" "$path" || return; else printf 'Absent %s\n' "$path"; fi
     done
 }
 before=$(normal_images)
@@ -53,7 +58,8 @@ for profile in debug release; do
     done
 done
 )
-if [[ $before != "$(normal_images)" ]]; then
+after=$(normal_images)
+if [[ $before != "$after" ]]; then
     printf '%s\n' 'Normal debug/release ELF or userland image changed during IRQ qualification' >&2
     exit 1
 fi

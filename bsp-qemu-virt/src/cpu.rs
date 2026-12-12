@@ -716,11 +716,13 @@ impl Timer for QemuVirtCpu {
 impl QemuVirtCpu {
     fn with_timer_gic(&self, update: impl FnOnce(&crate::gic::QemuVirtGic)) {
         let local_update = |here: &crate::primary::Local| {
-            if !core::ptr::eq(self, crate::CPU.get(here)) {
-                park();
-            }
-            let gic = GIC.get(here);
-            tyrne_hal::IrqGuard::with(self, || update(gic));
+            tyrne_hal::IrqGuard::with(self, || {
+                if !core::ptr::eq(self, crate::CPU.get(here)) {
+                    park();
+                }
+                let gic = GIC.get(here);
+                update(gic);
+            });
         };
         #[cfg(any(feature = "irq-check", feature = "preempt"))]
         if affinity() != 0 {
@@ -728,6 +730,36 @@ impl QemuVirtCpu {
             return;
         }
         local_update(&crate::primary::require_primary());
+    }
+}
+
+/// Establish the counter policy before any EL0 return in either profile.
+pub(crate) fn restrict_counters() -> bool {
+    let (timer, features): (u64, u64);
+    // SAFETY: Masked EL1 on the current CPU only. Clear and read back the
+    // banked controls before handing off. No portable register accessor
+    // can establish this policy. Audit: UNSAFE-2026-0041.
+    unsafe {
+        asm!("msr cntkctl_el1,xzr", "isb", "mrs {},cntkctl_el1", "mrs {},id_aa64dfr0_el1",
+            out(reg) timer, out(reg) features, options(nostack));
+    }
+    if timer != 0 {
+        return false;
+    }
+    match (features >> 8) & 15 {
+        0 => true,
+        1 => {
+            let pmu: u64;
+            // SAFETY: PMUv3 was detected on this masked EL1 CPU. Only
+            // privileged assembly can deny EL0 access and verify it.
+            // Audit: UNSAFE-2026-0041.
+            unsafe {
+                asm!("msr pmuserenr_el0,xzr","isb","mrs {},pmuserenr_el0",
+                out(reg) pmu,options(nostack));
+            }
+            pmu == 0
+        }
+        _ => false,
     }
 }
 

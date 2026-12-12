@@ -57,8 +57,7 @@ impl Gate {
         } else if complete {
             Decision::Execute
         } else {
-            failure.store(1, Release);
-            Decision::Expired
+            expire(failure)
         };
         let phase = if result == Decision::Execute {
             EXECUTE
@@ -95,10 +94,21 @@ impl Gate {
                 _ => core::hint::spin_loop(),
             }
         }
-        if failure.load(Acquire) != 0 {
-            return Decision::Observed;
-        }
-        failure.store(1, Release);
-        Decision::Expired
+        expire(failure)
     }
+}
+
+// Concurrent local deadlines compete for one diagnostic. Non-deadline
+// terminal faults remain independent. Exhausted reservations still stop
+// every owner without attributing a deadline that did not win the claim.
+fn expire(failure: &AtomicU32) -> Decision {
+    for _ in 0..16 {
+        match failure.compare_exchange_weak(0, 1, core::sync::atomic::Ordering::AcqRel, Acquire) {
+            Ok(_) => return Decision::Expired,
+            Err(0) => {}
+            Err(_) => return Decision::Observed,
+        }
+    }
+    failure.store(1, Release);
+    Decision::Observed
 }

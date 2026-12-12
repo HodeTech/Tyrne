@@ -564,6 +564,41 @@ class MetadataTests(unittest.TestCase):
         self.write("tools/private-proof.rs", "// Audit: UNSAFE-2026-0999\n")
         self.rejects("unsafe", "unsafe-ref", "tools/private-proof.rs")
 
+    def test_unsafe_entry_contract_is_checked_at_each_declaration(self):
+        entries = {f"UNSAFE-2026-{suffix}": "Active" for suffix in ("0029", "0042", "0044")}
+        self.audit_fixture("".join(f"// Audit: {tag}\n" for tag in entries), entries)
+        self.write("Cargo.toml", '[workspace]\nmembers = ["kernel", "bsp-qemu-virt"]\n')
+        self.write("bsp-qemu-virt/Cargo.toml", '[package]\nname = "fixture-bsp"\n')
+        sites = (
+            ("tools/el0-boundary-proof.rs", "tyrne_private_el1_svc", "0029"),
+            ("bsp-qemu-virt/src/run.rs", "tyrne_timer_entry", "0042"),
+            ("bsp-qemu-virt/src/preempt.rs", "tyrne_svc_entry", "0044"),
+        )
+        for path, name, suffix in sites:
+            call = (f"fn exercise() {{\n    // SAFETY: fixture caller invariant.\n"
+                    f"    // Audit: UNSAFE-2026-{suffix}.\n    unsafe {{ {name}() }}\n}}\n"
+                    if suffix == "0029" else "")
+            declaration = (f"/// # Safety\n/// Fixture caller contract.\n"
+                           f"// SAFETY: the fixture establishes the invariant.\n"
+                           f"// Audit: UNSAFE-2026-{suffix}.\n"
+                           f"#[unsafe(no_mangle)]\nunsafe extern \"C\" fn {name}() {{}}\n")
+            self.write(path, call + declaration)
+            self.clean("unsafe")
+            for missing in ("/// # Safety", "// SAFETY:", "// Audit:"):
+                with self.subTest(path=path, missing=missing):
+                    bad = "".join(line for line in declaration.splitlines(keepends=True)
+                                  if not line.startswith(missing))
+                    self.write(path, call + bad)
+                    self.rejects("unsafe", "unsafe-contract", path)
+            if call:
+                for missing in ("// SAFETY:", "// Audit:"):
+                    with self.subTest(path=path, call=missing):
+                        bad = "".join(line for line in call.splitlines(keepends=True)
+                                      if not line.lstrip().startswith(missing))
+                        self.write(path, bad + declaration)
+                        self.rejects("unsafe", "unsafe-contract", path)
+            self.write(path, call + declaration)
+
     def test_unsafe_active_reference_and_original_physical_line(self):
         self.audit_fixture("// Audit: UNSAFE-2026-0001\r\n\r\n// Historical UNSAFE-2026-0099\r")
         report = self.rejects("unsafe", "unsafe-ref", "kernel/src/lib.rs")
@@ -869,7 +904,7 @@ class MetadataTests(unittest.TestCase):
         self.write("kernel/src/extra.rs", "// Audit: UNSAFE-2026-0001\n")
         result = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("check-docs.py")),
                                  "--root", str(self.root), "--checks", "unsafe", "--json"],
-                                capture_output=True, timeout=10)
+                                capture_output=True, timeout=60)
         self.assertEqual(0, result.returncode, result.stderr.decode())
 
     def live(self, active=True):

@@ -36,6 +36,8 @@ impl PinnedIpc {
     /// Create a fresh one-way pair during exclusive boot. The grant is
     /// issued only to the two supplied tables. Neither right is delegable.
     /// Return None if preflight cannot reserve the endpoint and both slots.
+    /// The two exclusive table borrows are disjoint. `insert_root` can only
+    /// fail for lack of capacity, checked here against the same free lists.
     pub fn grant(
         &mut self,
         sender: &mut CapabilityTable,
@@ -148,7 +150,7 @@ impl PinnedIpc {
         waiting
     }
 
-    /// Cancel only this registration's uncompleted wait.
+    /// Host model only in Phase C. Cancel only this registration's uncompleted wait.
     ///
     /// # Errors
     ///
@@ -165,16 +167,21 @@ impl PinnedIpc {
 
     /// Seal every assigned endpoint before retirement. Completed messages
     /// and any transferred capability stay quarantined in their live slots.
-    pub fn retire(&mut self, owner: Owner) {
+    /// Return true only if every assigned queue was already idle. A repeated
+    /// retirement cannot turn a quarantined message into a completed delivery.
+    pub fn retire(&mut self, owner: Owner) -> bool {
+        let mut drained = true;
         for assignment in self.assignments.iter_mut().flatten() {
-            if assignment.owner == owner && !assignment.sealed {
+            if assignment.owner == owner {
                 let state = self.queues.state_of(assignment.ep);
+                drained &= matches!(state, EndpointState::Idle);
                 if matches!(state, EndpointState::RecvWaiting) {
                     *state = EndpointState::Idle;
                 }
                 assignment.sealed = true;
             }
         }
+        drained
     }
 }
 
@@ -222,7 +229,7 @@ mod tests {
             ipc.recv(who, recv, &mut rx).unwrap();
             assert!(ipc.can_defer(who));
         }
-        ipc.retire(who);
+        assert!(!ipc.retire(who));
         assert!(!ipc.can_defer(who));
     }
 
@@ -354,8 +361,8 @@ mod tests {
         }
         ipc.retire(owner(1, 2));
         assert_eq!(ipc.recv(who, pairs[0].1, &mut rx), Err(IpcError::QueueFull));
-        ipc.retire(who);
-        ipc.retire(who);
+        assert!(!ipc.retire(who));
+        assert!(!ipc.retire(who));
         let spare = transfer(&mut tx);
         for (s, r) in pairs {
             assert_eq!(

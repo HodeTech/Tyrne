@@ -119,7 +119,8 @@ pub enum IpcError {
     /// The capability nominated for transfer is invalid or stale.
     InvalidTransferCap,
     /// The receiver's capability table has no free slot; cap transfer aborted.
-    /// The message itself is not delivered — retry after freeing a slot.
+    /// The message remains pending. Only a caller able to release a slot can
+    /// retry successfully. The v1 EL0 ABI exposes no cap-drop syscall.
     ReceiverTableFull,
     /// The scheduler bridge's resume path observed an `ipc_recv` that still
     /// returned `Pending` after a cooperative context switch. Per

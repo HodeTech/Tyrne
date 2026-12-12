@@ -12,12 +12,15 @@ use tyrne_hal::mmu::vmsav8::{
 use tyrne_hal::{kernel_va_to_phys, FmtWriter, VirtAddr};
 
 const _: () = assert!(TCR_EL1_VALUE_HIGH_HALF >> 48 == 0);
+pub(crate) const PEER_STACK_BYTES: usize = 16 * 1024;
+const _: () = assert!(PEER_STACK_BYTES.is_power_of_two());
 
 // SAFETY: Linker assertions pin entry and page-aligned stacks. Only the
 // fixed PSCI stub can claim a peer slot. It installs translations without
 // stack access and uses the claimed stack only after acquiring its word.
 // Rust cannot establish its own initial SP. Audit: UNSAFE-2026-0036.
 global_asm!(include_str!("secondary.s"),
+    stack_shift = const PEER_STACK_BYTES.trailing_zeros(),
     mair = const MAIR_EL1_VALUE, enable = const SCTLR_EL1_MMU_ENABLE_MASK,
     tcr_low = const TCR_EL1_VALUE_HIGH_HALF & 0xffff,
     tcr_mid = const (TCR_EL1_VALUE_HIGH_HALF >> 16) & 0xffff,
@@ -27,6 +30,9 @@ global_asm!(include_str!("secondary.s"),
     invalid_token = const cfg!(feature="smp-bad-token") as usize,
 );
 
+// SAFETY: The unique TYRNE_BOOT export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0036.
 #[unsafe(no_mangle)]
 static TYRNE_BOOT: Rendezvous = Rendezvous::new();
 
@@ -119,8 +125,8 @@ fn stack(id: usize) -> (usize, usize) {
             core::ptr::addr_of!(crate::__stack_top) as usize,
         );
     }
-    let end = (core::ptr::addr_of!(crate::__secondary_stacks) as usize) + (id << 14);
-    (end - 16384, end)
+    let end = (core::ptr::addr_of!(crate::__secondary_stacks) as usize) + id * PEER_STACK_BYTES;
+    (end - PEER_STACK_BYTES, end)
 }
 
 /// # Safety
@@ -289,11 +295,19 @@ pub(crate) fn reject() -> ! {
     unsafe { tyrne_rejected() }
 }
 
-pub(crate) fn abort(console: &crate::Pl011Uart) -> ! {
+pub(crate) fn abort_primary(console: &crate::Pl011Uart) -> ! {
+    reject_startup(console, b"tyrne: primary GIC startup failed\n")
+}
+
+fn abort(console: &crate::Pl011Uart) -> ! {
+    reject_startup(console, b"tyrne: secondary startup failed\n")
+}
+
+fn reject_startup(console: &crate::Pl011Uart, cause: &[u8]) -> ! {
     TYRNE_BOOT.abort();
     #[cfg(any(feature = "irq-check", feature = "preempt"))]
     crate::run::abort_startup();
-    tyrne_hal::Console::write_bytes(console, b"tyrne: secondary startup failed\n");
+    tyrne_hal::Console::write_bytes(console, cause);
     reject()
 }
 

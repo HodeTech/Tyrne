@@ -25,8 +25,8 @@ pub type CoreId = u32;
 /// is defined as the **IRQs-enabled (unmasked)** state, and every [`Cpu`]
 /// implementor must honour `restore_irq_state(IrqState(0))` as "enable
 /// interrupts." This is the natural aarch64 encoding (a zero `DAIF` mask
-/// leaves IRQs unmasked); the scheduler relies on it when dispatching a
-/// freshly-created task that must begin with interrupts enabled. Test
+/// leaves IRQs unmasked); ADR-0055 keeps fresh cooperative tasks
+/// masked. The run image selects the saved IRQ state separately. Test
 /// doubles (`tyrne_test_hal::FakeCpu`) follow the same polarity, so a
 /// shared fake cannot invert production interrupt semantics.
 #[derive(Copy, Clone)]

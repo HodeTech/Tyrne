@@ -22,7 +22,13 @@ guest, replace, require = bindings.guest, bindings.replace, bindings.require
 BASE = 0x800000
 PAGE = 4096
 BRK = 0xd4200000
-EL1_DIAGNOSTIC = "tyrne: unhandled-class exception; ESR_EL1 = 0x0000000056000000; class id = 0"
+SVC64 = 0x56000000
+MASKS = {"debug": 0x200, "serror": 0x100, "irq": 0x80, "fiq": 0x40}
+IPC_WITNESS = "tyrne: private EL0 IPC message and capability collected"
+
+
+def diagnostic(syndrome):
+    return f"tyrne: unhandled-class exception; ESR_EL1 = {syndrome:#018x}; class id = 0"
 
 
 def image(console):
@@ -57,6 +63,10 @@ def image(console):
     # The identical transfer to the same endpoint via its live handle
     # must enqueue. A consumed cap, waiting receiver or occupied queue fails.
     mov(0, int(console) + 2)
+    mov(1, 0x1234)
+    mov(2, 0x56)
+    mov(3, 0x78)
+    mov(4, 0x9a)
     mov(5, int(console) + 1)
     call(1)
     ops.extend([0xb4000040, BRK, 0xf100043f, 0x54000040, BRK])  # X0=OK, X1=Enqueued
@@ -68,11 +78,14 @@ def image(console):
     return code.ljust(3 * PAGE, b"K"), pcs
 
 
+def arrange_image(main):
+    replace(main, 'include_bytes!(env!("TYRNE_HELLO_IMAGE"))', 'include_bytes!("boundary.bin")')
+
+
 def arrange(tree):
     main = tree / "bsp-qemu-virt/src/main.rs"
     # Preserve the loader, caller, software walker, SVC dispatch and UART.
-    # Change only the embedded fixture and its private setup before sealing.
-    replace(main, 'include_bytes!(env!("TYRNE_HELLO_IMAGE"))', 'include_bytes!("boundary.bin")')
+    arrange_image(main)
     anchor = "        // Program the controller now."
     replace(main, anchor, """        {
             use tyrne_hal::{MappingFlags, Mmu};
@@ -102,6 +115,26 @@ def arrange(tree):
         }
 
 """ + anchor)
+    anchor = '    console.write_bytes(b"tyrne: all tasks complete\\n");'
+    replace(main, anchor, """    {
+        // The EL0 task has exited. Observe the actual sender table and
+        // collect the queued delivery through a private kernel receiver.
+        let sender = USER_TASK_TABLE.borrow(&here);
+        let first = u16::from(cfg!(feature = "debug-console"));
+        assert!(sender.lookup(CapHandle::from_raw(first + 1, 0)).is_err());
+        let endpoint = sender.lookup(CapHandle::from_raw(first + 2, 0)).unwrap().object();
+        let mut receiver = TABLE_A.borrow_mut(&here);
+        let receive = receiver.insert_root(Capability::new(CapRights::RECV, endpoint)).unwrap();
+        let RecvOutcome::Received { msg, cap: Some(delivered) } = tyrne_kernel::ipc::ipc_recv(
+            &mut EP_ARENA.borrow_mut(&here), &mut IPC_QUEUES.borrow_mut(&here), receive, &mut receiver,
+        ).unwrap() else { panic!("missing EL0 capability delivery") };
+        assert_eq!(msg, Message { label: 0x1234, params: [0x56, 0x78, 0x9a] });
+        let received = receiver.lookup(delivered).unwrap();
+        assert_eq!(received.object(), endpoint);
+        assert_eq!(received.rights(), CapRights::TRANSFER);
+        console.write_bytes(b"tyrne: private EL0 IPC message and capability collected\\n");
+    }
+""" + anchor)
     anchor = "        EP_ARENA.init(ep_arena);"
     replace(main, anchor, """        let private_ep = create_endpoint(&mut ep_arena, Endpoint::new(1)).unwrap();
 """ + anchor)
@@ -130,9 +163,11 @@ def verify(log, trace, count, console, symbols, cpus, pcs):
     before = "tyrne: task A -- sending IPC\n"
     require(log.count(before) == log.count(guest.EXIT) == 1 and before + guest.EXIT + "\n" in log,
             "partial console output or missing EL0 exit")
-    require(log.index(guest.DISPATCH) < log.index(before) < log.index(guest.COMPLETE) and
+    require(log.splitlines().count(IPC_WITNESS) == 1 and
+            log.index(guest.DISPATCH) < log.index(before) < log.index(guest.EXIT) <
+            log.index(IPC_WITNESS) < log.index(guest.COMPLETE) and
             not any(word in log + trace for word in ("panic", "Abort", "Undefined", "fault", guest.HELLO)),
-            "unexpected diagnostic or marker order")
+            "missing IPC collection witness or unexpected diagnostic order")
     calls = 0 if count == 1 else 3 * count + 1
     events = [line for line in trace.splitlines() if line.startswith("Taking exception")]
     require(events == [guest.HVC] * calls + [guest.SVC] * len(pcs)
@@ -154,25 +189,16 @@ def check_admission(log, count, symbols, cpus):
 
 def arrange_el1(tree):
     main = tree / "bsp-qemu-virt/src/main.rs"
+    template = (tree / "tools/el0-boundary-proof.rs").read_text()
+    anchor = "const PL011_UART_BASE: usize = 0x0900_0000;"
+    replace(main, anchor, anchor + "\n\n" + template)
     anchor = '        console.write_bytes(b"tyrne: starting cooperative scheduler\\n");'
-    replace(main, anchor, """        // SAFETY: This private fixture enters the installed EL1 vector
-        // with a valid kernel SP and no pending cooperative dispatch.
-        // The A64 SVC has no Rust equivalent.
-        unsafe { tyrne_private_el1_svc(); }
-""" + anchor)
-    anchor = "#[panic_handler]"
-    replace(main, anchor, """#[unsafe(naked)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn tyrne_private_el1_svc() {
-    core::arch::naked_asm!("mov x8, #4", "svc #0", "ret");
-}
-
-""" + anchor)
+    replace(main, anchor, "        exercise_current_el_svc!();\n" + anchor)
 
 
 def verify_el1(log, trace, count, console, symbols, cpus, case):
     check_admission(log, count, symbols, cpus)
-    require(log.splitlines().count(EL1_DIAGNOSTIC) == 1 and log.count("!! tyrne panic !!") == 1
+    require(log.splitlines().count(diagnostic(SVC64)) == 1 and log.count("!! tyrne panic !!") == 1
             and not any(marker in log for marker in (guest.DISPATCH, guest.HELLO, guest.EXIT, guest.COMPLETE)),
             "EL1 SVC failed to stop before dispatch")
     require([line for line in trace.splitlines() if line.startswith("Taking exception")] == [guest.SVC]
@@ -184,16 +210,27 @@ def verify_el1(log, trace, count, console, symbols, cpus, case):
             and cpus[0]["PSTATE"] & 0x3CF == 0x3C5, "wrong EL1 origin, vector or terminal mask")
 
 
-def verify_mask(log, trace, count, console, symbols, cpus, case):
+def verify_el0_rejection(log, trace, count, console, symbols, cpus, case):
     check_admission(log, count, symbols, cpus)
-    require(log.count(guest.DISPATCH) == 1 and log.splitlines().count(EL1_DIAGNOSTIC) == 1
+    immediate, missing_mask = case
+    syndrome = SVC64 | immediate
+    lines = trace.splitlines()
+    require(log.count(guest.DISPATCH) == 1 and log.splitlines().count(diagnostic(syndrome)) == 1
             and log.count("!! tyrne panic !!") == 1
             and not any(m in log for m in (guest.HELLO, guest.EXIT, guest.COMPLETE)),
-            "unexpected result on missing cooperative mask")
-    require([line for line in trace.splitlines() if line.startswith("Taking exception")] == [guest.SVC]
+            "unexpected result on rejected compatibility SVC")
+    require([line for line in lines if line.startswith("Taking exception")] == [guest.SVC]
             and guest.SVC + "\n...from EL0 to EL1" in trace
+            and f"...with ESR 0x15/{syndrome:#x}" in lines
+            and f"...with ELR {BASE + 8:#x}" in lines
             and f"...to EL1 PC {symbols['tyrne_vectors'] + 0x400:#x} PSTATE 0x3c5" in trace
-            and "Exception return" not in trace.split(guest.SVC)[-1], "wrong mask rejection path")
+            and "Exception return" not in trace.split(guest.SVC)[-1]
+            and cpus[0]["PSTATE"] & 0x3CF == 0x3C5, "wrong lower-EL rejection path")
+    saved = [line for line in lines if line.startswith("...with SPSR ")]
+    # QEMU 8.2 omits this field. Each variant still replaces exactly one
+    # immediate in the otherwise unchanged compatibility entry stub.
+    if saved:
+        require(saved == [f"...with SPSR {0x3c0 ^ missing_mask:#x}"], "wrong saved EL0 masks")
 
 
 def main():
@@ -225,22 +262,34 @@ def main():
                     guest.run(argparse.Namespace(elf=elf, smp=count, debug_console=console, el2=False,
                                                  unimp=True, timeout=60, failure=pcs), verify)
                     print("PASS", name, count, "FaultAddress" if console else "disabled decode",
-                          "stale endpoint, zero payloads, no output", flush=True)
-    with tempfile.TemporaryDirectory(prefix="tyrne-boundary-mask-") as tmp:
+                          "stale endpoint, zero payloads, no output, collected capability", flush=True)
+    with tempfile.TemporaryDirectory(prefix="tyrne-boundary-el0-reject-") as tmp:
         tree = Path(tmp)
         extract_archive(archive, tree)
-        replace(tree / "bsp-qemu-virt/src/cpu.rs", '"mov x8, #0x3c0"', '"mov x8, #0x340"')
+        bsp = tree / "bsp-qemu-virt/src"
+        arrange_image(bsp / "main.rs")
+        cpu = bsp / "cpu.rs"
+        original = cpu.read_text()
         target = tree / "target"
         env = dict(os.environ, CARGO_TARGET_DIR=str(target))
         for profile in ("debug", "release"):
             flags = ["--release"] if profile == "release" else []
             subprocess.run(["tools/build-userland.sh", *flags], cwd=tree, env=env, check=True)
-            subprocess.run(["cargo", "kernel-build", *flags], cwd=tree, env=env, check=True)
-            elf = args.artifacts / f"{profile}-missing-mask.elf"
-            shutil.copyfile(target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt", elf)
-            guest.run(argparse.Namespace(elf=elf, smp=1, debug_console=False, el2=False,
-                                         unimp=True, timeout=15, failure=None), verify_mask)
-            print("PASS", elf.name, "missing EL0 interrupt mask stops before dispatch", flush=True)
+            for name, mask in (*MASKS.items(), ("svc-1", 0)):
+                immediate = int(name == "svc-1")
+                # MOV X8, #4; SVC #imm; BRK if the trap unexpectedly returns.
+                (bsp / "boundary.bin").write_bytes(struct.pack("<3I", 0xd2800088,
+                                                               0xd4000001 | (immediate << 5), BRK))
+                cpu.write_text(original)
+                if mask:
+                    replace(cpu, '"mov x8, #0x3c0"', f'"mov x8, #{0x3c0 ^ mask:#x}"')
+                subprocess.run(["cargo", "kernel-build", *flags], cwd=tree, env=env, check=True)
+                control = f"missing-mask-{name}" if mask else name
+                elf = args.artifacts / f"{profile}-{control}.elf"
+                shutil.copyfile(target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt", elf)
+                guest.run(argparse.Namespace(elf=elf, smp=1, debug_console=False, el2=False,
+                                             unimp=True, timeout=15, failure=(immediate, mask)), verify_el0_rejection)
+                print("PASS", elf.name, "compatibility trap rejected before syscall dispatch", flush=True)
     with tempfile.TemporaryDirectory(prefix="tyrne-boundary-el1-") as tmp:
         tree = Path(tmp)
         extract_archive(archive, tree)

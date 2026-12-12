@@ -5,15 +5,17 @@
 //! See `docs/decisions/0012-boot-flow-qemu-virt.md` for the memory layout the
 //! linker script encodes.
 //!
-//! Also asserts the userland image (`userland/hello/hello.<profile>.bin`) that
-//! `main.rs` embeds via `include_bytes!` exists, and re-runs when it changes —
-//! it is produced by `tools/build-userland.sh` (ADR-0039), which must run
-//! before `cargo kernel-build`.
+//! Also checks the profile of `userland/hello/hello.<profile>.bin` and
+//! snapshots it for `main.rs` to embed via `include_bytes!`. The image comes
+//! from `tools/build-userland.sh` (ADR-0039), which must run before `cargo kernel-build`.
 
 #[path = "src/memory_layout.rs"]
 mod memory_layout;
 
 use memory_layout::{KERNEL_IMAGE_START, KERNEL_LINK_OFFSET, PMM_EXTENT_END, PMM_EXTENT_START};
+use std::io::Read;
+
+const HELLO_PAGE_BYTES: usize = 4096; // Keep in sync with the userland linker assertion.
 
 fn main() {
     // Reject incompatible images before rustc expands competing modes.
@@ -54,22 +56,33 @@ fn main() {
         return;
     }
 
-    // Userland image (ADR-0039 / T-027): `main.rs` embeds this via
-    // `include_bytes!`. It is produced by `tools/build-userland.sh`
-    // (cargo build -> rust-objcopy) — NOT by this build script (no nested
-    // cargo). Fail loudly with the remedy if it is absent, rather than letting
-    // `include_bytes!` emit an opaque "file not found".
+    // Keep these markers in sync with the userspace linker configuration.
     let profile = std::env::var("PROFILE").expect("Cargo must supply PROFILE");
-    let flag = if profile == "release" {
-        " --release"
-    } else {
-        ""
+    let (tag, flag) = match profile.as_str() {
+        "debug" => (b"TYRD", ""),
+        "release" => (b"TYRR", " --release"),
+        _ => panic!("Cargo must supply the debug or release profile"),
     };
     let image = format!("{manifest_dir}/../userland/hello/hello.{profile}.bin");
     println!("cargo:rerun-if-changed={image}");
-    if !std::fs::metadata(&image).is_ok_and(|meta| meta.is_file() && meta.len() > 0) {
+    let mut bytes = Vec::with_capacity(HELLO_PAGE_BYTES + 1);
+    let loaded = std::fs::File::open(&image).and_then(|file| {
+        file.take((HELLO_PAGE_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+    });
+    if loaded.is_err() || bytes.is_empty() {
         println!("cargo::error=missing or empty {profile} userland image, run tools/build-userland.sh{flag}");
         return;
     }
-    println!("cargo:rustc-env=TYRNE_HELLO_IMAGE={image}");
+    if bytes.len() <= tag.len() || bytes.len() > HELLO_PAGE_BYTES || !bytes.ends_with(tag) {
+        println!("cargo::error=invalid {profile} userland image (size or linker profile tag), run tools/build-userland.sh{flag}");
+        return;
+    }
+
+    // Embed the bytes just checked rather than reopening a public path that
+    // another conversion may replace between the build script and rustc.
+    let out_dir = std::env::var("OUT_DIR").expect("Cargo must supply OUT_DIR");
+    let snapshot = format!("{out_dir}/hello.bin");
+    std::fs::write(&snapshot, bytes).expect("write validated userland snapshot");
+    println!("cargo:rustc-env=TYRNE_HELLO_IMAGE={snapshot}");
 }

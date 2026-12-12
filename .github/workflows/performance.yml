@@ -44,8 +44,11 @@ jobs:
           echo "PERF_EVIDENCE=$PERF_EVIDENCE" >> "$GITHUB_ENV"
           mkdir -p "$PERF_EVIDENCE"
           date +%s > "$PERF_EVIDENCE/started-seconds"
+          status=$(git status --porcelain=v1 --untracked-files=all)
           {
             echo "source_sha=$(git rev-parse HEAD)"
+            echo "source_tree=$(git rev-parse 'HEAD^{tree}')"
+            if [[ -z "$status" ]]; then echo 'source_worktree=clean'; else echo 'source_worktree=dirty'; fi
             echo "run_id=$GITHUB_RUN_ID"
             echo "run_attempt=$GITHUB_RUN_ATTEMPT"
             echo "started_utc=$(date -u +%FT%TZ)"

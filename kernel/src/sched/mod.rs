@@ -508,7 +508,7 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     /// - [`SchedError::InvalidUserStack`] for a zero or misaligned user stack.
     /// - [`SchedError::QueueFull`] if the ready queue is at capacity.
     ///
-    /// - [`SchedError::Occupied`] for an occupied slot, table or user AS.
+    /// - [`SchedError::Occupied`] for an occupied slot or any prior user registration.
     /// - [`SchedError::InvalidBinding`] for a missing table or invalid user range.
     ///
     /// These errors leave the context and registration untouched.
@@ -531,6 +531,10 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     /// installed and `EPD0` cleared. The entry trampoline installs no
     /// `TTBR0` of its own.
     ///
+    /// The cooperative profile admits a single user context for this
+    /// scheduler's lifetime. Its complete kernel stack must be disjoint
+    /// from every other retained allocation, including kernel task stacks.
+    /// No address in it may be reused while a saved frame can resume.
     /// For accepted inputs the caller must verify the live Task/AS pair,
     /// including uniqueness of the physical root, and retain those bindings.
     /// A mapped executable page at VA zero is valid.
@@ -584,7 +588,7 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
             return Err(SchedError::InvalidBinding);
         }
         if self.task_handles.get(idx) != Some(&None)
-            || self.task_cap_tables.contains(&Some(cap_table))
+            || self.task_cap_tables.iter().any(Option::is_some)
             || self
                 .task_address_space_handles
                 .contains(&Some(address_space_handle))
@@ -2227,6 +2231,7 @@ mod tests {
                 (a, other, &raw mut second),
                 (b, other, &raw mut first),
                 (b, space, &raw mut second),
+                (b, other, &raw mut second),
             ] {
                 assert_eq!(
                     sched.add_user_task(&cpu, h, root, 4096, 8192, other_stack.top(), ptr),

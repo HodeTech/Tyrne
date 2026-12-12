@@ -448,7 +448,9 @@ unsafe impl Mmu for QemuVirtMmu {
         // either way, the trait surface should reject the request
         // rather than silently drop EXECUTE. (2026-05-09 review-round
         // Finding 3.)
-        if flags.contains(MappingFlags::DEVICE) && flags.contains(MappingFlags::EXECUTE) {
+        if flags.contains(MappingFlags::DEVICE)
+            && (flags.contains(MappingFlags::EXECUTE) || flags.contains(MappingFlags::USER))
+        {
             return Err(MmuError::InvalidFlags);
         }
 

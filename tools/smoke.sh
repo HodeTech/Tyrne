@@ -100,9 +100,22 @@ if [[ ! -f "$KERNEL" ]]; then
     exit 1
 fi
 
+SNAPSHOT=""
+OBSERVER_PID=""
+# shellcheck disable=SC2317,SC2329  # Invoked by the EXIT trap.
+cleanup() {
+    if [[ -n "$OBSERVER_PID" ]]; then
+        kill -TERM "$OBSERVER_PID" 2>/dev/null || true
+        wait "$OBSERVER_PID" 2>/dev/null || true
+    fi
+    if [[ -n "$SNAPSHOT" ]]; then rm -rf "$SNAPSHOT"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 if [[ -n "$EXPECTED" ]]; then
     SNAPSHOT=$(mktemp -d "${TMPDIR:-/tmp}/tyrne-elf.XXXXXX")
-    trap 'rm -rf "$SNAPSHOT"' EXIT
     cp -- "$KERNEL" "$SNAPSHOT/kernel.elf"
     KERNEL="$SNAPSHOT/kernel.elf"
 fi
@@ -116,6 +129,17 @@ fi
 echo "smoke: ELF SHA-256 $DIGEST" >&2
 LOG="${TMPDIR:-/tmp}/tyrne-smoke.$$.log"
 echo "smoke: $KERNEL ($PROFILE, debug-console=$DEBUG_CONSOLE, budget ${TO}s) log -> $LOG" >&2
+DEADLINE="$(dirname "$0")/qemu_deadline.py"
+
+# Bash runs signal traps promptly while waiting for an asynchronous job.
+observe() {
+    python3 "$DEADLINE" "$@" &
+    OBSERVER_PID=$!
+    local status=0
+    wait "$OBSERVER_PID" || status=$?
+    OBSERVER_PID=""
+    return "$status"
+}
 
 # A serial marker cannot prove peer execution. The SMP observer also
 # checks the linked image and each stopped peer through QMP.
@@ -124,8 +148,10 @@ if [[ "$SMP" != 1 ]]; then
     CHECK=(python3 "$OBSERVER" --smp "$SMP" --timeout "$TO")
     if [[ "$DEBUG_CONSOLE" == on ]]; then CHECK+=(--debug-console); fi
     if [[ ${#INT_FLAGS[@]} -ne 0 ]]; then CHECK+=(--unimp); fi
-    "${CHECK[@]}" "$KERNEL" 2>&1 | tee "$LOG"
-    exit $?
+    rc=0
+    observe --observer "$LOG" "${CHECK[@]}" "$KERNEL" || rc=$?
+    cat "$LOG"
+    exit "$rc"
 fi
 
 # This guest parks forever. Only our own deadline is a normal exit,
@@ -138,7 +164,7 @@ QEMU_ARGS=(
     -kernel "$KERNEL"
 )
 rc=0
-python3 "$(dirname "$0")/qemu_deadline.py" "$TO" "$LOG" qemu-system-aarch64 "${QEMU_ARGS[@]}" || rc=1
+observe "$TO" "$LOG" qemu-system-aarch64 "${QEMU_ARGS[@]}" || rc=1
 
 echo "===== trace =====" >&2
 cat "$LOG"

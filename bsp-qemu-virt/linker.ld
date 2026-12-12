@@ -117,7 +117,7 @@ SECTIONS {
     /* ADR-0050: one permanent 16 KiB stack for each possible peer. */
     . = ALIGN(4096);
     __secondary_stacks = .;
-    . = . + 3 * 16K;
+    . = . + 3 * __peer_stack_bytes;
     __stack_bottom = .;
     . = . + 64K;
     __stack_top = .;
@@ -126,12 +126,14 @@ SECTIONS {
            __empty_l0 - KERNEL_HH_OFFSET < 0x100000000,
            "empty L0 must have a low 32-bit physical address")
     ASSERT(__boot_pt_end <= __secondary_stacks && (__secondary_stacks & 4095) == 0 &&
-        __stack_bottom - __secondary_stacks == 49152 && (__stack_top & 4095) == 0,
+        __stack_bottom - __secondary_stacks == 3 * __peer_stack_bytes && (__stack_top & 4095) == 0,
         "kernel: bootstrap tables and aligned stacks must be disjoint")
     /* Low physical address of `_start`, used as the forced-low ELF entry. */
     ASSERT((tyrne_secondary & 3) == 0 && tyrne_secondary >= __text_start &&
         tyrne_secondary < __text_end && (tyrne_park_vectors & 2047) == 0,
         "kernel: invalid secondary entry or parked vectors")
+    ASSERT(!DEFINED(tyrne_run_vectors) || (tyrne_run_vectors & 2047) == 0,
+        "kernel: run vectors must be 2 KiB aligned")
     _start_phys = _start - KERNEL_HH_OFFSET;
     ASSERT(_start_phys == KERNEL_IMAGE_PHYS_BASE,
         "kernel: physical entry must match the configured image base")

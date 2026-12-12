@@ -107,7 +107,9 @@ def snapshot(req, symbols, case):
 
 
 def sleeping(cpu, symbols):
-    return cpu["PC"] == symbols["tyrne_idle_delivery"] - 4 and cpu["PSTATE"] & 0x3cf == 0x3c5
+    wfi = symbols["tyrne_run_idle"] + 20
+    delivery = symbols["tyrne_idle_delivery"]
+    return cpu["PC"] in (wfi, delivery - 4, delivery) and cpu["PSTATE"] & 0x3cf == 0x3c5
 
 
 def observed(req, symbols, args):
@@ -135,7 +137,12 @@ def observed(req, symbols, args):
         expected[1] = 0
     if words(req, symbols, "TYRNE_STOPPED", args.smp) != expected:
         return False
-    if not pre["terminal_cpus"](req, symbols, args.smp, (1,) if case == "no-stop" else ()):
+    if case == "no-stop":
+        cpus = guest.sample_cpus(req, args.smp)
+        if not sleeping(cpus[1], symbols) or any(
+                not guest.is_parked(cpu, symbols["tyrne_reject_wait"]) for i, cpu in cpus.items() if i != 1):
+            return False
+    elif not pre["terminal_cpus"](req, symbols, args.smp):
         return False
     args.final = snapshot(req, symbols, case)
     time.sleep(.075)
@@ -170,6 +177,68 @@ def lifecycle(trace, n, setup):
             bank[raw] += 1
         pairs.append(bank)
     return writes, pairs
+
+
+def busy_deliveries(trace, n, vectors):
+    """Pair each IRQ entry with the next acknowledged interrupt on its vCPU."""
+    busy = [0] * 4
+    pending = {}
+    entry_cpu = None
+    origin = None
+    for line in trace.splitlines():
+        if line.startswith("Taking exception"):
+            require(entry_cpu is None, "overlapping IRQ entry fields")
+            cpu = int(line.rsplit(" ", 1)[1])
+            require(0 <= cpu < n and cpu not in pending, "exception before IRQ acknowledgement")
+            if line.startswith(irq.IRQ):
+                entry_cpu, origin = cpu, None
+        elif entry_cpu is not None and line.startswith("...from EL"):
+            match = re.fullmatch(r"\.\.\.from EL([01]) to EL1", line)
+            require(match and origin is None, "invalid IRQ origin")
+            origin = int(match[1])
+        elif entry_cpu is not None and line.startswith("...to EL"):
+            match = re.fullmatch(r"\.\.\.to EL1 PC (0x[0-9a-f]+) PSTATE (0x[0-9a-f]+)", line)
+            require(match and origin is not None, "missing IRQ origin or vector")
+            vector, status = (int(word, 0) for word in match.groups())
+            require(vector == vectors + (0x280 if origin else 0x480) and status & 0x3CF == 0x3C5,
+                    "IRQ vector or handler mask disagrees with entry")
+            pending[entry_cpu] = origin
+            entry_cpu = None
+        elif line.startswith("gic_cpu_read "):
+            match = irq.GIC_INTERFACE.fullmatch(line)
+            require(match, "invalid GIC read")
+            _, cpu, address, value = match.groups()
+            cpu, address, raw = int(cpu), int(address, 0), int(value, 0)
+            if address == 12 and raw != 1023:
+                require(cpu in pending, f"CPU {cpu} acknowledged an interrupt without an IRQ entry")
+                if pending.pop(cpu) == 0 and raw & 1023 == 1:
+                    busy[cpu] += 1
+    require(entry_cpu is None and not pending, "IRQ without acknowledgement")
+    return busy
+
+
+def check_busy(trace, n, symbols):
+    busy = busy_deliveries(trace, n, symbols["tyrne_run_vectors"])
+    require(symbols["final"]["BUSY"] == busy,
+            f"EL0 work delivery counts {symbols['final']['BUSY']} disagree with IRQ and IAR trace {busy}")
+    return sum(busy)
+
+
+def busy_controls(trace, n, symbols):
+    final = symbols["final"]
+    for index in (0, 3):
+        spoofed = final["BUSY"].copy()
+        spoofed[index] += 1
+        irq.reject(check_busy, trace, n, dict(symbols, final={**final, "BUSY": spoofed}))
+    if any(final["BUSY"]):
+        # Keep a valid EL1 vector for the changed origin. A witness must still
+        # fail if a real EL0 delivery is reassigned to an idle IRQ.
+        vectors = symbols["tyrne_run_vectors"]
+        changed = trace.replace("...from EL0 to EL1", "...from EL1 to EL1").replace(
+            f"...to EL1 PC {vectors + 0x480:#x}", f"...to EL1 PC {vectors + 0x280:#x}")
+        require(busy_deliveries(changed, n, vectors) == [0] * 4, "invalid idle-only control")
+        irq.reject(check_busy, changed, n, symbols)
+    print("Synthetic rejection: fabricated per-CPU work counts and idle-only delivery")
 
 
 def success(state, n):
@@ -223,9 +292,11 @@ def verify(log, trace, n, console, symbols, cpus, case):
     writes, pairs = lifecycle(trace, n, case == "setup")
     if case == "setup":
         require(not events[hvc:] and not any(state["OBS"] + state["COMPLETE"])
+                and not any(state["BUSY"])
                 and state["PROOF"] == [1, 0, 0, 0, 0, 0] and pairs == [{}, {1: 1}]
                 and writes == {0x20001: 1, 0x10002: 1}, "unexpected startup delivery")
-        return
+        return 0
+    busy = check_busy(trace, n, symbols)
     rows = [state["REMOTE"][i*8:i*8+8] for i in range(n)]
     stats = [state["OBS"][i*16:i*16+16] for i in range(n)]
     for i in range(n):
@@ -296,14 +367,16 @@ def verify(log, trace, n, console, symbols, cpus, case):
         if case == "late":
             expected_writes[0x10002] += 1
     require(writes == expected_writes, f"wrong SGIR writes {writes} expected {expected_writes}")
+    return busy
 
 
 def exercise(elf, n, console, case):
     args = argparse.Namespace(elf=elf, smp=n, debug_console=console, el2=False, unimp=True,
                               timeout=20, failure=case)
     def check(log, trace, count, enabled, symbols, cpus, failure):
-        verify(log, trace, count, enabled, symbols, cpus, failure)
+        args.busy = verify(log, trace, count, enabled, symbols, cpus, failure)
         if failure == "normal" and count > 1:
+            busy_controls(trace, count, symbols)
             bad = re.sub(r"(gic_cpu_write cpu 0 iface write at 0x00000010 )0x00000403",
                          r"\g<1>0x00000003", trace, count=1)
             irq.reject(verify, log, bad, count, enabled, symbols, cpus, failure)
@@ -312,7 +385,6 @@ def exercise(elf, n, console, case):
                 changed = dict(symbols, final={**final, word: [1] if word == "FAILED" else [0]*len(final[word])})
                 irq.reject(verify, log, trace, count, enabled, changed, cpus, failure)
             print("Synthetic rejection: truncated EOI, failure, missing report and missing work")
-        args.busy = sum(symbols["final"]["BUSY"])
     guest.run(args, check, observed=observed, inspect=inspect, extra_trace=(*irq.GIC_EVENTS, "gic_dist_write"))
     print("PASS", elf.name, n, case, "busy deliveries", args.busy, flush=True)
     return args.busy
@@ -375,8 +447,19 @@ def matrix(description, feature, cases_all, marker, inject, trial, check_image, 
                             check_image(dis, elf, console)
 
 
+def check_remote_frame(dis):
+    irq.check_frame(dis, preempt=True, remote=True)
+    for tail in ("tyrne_run_failure", "tyrne_notify_stop", "tyrne_run_stop"):
+        prefix, label, body = dis.partition(f"<{tail}>:")
+        changed, count = re.subn(r"(ubfx\s+x3, x2, #32, #)8\b", r"\g<1>7", body, count=1)
+        require(label and count == 1, f"missing affinity control in {tail}")
+        irq.reject(lambda disassembly: irq.check_frame(disassembly, preempt=True, remote=True),
+                   prefix + label + changed)
+    print("Synthetic rejection: incomplete affinity in failure, notification and stop paths")
+
+
 def check_image(dis, elf, console):
-    irq.check_frame(dis, preempt=True)
+    check_remote_frame(dis)
     for count in (1, 2, 3, 4):
         busy = sum(exercise(elf, count, console, "normal") for _ in range(1 if count == 1 else 3))
         require(count == 1 or busy > 0, "no work SGI during EL0 execution")

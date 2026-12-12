@@ -2,9 +2,9 @@
 //!
 //! When the `perf-bench` Cargo feature is enabled this BSP becomes a
 //! **measurement build**: instead of the cooperative IPC demo + the first EL0
-//! task, [`run`] sets up two kernel tasks, drives the scheduler / IPC
-//! primitives in tight loops, times each with [`Timer::now_ns`], prints the
-//! per-operation cost, and parks. The entire normal workload is compiled out
+//! task, [`run`][crate::perf_bench::run] sets up two kernel tasks, drives
+//! the scheduler / IPC primitives in tight loops, times each with [`Timer::now_ns`],
+//! prints the per-operation cost, and parks. The entire normal workload is compiled out
 //! under the feature (see `kernel_main_high`'s `#[cfg]` split), so with the
 //! feature **off** the production kernel is byte-identical to before T-029.
 //!

@@ -9,17 +9,44 @@ use super::{
 };
 use crate::cap::Capability;
 use core::num::NonZeroUsize;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
 
-// Relaxed ordering suffices for uniqueness. Each store publishes its own state.
-// The BSP creates its sole domain before starting any peer.
-static NEXT_DOMAIN: AtomicUsize = AtomicUsize::new(1);
+// ADR-0057. One claim across all driver types. No release, including on drop.
+// This bit conveys exclusion only. STORE publishes the initialized manager.
+static CLAIMED: AtomicBool = AtomicBool::new(false);
+
+fn claim_with(mut attempt: impl FnMut() -> Result<bool, bool>) -> Result<(), Error> {
+    for _ in 0..16 {
+        match attempt() {
+            Ok(_) => return Ok(()),
+            Err(true) => return Err(Error::IsolatedDomainClaimed),
+            Err(false) => {}
+        }
+    }
+    Err(Error::IsolatedClaimExhausted)
+}
+
+#[inline(never)]
+fn claim_boot_domain() -> Result<(), Error> {
+    claim_with(|| CLAIMED.compare_exchange_weak(false, true, Ordering::Relaxed, Ordering::Relaxed))
+}
+
+/// The isolated driver extends the ordinary local MMU completion contract.
+/// Its invalidations must synchronize every admitted user of a shared root.
+pub trait IsolatedDriver: Mmu {
+    /// Read the immutable allocation generation. Ordinary roots return zero.
+    fn generation(space: &Self::AddressSpace) -> u32;
+    /// Check the live command, detach every owner and complete the final
+    /// synchronized sweep. Reject before mutation or stop on partial failure.
+    fn detach_and_sweep(&self, space: &Self::AddressSpace) -> bool;
+}
 
 /// Identity of one live root in this management domain, including both generations.
 /// Deliberately omit Debug to keep both management handles private.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct Registration {
     domain: NonZeroUsize,
+    generation: u32,
     root: PhysFrame,
     cap: CapHandle,
     handle: AddressSpaceHandle,
@@ -29,29 +56,37 @@ pub struct Registration {
 /// Share only inert hardware identities with authorized readers.
 pub struct Isolated<M: Mmu> {
     domain: NonZeroUsize,
+    high_water: u32,
+    leaves: [usize; super::ADDRESS_SPACE_ARENA_CAPACITY],
     table: CapabilityTable,
     arena: AddressSpaceArena<M>,
 }
 
-impl<M: Mmu> Isolated<M> {
-    /// Create an empty management domain.
+impl<M: IsolatedDriver> Isolated<M> {
+    /// Permanently claim the only production manager for this boot.
     ///
     /// # Errors
     ///
-    /// Return [`Error::IsolatedDomainsExhausted`] before a domain identity could repeat.
+    /// A second claim returns [`Error::IsolatedDomainClaimed`]. Sixteen
+    /// failed exclusive stores return [`Error::IsolatedClaimExhausted`].
     pub fn new() -> Result<Self, Error> {
-        let domain = NEXT_DOMAIN
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
-                next.checked_add(1)
-            })
-            .ok()
-            .and_then(NonZeroUsize::new)
-            .ok_or(Error::IsolatedDomainsExhausted)?;
-        Ok(Self {
+        claim_boot_domain()?;
+        Ok(Self::empty(NonZeroUsize::MIN))
+    }
+
+    fn empty(domain: NonZeroUsize) -> Self {
+        Self {
             domain,
+            high_water: 0,
+            leaves: [0; super::ADDRESS_SPACE_ARENA_CAPACITY],
             table: CapabilityTable::new(),
             arena: AddressSpaceArena::new(),
-        })
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn simulated(identity: NonZeroUsize) -> Self {
+        Self::empty(identity)
     }
 
     /// Construct and record a root after checking capacity and root uniqueness.
@@ -86,18 +121,26 @@ impl<M: Mmu> Isolated<M> {
         if mmu.address_space_root(&inner) != root {
             return Err(Error::RootMismatch);
         }
+        let generation = M::generation(&inner);
+        if generation <= self.high_water {
+            return Err(Error::InvalidGeneration);
+        }
         let handle =
             create_address_space(&mut self.arena, AddressSpace::from_mmu_address_space(inner))?;
         match self.table.insert_root(Capability::new(
             CapRights::empty(),
             CapObject::AddressSpace(handle),
         )) {
-            Ok(cap) => Ok(Registration {
-                domain: self.domain,
-                root,
-                cap,
-                handle,
-            }),
+            Ok(cap) => {
+                self.high_water = generation;
+                Ok(Registration {
+                    generation,
+                    domain: self.domain,
+                    root,
+                    cap,
+                    handle,
+                })
+            }
             Err(error) => {
                 destroy_address_space(&mut self.arena, handle)?;
                 Err(Error::CapError(error))
@@ -118,6 +161,7 @@ impl<M: Mmu> Isolated<M> {
         get_address_space(&self.arena, id.handle)
             .filter(|space| space.root_frame(mmu) == id.root)
             .map(AddressSpace::inner)
+            .filter(|space| M::generation(space) == id.generation)
             .ok_or(Error::StaleHandle)
     }
 
@@ -136,6 +180,8 @@ impl<M: Mmu> Isolated<M> {
         flags: MappingFlags,
     ) -> Result<(), Error> {
         self.resolve(mmu, id)?;
+        let leaves = &mut self.leaves[usize::from(id.handle.slot().index())];
+        let next = leaves.checked_add(1).ok_or(Error::InvalidLeafCount)?;
         cap_map(
             &self.table,
             id.cap,
@@ -145,7 +191,9 @@ impl<M: Mmu> Isolated<M> {
             va,
             frame,
             flags,
-        )
+        )?;
+        *leaves = next;
+        Ok(())
     }
 
     /// Remove one leaf after checking the complete registration.
@@ -156,7 +204,9 @@ impl<M: Mmu> Isolated<M> {
     /// Reject stale authority and propagate the ordinary removal errors.
     pub fn unmap(&mut self, id: Registration, mmu: &M, va: VirtAddr) -> Result<PhysFrame, Error> {
         self.resolve(mmu, id)?;
-        cap_unmap(&self.table, id.cap, mmu, &mut self.arena, va)
+        let frame = cap_unmap(&self.table, id.cap, mmu, &mut self.arena, va)?;
+        self.account_removal(id, 1);
+        Ok(frame)
     }
 
     /// Remove two leaves with one full invalidation. Each result reports
@@ -185,20 +235,77 @@ impl<M: Mmu> Isolated<M> {
         });
         if results.iter().any(Result::is_ok) {
             mmu.invalidate_tlb_all();
+            self.account_removal(id, results.iter().filter(|r| r.is_ok()).count());
         }
         results
     }
 
-    /// Retire the sole authority and live object after verified detach.
+    fn account_removal(&mut self, id: Registration, count: usize) {
+        // Committed unmaps must return their frames. Impossible counts
+        // permanently disqualify the registration from retirement.
+        let leaves = &mut self.leaves[usize::from(id.handle.slot().index())];
+        if *leaves != usize::MAX {
+            *leaves = leaves.checked_sub(count).unwrap_or(usize::MAX);
+        }
+    }
+
+    /// Detach and sweep the empty tree before retiring its sole authority.
     /// This operation by itself cannot authorize freeing any allocation.
     ///
     /// # Errors
     ///
-    /// Reject a stale registration before consuming the capability.
+    /// Reject stale authority, live leaves or missing driver completion.
     pub fn retire(&mut self, mmu: &M, id: Registration) -> Result<(), Error> {
-        self.resolve(mmu, id)?;
+        let space = self.resolve(mmu, id)?;
+        if self.leaves[usize::from(id.handle.slot().index())] != 0 || !mmu.detach_and_sweep(space) {
+            return Err(Error::IncompleteRetirement);
+        }
         self.table.cap_drop(id.cap).map_err(Error::CapError)?;
         destroy_address_space(&mut self.arena, id.handle)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{claim_with, Error, Isolated};
+    use tyrne_test_hal::FakeMmu;
+
+    #[test]
+    fn claim_has_a_finite_exclusive_budget() {
+        let mut attempts = 0;
+        assert_eq!(
+            claim_with(|| {
+                attempts += 1;
+                Err(false)
+            }),
+            Err(Error::IsolatedClaimExhausted)
+        );
+        assert_eq!(attempts, 16);
+        let mut attempts = 0;
+        assert_eq!(
+            claim_with(|| {
+                attempts += 1;
+                if attempts == 16 {
+                    Ok(false)
+                } else {
+                    Err(false)
+                }
+            }),
+            Ok(())
+        );
+        assert_eq!(attempts, 16);
+        assert_eq!(claim_with(|| Err(true)), Err(Error::IsolatedDomainClaimed));
+    }
+
+    #[test]
+    fn production_claim_survives_drop() {
+        {
+            assert!(Isolated::<FakeMmu>::new().is_ok());
+        }
+        assert!(matches!(
+            Isolated::<FakeMmu>::new(),
+            Err(Error::IsolatedDomainClaimed)
+        ));
     }
 }

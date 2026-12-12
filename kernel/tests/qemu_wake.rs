@@ -111,3 +111,62 @@ fn commit_and_notify_straddle_every_idle_boundary() {
         }
     }
 }
+
+#[test]
+#[allow(
+    clippy::unwrap_used,
+    reason = "bounded host transaction and known controller"
+)]
+fn notification_follows_unlocked_publication() {
+    use tyrne_hal::{IrqController, IrqNumber};
+    use tyrne_kernel::sync::IrqLock;
+    use tyrne_test_hal::{FakeCpu, FakeIrqController};
+
+    let cpu = FakeCpu::new();
+    let peer = FakeCpu::with_core_id(1);
+    let gic = FakeIrqController::new();
+    let mut tasks = TaskArena::default();
+    let owner = Owner {
+        cpu: 1,
+        task: create_task(&mut tasks, Task::new(7, BOOTSTRAP_ADDRESS_SPACE_HANDLE)).unwrap(),
+    };
+    let mut domain = PinnedIpc::default();
+    let (mut tx, mut rx) = (CapabilityTable::new(), CapabilityTable::new());
+    let (send, recv) = domain.grant(&mut tx, &mut rx, owner).unwrap();
+    assert_eq!(domain.recv(owner, recv, &mut rx), Ok(RecvOutcome::Pending));
+    let domain = IrqLock::new(domain);
+    let version = Version::new();
+    let mut saved = Some(version.sample());
+    let work = IrqNumber(Signal::Work as u32);
+    gic.enable(work);
+    let target = domain
+        .try_with(&cpu, |locked| {
+            assert!(!cpu.irqs_enabled());
+            let (outcome, target) = locked
+                .send(send, &mut tx, Message::default(), None)
+                .unwrap();
+            assert_eq!(outcome, SendOutcome::Delivered);
+            version.publish().unwrap();
+            assert!(domain.try_with(&peer, |_| ()).is_err());
+            assert_eq!(gic.pending_count(), 0);
+            target
+        })
+        .unwrap();
+    assert!(cpu.irqs_enabled());
+    assert_eq!(Signal::Work.directed(0, target.cpu, 2), Some(0x20001));
+    gic.inject(work);
+    let ack = gic.acknowledge().unwrap();
+    assert_eq!(ack.line(), work);
+    gic.end_of_interrupt(ack);
+    assert!(version.take(&mut saved, false));
+    domain
+        .try_with(&peer, |locked| {
+            assert!(matches!(
+                locked.recv(owner, recv, &mut rx),
+                Ok(RecvOutcome::Received { .. })
+            ));
+            assert!(locked.retire(owner));
+        })
+        .unwrap();
+    assert_eq!(gic.eoi_history(), vec![work]);
+}

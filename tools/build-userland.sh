@@ -28,7 +28,16 @@ cd "$ROOT"
 
 # Select the same artifact location for Cargo and objcopy.
 TARGET_DIR="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}"
-BUILD=(cargo build -p tyrne-userland-hello --target aarch64-unknown-none --target-dir "$TARGET_DIR")
+BIN="userland/hello/hello.$PROFILE.bin"
+mkdir -p userland/hello/.tmp
+tmp=$(mktemp -d "$ROOT/userland/hello/.tmp/image.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+# Invalidate the previous profile artifact if this conversion fails. Cargo
+# copies the linked ELF into a private directory while holding its build lock.
+# Another same-profile build can then reuse the public Cargo path safely.
+rm -f "$BIN"
+BUILD=(cargo build --locked -p tyrne-userland-hello --target aarch64-unknown-none
+    --target-dir "$TARGET_DIR" -Z unstable-options --artifact-dir "$tmp")
 if [[ "$PROFILE" == "release" ]]; then
     BUILD+=(--release)
 fi
@@ -50,8 +59,7 @@ if [[ -z "$OBJCOPY" || ! -x "$OBJCOPY" ]]; then
     exit 1
 fi
 
-ELF="${TARGET_DIR}/aarch64-unknown-none/${PROFILE}/hello"
-BIN="userland/hello/hello.$PROFILE.bin"
+ELF="$tmp/hello"
 if [[ ! -f "$ELF" ]]; then
     echo "error: expected userland ELF not found at $ELF" >&2
     exit 1
@@ -59,11 +67,10 @@ fi
 
 # Publish complete files by same-directory rename. The BSP selects only
 # the profile-specific path. Keep the historical raw image for inspection.
-tmp=$(mktemp -d userland/hello/.image.XXXXXXXX)
-trap 'rm -rf "$tmp"' EXIT
 "$OBJCOPY" -O binary "$ELF" "$tmp/image.bin"
 test -s "$tmp/image.bin"
+size=$(wc -c < "$tmp/image.bin" | tr -d ' ')
 cp "$tmp/image.bin" "$tmp/hello.bin"
 mv -f "$tmp/image.bin" "$BIN"
 mv -f "$tmp/hello.bin" userland/hello/hello.bin
-echo "build-userland: wrote $BIN ($(wc -c < "$BIN" | tr -d ' ') bytes)" >&2
+echo "build-userland: wrote $BIN ($size bytes)" >&2

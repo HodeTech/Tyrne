@@ -68,7 +68,8 @@ const _: () = {
     assert!(core::mem::offset_of!(Rendezvous, rejected) == 4);
     assert!(core::mem::offset_of!(Rendezvous, phase) == 24);
     assert!(core::mem::offset_of!(Rendezvous, slots) == 8);
-    assert!(ENTERING == 2 && REQUESTED == 1 && STARTING == 0);
+    assert!(REQUESTED == 1 && ENTERING == 2 && READY == 3);
+    assert!(STARTING == 0 && COMPLETE == 1 && ABORTED == 2);
 };
 
 pub(crate) fn supported(count: u32, reset_el: u64, isolated: bool) -> bool {
@@ -77,12 +78,13 @@ pub(crate) fn supported(count: u32, reset_el: u64, isolated: bool) -> bool {
 }
 
 pub(crate) fn membership(count: u32, complete: bool) -> (u32, u32) {
-    let present = if (1..=4).contains(&count) {
+    // The first mask describes the requested topology, including failed slots.
+    let requested = if (1..=4).contains(&count) {
         (1 << count) - 1
     } else {
         0
     };
-    (present, if complete { present } else { 0 })
+    (requested, if complete { requested } else { 0 })
 }
 
 /// Hardware access is private to the board. `CPU_ON` has no caller-supplied
@@ -231,9 +233,9 @@ impl Layout {
             || low != 0
             || high != self.root
             || mair != self.mair
-            || ctl & self.enable != self.enable
-            || ctl & 0x200 != 0
-        // SCTLR_EL1.UMA
+            // QEMU virt EL1 policy. Pin M/C/I, A, SA/SA0, UMA,
+            // nTWI/nTWE, WXN, E0E and EE without comparing reserved bits.
+            || ctl & (self.enable | 0x030d_021a) != self.enable | 0x0005_0018
         {
             return None;
         }

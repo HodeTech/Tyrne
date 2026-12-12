@@ -58,11 +58,20 @@ struct Domain {
 
 static DOMAIN: IrqLock<Option<Domain>> = IrqLock::new(None);
 static VERSIONS: [Version; 2] = [const { Version::new() }; 2];
+// SAFETY: The unique TYRNE_COMPLETE export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0045.
 #[unsafe(no_mangle)]
 static TYRNE_COMPLETE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+// SAFETY: The unique TYRNE_REMOTE export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0045.
 #[unsafe(no_mangle)]
 static TYRNE_REMOTE: [[AtomicU32; 8]; 4] = [const { [const { AtomicU32::new(0) }; 8] }; 4];
 
+// SAFETY: The unique TYRNE_BUSY export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0045.
 #[unsafe(no_mangle)]
 static TYRNE_BUSY: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 
@@ -253,13 +262,14 @@ pub(super) fn retire(here: &Local, local: &Bank, slot: usize) -> bool {
         .unwrap_or_else(|| fail())
         .try_borrow()
         .unwrap_or_else(|_| fail());
-    let deliveries = transaction(here, |domain| {
+    let (sends, drained) = transaction(here, |domain| {
         require(domain.owners[r] == owner);
-        domain.ipc.retire(owner);
-        VERSIONS[r].sample()
+        let drained = domain.ipc.retire(owner);
+        (VERSIONS[r].sample(), drained)
     });
     mark(here.id(), 4);
-    deliveries == 2
+    drained
+        && sends == 2
         && if r == 0 {
             // The first send vacates client slot 2 and advances generation
             // zero. The reply moves the ticket back into that slot at one.

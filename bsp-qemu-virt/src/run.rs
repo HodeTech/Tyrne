@@ -66,15 +66,26 @@ struct Stack(UnsafeCell<[u64; STACK_BYTES / 8]>);
 // No other code accesses the bytes. Audit: UNSAFE-2026-0041.
 unsafe impl Sync for Stack {}
 
+// SAFETY: Assembly indexes this unique aligned stack array by admitted
+// CPU before any Rust call can set SP. Audit: UNSAFE-2026-0041.
 #[unsafe(no_mangle)]
 static TYRNE_IRQ_STACKS: [Stack; 4] = [const { Stack(UnsafeCell::new([0; STACK_BYTES / 8])) }; 4];
 static SETUP: Gate = Gate::new();
+// SAFETY: The unique TYRNE_FAILED export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0041.
 #[unsafe(no_mangle)]
 static TYRNE_FAILED: AtomicU32 = AtomicU32::new(0);
 // Per-affinity diagnostic only. Zero means no local fault. No register,
 // address, capability or message content is exported.
+// SAFETY: The unique TYRNE_CAUSE export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0041.
 #[unsafe(no_mangle)]
 static TYRNE_CAUSE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+// SAFETY: The unique TYRNE_SETUP export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0041.
 #[unsafe(no_mangle)]
 pub(crate) static TYRNE_SETUP: AtomicU32 = AtomicU32::new(0);
 /// Every byte initialized before the first Rust borrow. The final
@@ -256,40 +267,24 @@ pub(crate) fn budget(hz: u64) -> impl FnMut() -> bool {
 }
 
 fn protect(id: usize) {
-    let (mut ctl, timer, features, mut pmu, tag, vectors): (u64, u64, u64, u64, u64, usize);
+    let (mut ctl, tag, vectors): (u64, u64, usize);
     // SAFETY: Masked EL1, separate bank per admitted affinity, high
-    // executable aligned VBAR. Clear only UMA in SCTLR. All timers and
-    // counters remain privileged. No safe register API exists.
-    // Audit: UNSAFE-2026-0041.
+    // executable aligned VBAR. Clear only UMA in SCTLR. No safe
+    // register API exists. Audit: UNSAFE-2026-0041.
     unsafe {
-        asm!("msr vbar_el1,{vbar}", "msr tpidr_el1,{id}", "msr cntkctl_el1,xzr",
+        asm!("msr vbar_el1,{vbar}", "msr tpidr_el1,{id}",
             "mrs {ctl},sctlr_el1","bic {ctl},{ctl},#0x200","msr sctlr_el1,{ctl}","isb",
-            "mrs {ctl},sctlr_el1","mrs {timer},cntkctl_el1","mrs {feat},id_aa64dfr0_el1",
-            "mrs {tag},tpidr_el1","mrs {read},vbar_el1",
+            "mrs {ctl},sctlr_el1","mrs {tag},tpidr_el1","mrs {read},vbar_el1",
             vbar=in(reg) core::ptr::addr_of!(tyrne_run_vectors), id=in(reg) bank(id),
-            ctl=out(reg) ctl, timer=out(reg) timer,feat=out(reg) features,
-            tag=out(reg) tag, read=out(reg) vectors,options(nostack));
+            ctl=out(reg) ctl, tag=out(reg) tag, read=out(reg) vectors,options(nostack));
     }
     require(
         ctl & 0x200 == 0
-            && timer == 0
+            && cpu::restrict_counters()
             && tag == bank(id)
             && vectors == core::ptr::addr_of!(tyrne_run_vectors) as usize
             && vectors % 2048 == 0,
     );
-    match (features >> 8) & 15 {
-        0 => {}
-        1 => {
-            // SAFETY: PMUv3 detected before register access. Only EL1
-            // can deny EL0 PMU access and verify it. Audit: UNSAFE-2026-0041.
-            unsafe {
-                asm!("msr pmuserenr_el0,xzr","isb","mrs {},pmuserenr_el0",
-                out(reg) pmu,options(nostack));
-            };
-            require(pmu == 0);
-        }
-        _ => fail(),
-    }
 }
 
 /// # Safety
@@ -419,15 +414,15 @@ fn service(here: &Local) -> Delivery {
         mode::signal(here, line.0, source);
         return Delivery::Signal;
     }
-    let (ctl, mask): (u64, u64);
+    let ctl: u64;
     // SAFETY: No nesting. Stop the local level source before EOIR.
-    // No safe timer or DAIF read exists. Audit: UNSAFE-2026-0021.
+    // No safe timer register read exists. Audit: UNSAFE-2026-0021.
     unsafe {
-        asm!("mrs {},cntv_ctl_el0","mrs {},daif","msr cntv_ctl_el0,{}","isb",
-        out(reg) ctl,out(reg) mask,in(reg) 2u64,options(nostack));
+        asm!("mrs {},cntv_ctl_el0","msr cntv_ctl_el0,{}","isb",
+        out(reg) ctl,in(reg) 2u64,options(nostack));
     };
     gic.end_of_interrupt(ack);
-    require(line == cpu::TIMER_IRQ && ctl & 7 == 5 && mask & 0x3c0 == 0x3c0);
+    require(line == cpu::TIMER_IRQ && ctl & 7 == 5);
     Delivery::Tick
 }
 
@@ -453,6 +448,10 @@ fn check_high() {
 ///
 /// Only the complete run IRQ trampoline calls this with an initialized
 /// aligned frame, no nested IRQs and exclusive `SP_EL1` storage.
+// SAFETY: The sole IRQ trampoline saves the complete local frame before
+// entering this symbol with DAIF masked. A safe function cannot express
+// exception-stack provenance or exclude nested entry.
+// Audit: UNSAFE-2026-0042.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn tyrne_timer_entry(raw: *mut Frame) {
     let here = Local::admitted();

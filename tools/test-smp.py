@@ -15,12 +15,12 @@ class WitnessTests(unittest.TestCase):
         self.sym = {"__bss_start": base + 256, "__boot_pt_start": base + 4096, "__text_start": base, "__text_end": base + 256, "__boot_pt_l0_hh": base + 4096,
                     "__secondary_stacks": base + 8192, "__stack_top": base + 122880,
                     "tyrne_record_pc": base + 8, "tyrne_peer_park": base + 128, "tyrne_reject_wait": base + 144}
-        self.cpus = {0: {}, 1: {"PSTATE": 0x3c5, "PC": base + 132, "SP": base + 16384}}
+        self.cpus = {0: {"PSTATE": 0x3c5}, 1: {"PSTATE": 0x3c5, "PC": base + 132, "SP": base + 16384}}
         self.rows = []
         for index, lo, hi in [(0, 57344, 122880), (1, 8192, 24576)]:
             self.rows.append(f"tyrne: core {index} ready aff={index} target={index + 1} pc={base + 8} "
                              f"sp={base + lo + 16} stack={base + lo}..{base + hi} el=1 daif=0x3c0 "
-                             "tcr=0x2b5103590 ttbr0=0 ttbr1=4096 mair=0xff00 sctlr=0x1005"
+                             "tcr=0x2b5103590 ttbr0=0 ttbr1=4096 mair=0xff00 sctlr=0x5101d"
                              f" bank={base + 256 + 512 * index} present=3 online=3")
         self.log = "\n".join(self.rows + [observer.DISPATCH, observer.EXIT, observer.COMPLETE])
         self.trace = (observer.HVC + "\n...from EL1 to EL2\n...with ESR 0x16/0x5a000000\n...handled as PSCI call\n") * 7
@@ -56,11 +56,16 @@ class WitnessTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 observer.validate_switch(bad.split(";"), empty)
 
+    def test_unmasked_primary_rejected(self):
+        self.cpus[0]["PSTATE"] = 0x345
+        with self.assertRaisesRegex(ValueError, "primary did not stop"):
+            self.check()
+
     def test_complete_synthetic_trace(self):
         self.check()
 
     def test_missing_reordered_or_malformed_data(self):
-        for log in [self.log.replace("sctlr=0x1005", "sctlr=0x1205"),
+        for log in [self.log.replace("sctlr=0x5101d", "sctlr=0x5121d"),
                     self.log.replace("online=3", "online=1"), self.log.replace("bank=", "bank=0"),
                     self.log.replace(f"pc={observer.OFFSET + 8}", f"pc={observer.OFFSET + 12}"),
                     self.log.replace(str(observer.OFFSET + 768), str(observer.OFFSET + 256)),

@@ -288,6 +288,9 @@ static BOOTSTRAP_AS_TABLE: Owned<CapabilityTable> = Owned::new();
 
 // ─── Userland image (ADR-0029 format / ADR-0039 build pipeline) ───────────────
 
+#[cfg(not(any(feature = "irq-check", feature = "preempt")))]
+const HELLO: &[u8] = include_bytes!(env!("TYRNE_HELLO_IMAGE"));
+
 /// The real B6 "hello" userspace image: the raw-flat (`rust-objcopy -O binary`)
 /// output of the `tyrne-userland-hello` crate, embedded at compile time per
 /// [ADR-0039][adr-0039]. Entry at offset 0 ([ADR-0029][adr-0029] raw-flat
@@ -304,7 +307,15 @@ static BOOTSTRAP_AS_TABLE: Owned<CapabilityTable> = Owned::new();
 /// [adr-0029]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0029-initial-userspace-image-format.md
 /// [adr-0039]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0039-userland-build-pipeline.md
 #[cfg(not(any(feature = "irq-check", feature = "preempt")))]
-static USERSPACE_IMAGE: &[u8] = include_bytes!(env!("TYRNE_HELLO_IMAGE"));
+// SAFETY: The single immutable export names exactly the flat image bytes.
+// A mangled slice would expose only a pointer and length to the independent
+// ELF verifier. No assembly writes this range. Audit: UNSAFE-2026-0046.
+#[unsafe(export_name = "tyrne_userspace_image")]
+static USERSPACE_IMAGE: [u8; HELLO.len()] = {
+    let mut bytes = [0; HELLO.len()];
+    bytes.copy_from_slice(HELLO);
+    bytes
+};
 
 /// Base VA the loader places the image at — userspace VA range per
 /// [ADR-0027 §Decision outcome (a)][adr-0027]'s `TTBR0_EL1` range.
@@ -682,10 +693,15 @@ fn task_a() -> ! {
 // ─── Boot entry ───────────────────────────────────────────────────────────────
 
 // Reset entry (`_start`). See `boot.s` and `docs/architecture/boot.md`.
+// SAFETY: The linker keeps a unique physical entry. Reset provides no
+// Rust stack or initialized statics. Only assembly can establish masked
+// EL1 and the initial SP before Rust. Audit: UNSAFE-2026-0017.
 global_asm!(include_str!("boot.s"));
 
 // EL1 exception vector table (`tyrne_vectors`). See `vectors.s` and
 // `docs/architecture/exceptions.md`. Audit: UNSAFE-2026-0020.
+// SAFETY: The aligned VBAR table owns its exception slots exclusively.
+// A Rust prologue would change the saved context. Audit: UNSAFE-2026-0020.
 global_asm!(include_str!("vectors.s"));
 
 extern "C" {
@@ -759,8 +775,16 @@ fn high_half_alias(addr: usize) -> usize {
 ///
 /// [ADR-0033]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0033-kernel-high-half-migration.md
 /// [`linker.ld`]: https://github.com/HodeTech/Tyrne/blob/main/bsp-qemu-virt/linker.ld
+///
+/// # Safety
+///
+/// Only the reset stub may enter once, with BSS clear, a valid primary
+/// stack and masked EL1 at the physical alias before MMU initialization.
+// SAFETY: The reset stub establishes these invariants before the unique
+// C ABI entry. Safe Rust cannot establish the linked physical entry point
+// or enforce single execution. Audit: UNSAFE-2026-0017.
 #[unsafe(no_mangle)]
-pub extern "C" fn kernel_entry(reset_el: u64) -> ! {
+pub unsafe extern "C" fn kernel_entry(reset_el: u64) -> ! {
     // ── Early diagnostics (low identity) ──────────────────────────────────────
     //
     // A throwaway console at the LOW PL011 MMIO base (identity-mapped while
@@ -1044,7 +1068,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
             && tables.0 >= KERNEL_IMAGE_START
             && table_end <= stacks
             && stacks.0.is_multiple_of(PAGE_SIZE)
-            && primary_bottom.0.checked_sub(stacks.0) == Some(3 * 16384)
+            && primary_bottom.0.checked_sub(stacks.0) == Some(3 * startup::PEER_STACK_BYTES)
             && stack_top_addr.0.checked_sub(primary_bottom.0) == Some(65536)
             && stack_top_addr.0 <= PMM_EXTENT_END
             && !pmm_value.could_yield_pa_overlapping(tables..stack_top_addr)
@@ -1214,7 +1238,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
                         #[cfg(any(feature = "irq-check", feature = "preempt"))]
                         core::hint::black_box(USERSPACE_IMAGE),
                         #[cfg(not(any(feature = "irq-check", feature = "preempt")))]
-                        USERSPACE_IMAGE,
+                        &USERSPACE_IMAGE,
                         pmm,
                         mmu,
                         table,
@@ -1243,7 +1267,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
             gic_ref.init_distributor();
             gic_ref.init_local()
         }
-        .unwrap_or_else(|| startup::abort(console));
+        .unwrap_or_else(|| startup::abort_primary(console));
 
         // ── Timer banner — T-009 (now post-MMU) ──────────────────────────────────
         //
@@ -1490,6 +1514,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
         startup::launch(count, cpu.frequency_hz(), target, console);
         #[cfg(feature = "irq-check")]
         run::launch(count, user_as_handle, loaded.entry_va, loaded.stack_top_va);
+        assert!(cpu::restrict_counters(), "EL0 counter policy failed");
         // ADR-0055 keeps ordinary EL1 and EL0 masked through idle.
         console.write_bytes(b"tyrne: starting cooperative scheduler\n");
 
@@ -1520,6 +1545,10 @@ fn panic(info: &PanicInfo) -> ! {
     #[cfg(any(feature = "irq-check", feature = "preempt"))]
     if run::started() {
         run::panic_stop();
+    }
+    #[cfg(any(feature = "irq-check", feature = "preempt"))]
+    if startup::online() != 0 {
+        run::abort_startup();
     }
     boot_panic(info)
 }

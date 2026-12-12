@@ -49,11 +49,20 @@ static DATA: AtomicU64 = AtomicU64::new(0);
 static WRITABLE: AtomicU32 = AtomicU32::new(0);
 static LOOKUPS: AtomicU32 = AtomicU32::new(0);
 
+// SAFETY: The unique TYRNE_HANDOFF export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0047.
 #[unsafe(no_mangle)]
 static TYRNE_HANDOFF: AtomicU32 = AtomicU32::new(0);
 const _: () = assert!(ABORTED == 1);
+// SAFETY: The unique TYRNE_MEMORY export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0047.
 #[unsafe(no_mangle)]
 static TYRNE_MEMORY: [[AtomicU32; 16]; 4] = [const { [const { AtomicU32::new(0) }; 16] }; 4];
+// SAFETY: The unique TYRNE_COST export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0047.
 #[unsafe(no_mangle)]
 static TYRNE_COST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 

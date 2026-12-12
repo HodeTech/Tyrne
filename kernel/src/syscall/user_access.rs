@@ -128,6 +128,15 @@ impl UserAccessWindow {
     }
 }
 
+// Validate the whole frame before passing it to the infallible HAL
+// direct-map conversion. Host builds use an identity offset.
+fn direct_mapped(pa: usize, offset: usize) -> bool {
+    offset
+        .checked_add(pa)
+        .and_then(|base| base.checked_add(PAGE_SIZE - 1))
+        .is_some()
+}
+
 fn has_copy_permissions(flags: MappingFlags, require_write: bool) -> bool {
     flags.contains(MappingFlags::USER)
         && !flags.contains(MappingFlags::DEVICE)
@@ -167,10 +176,12 @@ pub(crate) fn probe_user_pages<M: Mmu>(
         .ok_or(SyscallError::FaultAddress)?;
     let mut page = VirtAddr(user_ptr.0 & !PAGE_MASK);
     while page < end {
-        let (_frame, flags) = mmu
+        let (frame, flags) = mmu
             .translate(task_as, page)
             .map_err(|_| SyscallError::FaultAddress)?;
-        if !has_copy_permissions(flags, require_write) {
+        if !has_copy_permissions(flags, require_write)
+            || !direct_mapped(frame.as_usize(), tyrne_hal::KERNEL_HIGH_HALF_OFFSET)
+        {
             return Err(SyscallError::FaultAddress);
         }
         // Advance with `saturating_add`, not `checked_add`: a valid (non-
@@ -210,7 +221,9 @@ fn walk_user_pages<M: Mmu>(
         let (frame, flags) = mmu
             .translate(task_as, VirtAddr(page_base))
             .map_err(|_| SyscallError::FaultAddress)?;
-        if !has_copy_permissions(flags, require_write) {
+        if !has_copy_permissions(flags, require_write)
+            || !direct_mapped(frame.as_usize(), tyrne_hal::KERNEL_HIGH_HALF_OFFSET)
+        {
             return Err(SyscallError::FaultAddress);
         }
         per_page(frame, in_page, cur.wrapping_sub(user_ptr.0), run);
@@ -446,6 +459,14 @@ mod tests {
     const UVA: usize = 0x40_0000; // a synthetic, page-aligned user base VA
 
     // ── in-range success ──────────────────────────────────────────────────────
+
+    #[test]
+    fn direct_map_rejects_physical_frames_beyond_the_kernel_window() {
+        let offset = usize::MAX - 0xffff_ffff;
+        assert!(super::direct_mapped(0xffff_f000, offset));
+        assert!(!super::direct_mapped(0x1_0000_0000, offset));
+        assert!(super::direct_mapped(0x1_0000_0000, 0));
+    }
 
     #[test]
     fn copy_from_user_translates_and_copies_a_user_page() {

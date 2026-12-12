@@ -187,6 +187,17 @@ fn check_frozen(
             Some(MmuError::InvalidFlags)
         );
         assert_eq!(
+            mmu.map(
+                &mut copy,
+                unused,
+                data,
+                MappingFlags::DEVICE | MappingFlags::USER,
+                frames
+            )
+            .err(),
+            Some(MmuError::InvalidFlags)
+        );
+        assert_eq!(
             mmu.map(&mut copy, unused, data, flags, frames).err(),
             Some(MmuError::ProtectedTable)
         );

@@ -100,6 +100,9 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 
 // A private, payload-free postmortem word. Only the cooperative primary
 // can store here and the rejecting path never returns to dispatch.
+// SAFETY: The unique TYRNE_SVC_REJECTION export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0029.
 #[unsafe(no_mangle)]
 static TYRNE_SVC_REJECTION: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
@@ -239,9 +242,22 @@ fn dispatch_current(
 /// Audit: UNSAFE-2026-0029 (trap-frame asm + frame access) + UNSAFE-2026-0010
 /// (`primary slot` pattern) + UNSAFE-2026-0014 (momentary `&mut` to kernel state,
 /// including checked table access).
+// SAFETY: The sole lower-EL vector passes the current cooperative task's
+// saved frame. No safe call can supply this stack ownership or suspend
+// the register context across a switch. Audit: UNSAFE-2026-0029.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
     let here = crate::primary::require_primary();
+    // The trampoline reserves the register frame first. Its FP spill lies
+    // below it. Only one cooperative EL0 stack exists, retained through exit.
+    let top = crate::USER_TASK_STACK.0.get().addr() + core::mem::size_of::<crate::TaskStack>();
+    if frame
+        .addr()
+        .checked_add(core::mem::size_of::<SyscallTrapFrame>())
+        != Some(top)
+    {
+        reject(Rejection::Execution);
+    }
     // SAFETY: `frame` is valid per the trampoline contract above; read the
     // syscall number (x8) and argument words (x0..x5) out of the saved frame.
     // Audit: UNSAFE-2026-0029.

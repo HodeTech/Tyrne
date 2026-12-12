@@ -235,8 +235,16 @@ pub enum AddressSpaceError {
     DuplicateRoot,
     /// An isolated address space was constructed with a different root.
     RootMismatch,
-    /// The isolated management domain identity counter cannot advance.
-    IsolatedDomainsExhausted,
+    /// The permanent per-boot manager has already been claimed.
+    IsolatedDomainClaimed,
+    /// The bounded exclusive-store budget expired.
+    IsolatedClaimExhausted,
+    /// An isolated root must carry a fresh, strictly increasing tag.
+    InvalidGeneration,
+    /// Isolated leaf accounting cannot represent another installation.
+    InvalidLeafCount,
+    /// A live leaf or rejected detach still prevents retirement.
+    IncompleteRetirement,
     /// PMM exhausted: the underlying [`FrameProvider::alloc_frame`]
     /// returned `None`. Returned by [`cap_create_address_space`]
     /// when no physical frame is available for the new root
@@ -771,6 +779,49 @@ mod tests {
         assert_eq!(mmu.tlb_all_count(), 2);
     }
 
+    impl super::isolated::IsolatedDriver for FakeMmu {
+        fn generation(space: &Self::AddressSpace) -> u32 {
+            space.isolated_generation
+        }
+
+        fn detach_and_sweep(&self, space: &Self::AddressSpace) -> bool {
+            space.complete_detach && space.mapping_count() == 0
+        }
+    }
+
+    fn simulated(identity: usize) -> super::isolated::Isolated<FakeMmu> {
+        super::isolated::Isolated::simulated(core::num::NonZeroUsize::new(identity).unwrap())
+    }
+
+    fn tagged(mmu: &FakeMmu, root: PhysFrame, generation: u32) -> <FakeMmu as Mmu>::AddressSpace {
+        let mut space = fake_inner(mmu, root);
+        space.isolated_generation = generation;
+        space
+    }
+
+    #[test]
+    fn isolated_generation_and_retirement_require_driver_completion() {
+        let mmu = FakeMmu::new();
+        let root = frame(0x4000);
+        let mut store = simulated(1);
+        assert!(matches!(
+            store.register(&mmu, root, || fake_inner(&mmu, root)),
+            Err(AddressSpaceError::InvalidGeneration)
+        ));
+        let id = store
+            .register(&mmu, root, || {
+                let mut space = tagged(&mmu, root, 1);
+                space.complete_detach = false;
+                space
+            })
+            .unwrap();
+        assert_eq!(
+            store.retire(&mmu, id),
+            Err(AddressSpaceError::IncompleteRetirement)
+        );
+        assert!(store.resolve(&mmu, id).is_ok());
+    }
+
     #[test]
     fn isolated_same_root_reuse_and_partial_batches() {
         for full in [false, true] {
@@ -779,11 +830,11 @@ mod tests {
             } else {
                 FakeMmu::new()
             };
-            let mut store = super::isolated::Isolated::<FakeMmu>::new().unwrap();
+            let mut store = simulated(1);
             let root = frame(0x4000);
             let mut frames = VecFrameProvider::default();
             let id = store
-                .register(&mmu, root, || fake_inner(&mmu, root))
+                .register(&mmu, root, || tagged(&mmu, root, 1))
                 .unwrap();
             let pages = [VirtAddr(0x1000), VirtAddr(0x2000)];
             for page in pages {
@@ -798,6 +849,10 @@ mod tests {
                     )
                     .unwrap();
             }
+            assert_eq!(
+                store.retire(&mmu, id),
+                Err(AddressSpaceError::IncompleteRetirement)
+            );
             let before = mmu.tlb_all_count();
             assert_eq!(before, u64::from(full) * 2);
             assert_eq!(
@@ -822,8 +877,12 @@ mod tests {
             assert!(store.unmap_pair(id, &mmu, pages).iter().all(Result::is_err));
             assert_eq!(mmu.tlb_all_count(), before + 1);
             store.retire(&mmu, id).unwrap();
+            assert!(matches!(
+                store.register(&mmu, root, || tagged(&mmu, root, 1)),
+                Err(AddressSpaceError::InvalidGeneration)
+            ));
             let fresh = store
-                .register(&mmu, root, || fake_inner(&mmu, root))
+                .register(&mmu, root, || tagged(&mmu, root, 2))
                 .unwrap();
             assert!(fresh != id, "retired registration reused");
             assert!(store.resolve(&mmu, id).is_err());
@@ -837,20 +896,18 @@ mod tests {
 
     #[test]
     fn isolated_registration_cannot_cross_domains() {
-        use super::isolated::Isolated;
-
         // Each simulated MMU owns its own context. Match the numerical root
         // and slot generations so only the domain distinguishes the grants.
         let first_mmu = FakeMmu::new();
         let mmu = FakeMmu::new();
-        let mut first = Isolated::new().unwrap();
-        let mut second = Isolated::new().unwrap();
+        let mut first = simulated(1);
+        let mut second = simulated(2);
         let root = frame(0x4000);
         let first_id = first
-            .register(&first_mmu, root, || fake_inner(&first_mmu, root))
+            .register(&first_mmu, root, || tagged(&first_mmu, root, 1))
             .unwrap();
         let second_id = second
-            .register(&mmu, root, || fake_inner(&mmu, root))
+            .register(&mmu, root, || tagged(&mmu, root, 1))
             .unwrap();
         let va = VirtAddr(0x1000);
         let leaf = frame(0x2000);
@@ -890,10 +947,10 @@ mod tests {
     #[test]
     fn isolated_duplicate_root_is_rejected_before_construction() {
         let mmu = FakeMmu::new();
-        let mut store = super::isolated::Isolated::new().unwrap();
+        let mut store = simulated(1);
         let root = frame(0x4000);
         let id = store
-            .register(&mmu, root, || fake_inner(&mmu, root))
+            .register(&mmu, root, || tagged(&mmu, root, 1))
             .unwrap();
         let duplicate = store.register(&mmu, root, || panic!("duplicate constructor called"));
         assert!(matches!(duplicate, Err(AddressSpaceError::DuplicateRoot)));
@@ -906,14 +963,14 @@ mod tests {
     #[test]
     fn isolated_registration_refuses_root_mismatch_and_checks_capacity_first() {
         let mmu = FakeMmu::new();
-        let mut store = super::isolated::Isolated::new().unwrap();
+        let mut store = simulated(1);
         let mismatch = store.register(&mmu, frame(0x1000), || fake_inner(&mmu, frame(0x2000)));
         assert!(matches!(mismatch, Err(AddressSpaceError::RootMismatch)));
 
         for i in 1..=super::ADDRESS_SPACE_ARENA_CAPACITY {
             let root = frame(i * tyrne_hal::PAGE_SIZE);
             assert!(store
-                .register(&mmu, root, || fake_inner(&mmu, root))
+                .register(&mmu, root, || tagged(&mmu, root, u32::try_from(i).unwrap()))
                 .is_ok());
         }
         let extra = frame(0x10000);

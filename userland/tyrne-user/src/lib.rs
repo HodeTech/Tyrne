@@ -271,12 +271,13 @@ pub fn console_write(_cap: CapWord, _buf: &[u8]) -> Result<usize, SyscallError> 
 pub fn task_exit(code: u64) -> ! {
     // SAFETY: `svc #0` with x8 = the task_exit number and x0 = the exit code.
     // task_exit acts on the caller's own task identity (no capability), and the
-    // kernel terminates the task without returning to EL0, so the
-    // `options(noreturn)` contract holds. Only x0 is passed; no memory is
-    // accessed. Audit: UNSAFE-2026-0033.
+    // bound kernel path terminates. The unconditional branch also prevents
+    // fallthrough on an unexpected error return. No Rust call expresses
+    // this trap ABI. Audit: UNSAFE-2026-0033.
     unsafe {
         asm!(
             "svc #0",
+            "2: b 2b",
             in("x8") SYS_TASK_EXIT,
             in("x0") code,
             options(noreturn),

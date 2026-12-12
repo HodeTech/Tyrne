@@ -20,7 +20,7 @@ pub struct FakeCpu {
 }
 
 struct FakeCpuState {
-    irqs_enabled: bool,
+    daif: usize,
     wait_for_interrupt_count: u64,
     instruction_barrier_count: u64,
 }
@@ -40,7 +40,7 @@ impl FakeCpu {
         Self {
             core_id,
             state: Mutex::new(FakeCpuState {
-                irqs_enabled: true,
+                daif: 0,
                 wait_for_interrupt_count: 0,
                 instruction_barrier_count: 0,
             }),
@@ -55,7 +55,7 @@ impl FakeCpu {
     /// another thread.
     #[must_use]
     pub fn irqs_enabled(&self) -> bool {
-        self.locked().irqs_enabled
+        self.locked().daif & 0x80 == 0
     }
 
     /// Return the number of times [`Cpu::wait_for_interrupt`] has been
@@ -98,20 +98,13 @@ impl Cpu for FakeCpu {
 
     fn disable_irqs(&self) -> IrqState {
         let mut state = self.locked();
-        // DAIF-compatible polarity (matches the BSP `QemuVirtCpu`): the
-        // saved `IrqState.0` mirrors the DAIF mask convention where a
-        // *set* bit means IRQs are *masked*. So `IrqState(0)` = IRQs were
-        // ENABLED, non-zero = IRQs were DISABLED. Using boolean polarity
-        // here (0 = disabled) would make a shared fake invert production
-        // IRQ semantics — see master-review MR-017 / X4c-002.
-        let prev = IrqState(usize::from(!state.irqs_enabled));
-        state.irqs_enabled = false;
+        let prev = IrqState(state.daif);
+        state.daif = 0x3c0;
         prev
     }
 
     fn restore_irq_state(&self, state: IrqState) {
-        // DAIF polarity: `IrqState(0)` means IRQs enabled.
-        self.locked().irqs_enabled = state.0 == 0;
+        self.locked().daif = state.0 & 0x3c0;
     }
 
     fn wait_for_interrupt(&self) {
@@ -138,21 +131,22 @@ mod tests {
     #[test]
     fn irq_state_uses_daif_polarity_zero_means_enabled() {
         // Canonical convention (matches the BSP `QemuVirtCpu`):
-        // `IrqState(0)` == IRQs enabled; non-zero == IRQs disabled.
+        // `IrqState(0)` == IRQs enabled; bit 7 masks IRQs.
         let cpu = FakeCpu::new();
         // Starts enabled → disable_irqs saves "was enabled" as IrqState(0).
         let prev = cpu.disable_irqs();
         assert_eq!(prev.0, 0, "saved state for previously-enabled IRQs is 0");
         assert!(!cpu.irqs_enabled());
 
-        // Restoring IrqState(0) re-enables; a non-zero token disables.
+        // Restoring IrqState(0) re-enables; the I bit disables.
         cpu.restore_irq_state(IrqState(0));
         assert!(cpu.irqs_enabled(), "IrqState(0) restores IRQs to enabled");
-        cpu.restore_irq_state(IrqState(1));
-        assert!(
-            !cpu.irqs_enabled(),
-            "non-zero IrqState restores to disabled"
-        );
+        cpu.restore_irq_state(IrqState(0x340));
+        assert!(cpu.irqs_enabled());
+        assert_eq!(cpu.disable_irqs().0, 0x340);
+        assert_eq!(cpu.disable_irqs().0, 0x3c0);
+        cpu.restore_irq_state(IrqState(0x80));
+        assert!(!cpu.irqs_enabled(), "DAIF.I restores to disabled");
     }
 
     #[test]

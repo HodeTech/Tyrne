@@ -18,6 +18,14 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64")
         && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none")
     {
+        // Keep the little-endian TYRD/TYRR trailer in sync with the BSP's
+        // build script. The linked ELF itself carries the profile identity.
+        let profile_tag = match std::env::var("PROFILE").as_deref() {
+            Ok("debug") => u32::from_le_bytes(*b"TYRD"),
+            Ok("release") => u32::from_le_bytes(*b"TYRR"),
+            _ => panic!("Cargo must supply the debug or release profile"),
+        };
+        println!("cargo:rustc-link-arg=--defsym=HELLO_PROFILE_TAG={profile_tag:#x}");
         println!("cargo:rustc-link-arg=-T{manifest_dir}/hello.ld");
     }
     println!("cargo:rerun-if-changed=hello.ld");
