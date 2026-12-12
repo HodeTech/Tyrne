@@ -51,7 +51,7 @@ stateDiagram-v2
 
 ### Idle task and structural non-emptiness
 
-`register_idle` installs a fallback context and handle. Selection uses `ready.dequeue().or(s.idle)`; idle never takes a FIFO turn ahead of ready work and has no numeric priority. Its entry repeatedly executes WFI, then yields, without explicitly unmasking IRQs. First dispatch masks IRQs before abandoning its caller frame; the cooperative switch does not restore DAIF. Boot's earlier DAIF.I clear therefore does not establish unmasked idle entry. Mask state and actual delivery still need verification before claiming idle wake. IRQ infrastructure exists, but the default demo arms no deadline and ends in Task A's busy-spin; retained smoke does not exercise idle/WFI or timer wake.
+`register_idle` installs a fallback context and handle. Selection uses `ready.dequeue().or(s.idle)`; idle never takes a FIFO turn ahead of ready work and has no numeric priority. Its entry repeatedly executes WFI, then yields, without explicitly unmasking IRQs. First dispatch masks IRQs before abandoning its caller frame; the cooperative switch does not restore DAIF. Boot keeps DAIF masked through the first dispatch. Mask state and actual delivery still need verification before claiming idle wake. IRQ infrastructure exists, but the default demo arms no deadline and ends in Task A's busy-spin; retained smoke does not exercise idle/WFI or timer wake.
 
 Without a ready task or idle, `start` panics as a boot programming error. The receive bridge returns `SchedError::Deadlock` when blocking would leave no dispatch target; it rolls back current/state and cancels the just-registered endpoint receive. These defensive paths remain tested even though the normal BSP registers idle. Registration and queue invariants, rather than a universal panic-free claim, explain normal dispatch.
 
@@ -59,7 +59,7 @@ Without a ready task or idle, `start` panics as a boot programming error. The re
 
 The scheduler asks `Cpu` to mask/restore IRQ state and `ContextSwitch` to save/restore opaque contexts. QEMU preserves the cooperative ABI's callee-saved GPRs and lower `d8`–`d15`. When a task is selected later, its suspended `context_switch` call returns into that same task. First dispatch instead consumes the seeded EL1 entry or EL0 ERET trampoline.
 
-The scheduler calls an `activate_address_space: impl FnOnce(AddressSpaceHandle)` hook before switching when the selected AS requires it; first dispatch activates its selected root. QEMU crosses an empty-root interval and completes local ASID-0 invalidation before installing a user root. The EL0 trampoline does not install its own root. See [HAL](hal.md) and [memory management](memory-management.md).
+Every actual switch, including first dispatch and exit, consumes a `FnOnce(DispatchTarget)` callback before loading the selected context. A self-yield with no switch needs no callback. QEMU crosses an empty-root interval and completes local ASID-0 invalidation before installing a user root. The EL0 trampoline does not install its own root. See [HAL](hal.md) and [memory management](memory-management.md).
 
 ### The raw-pointer bridge
 

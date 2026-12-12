@@ -18,6 +18,7 @@ require = guest.require
 BSP = Path("bsp-qemu-virt/src")
 YIELD = "tyrne: private yield"
 MISMATCH = "tyrne: private root mismatch"
+CONFLICT = "tyrne: private table conflict"
 
 
 def replace(path, old, new):
@@ -74,6 +75,19 @@ pub static ROLLBACK_VERIFIED: core::sync::atomic::AtomicBool =
             assert_eq!(free + 4, pmm_stats.free_frames);
             console.write_bytes(b"tyrne: rollback verified, four table frames retained\n");
             attempted""")
+    elif case == "table-conflict":
+        # Any early mutable IPC borrow would now panic. Signal the
+        # precise failure arm, using the same named masked rejection park.
+        anchor = "        let mut fallback;"
+        replace(svc, anchor, """        let _held = (crate::USER_TASK_TABLE.borrow(here),
+            crate::EP_ARENA.borrow(here), crate::IPC_QUEUES.borrow(here));
+""" + anchor)
+        replace(svc, """.claim(here, identity)
+                .unwrap_or_else(|| crate::cpu::park());""", r""".claim(here, identity)
+                .unwrap_or_else(|| {
+                    tyrne_hal::Console::write_bytes(crate::CONSOLE.get(here), b"tyrne: private table conflict\n");
+                    crate::startup::reject()
+                });""")
     elif case == "wrong-root":
         anchor = "        let root = space.root().as_usize();"
         replace(svc, anchor, anchor + r'''
@@ -108,8 +122,9 @@ def verify(log, trace, count, console, symbols, cpus, case):
             "invalid state reached a normal outcome")
     require(not any(marker in trace for marker in ("fault", "Abort", "Undefined Instruction")),
             "unexpected exception diagnostic")
-    if case == "wrong-root":
-        require(log.count(MISMATCH) == 1 and "panic" not in log and events == [guest.SVC]
+    if case in ("wrong-root", "table-conflict"):
+        marker = MISMATCH if case == "wrong-root" else CONFLICT
+        require(log.count(marker) == 1 and "panic" not in log and events == [guest.SVC]
                 and guest.SVC + "\n...from EL0 to EL1" in trace
                 and "Exception return" not in trace.split(guest.SVC)[-1], "mismatched SVC returned")
     else:
@@ -131,7 +146,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="tyrne-binding-") as tmp:
         archive = Path(tmp) / "source.tar"
         subprocess.run(["git", "archive", "-o", archive, source], cwd=ROOT, check=True)
-        for case in ("yield", "wrong-root", "partial-load"):
+        for case in ("yield", "wrong-root", "table-conflict", "partial-load"):
             tree = Path(tmp) / case
             tree.mkdir()
             subprocess.run(["tar", "-xf", archive, "-C", tree], check=True)
@@ -149,7 +164,7 @@ def main():
                 image = tree / "userland/hello/hello.bin"
                 print(case, profile, "EL0", hashlib.sha256(image.read_bytes()).hexdigest())
                 guest.run(argparse.Namespace(elf=elf, smp=1, debug_console=False, el2=False,
-                                             unimp=True, timeout=10, failure=case), verify, (MISMATCH,))
+                                             unimp=True, timeout=10, failure=case), verify, (MISMATCH, CONFLICT))
                 print("PASS", case, profile, flush=True)
 
 

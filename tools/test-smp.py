@@ -30,6 +30,19 @@ class WitnessTests(unittest.TestCase):
         observer.traces(self.log if log is None else log, self.trace if trace is None else trace,
                         2, False, self.sym, self.cpus)
 
+    def test_independent_writer_inventory(self):
+        def write(name, reg="x8"):
+            return f"1000 <{name}>:\n1000: msr TTBR0_EL1, {reg}\n"
+        base = (write("tyrne_secondary") + write("tyrne_secondary_high", "xzr")
+                + write("13mmu_bootstrap13mmu_bootstrap") + write("kernel_main_high", "xzr")
+                + write("3mmu10switch_low") * 2)
+        observer.validate_writers(base, False)
+        observer.validate_writers(base + write("kernel_main_high", "xzr"), True)
+        for bad in [base + write("unexpected"), base + write("3mmu10switch_low"),
+                    base.replace("xzr", "x9"), base + write("kernel_main_high", "xzr")]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                observer.validate_writers(bad, False)
+
     def test_switch_requires_empty_root_before_next(self):
         empty = observer.OFFSET + 4096
         seq = (f"adrp x9, {empty:#x} <__empty_l0>;and x9, x9, #0xffffffff;dsb ish;"

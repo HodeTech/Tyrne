@@ -22,7 +22,7 @@ The bootstrap low and high paths share the same physical L2 descriptors, while t
 
 ```mermaid
 flowchart TB
-    T0[TTBR0 selected task root] --> U[EL0 USER pages or EL1 bootstrap root]
+    T0[TTBR0 selected task root] --> U[EL0 USER pages or EL1 empty L0]
     T1[TTBR1 shared high root] --> H[High L0/L1]
     H --> L2[Shared bootstrap L2 tables]
     L[Temporary low L0/L1] --> L2
@@ -133,7 +133,7 @@ Both kernel and non-SVC EL0 synchronous faults reach panic-class handling. No de
 
 ## Invariants
 
-- Bootstrap table reservations are aligned and zeroed before activation. Kernel PC, SP and VBAR are high before disabling TTBR0 walks and clearing stale translations. The low bootstrap root remains reserved for later EL1 use.
+- Bootstrap table reservations are aligned and zeroed before activation. Kernel PC, SP and VBAR are high before disabling TTBR0 walks and clearing stale translations. The low bootstrap root is reserved for initial migration on each CPU. Steady-state EL1 tasks run with an empty low root.
 - Trusted USER mappings are separate from privileged TTBR1; current activation flushes ASID-0 translations before task execution.
 - PMM allocation excludes configured reservations and zeroes returned frames under exclusive ownership contract.
 - AS creation checks authority/depth/capacity before root allocation; map/unmap's narrower current enforcement is explicit.

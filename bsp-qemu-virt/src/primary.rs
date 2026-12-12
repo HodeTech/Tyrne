@@ -71,6 +71,10 @@ impl<T: 'static> PerCore<RefCell<T>> {
     /// keep this pinned slot initialized for all future resumptions. No
     /// raw access during a conflicting borrow. Audit: UNSAFE-2026-0013.
     pub(crate) unsafe fn as_mut_ptr(&'static self, here: &Access) -> *mut T {
+        // SAFETY: the pinned primary slot outlives every caller. Verify
+        // dynamic exclusion now and release the temporary RefMut before
+        // handoff. A retained guard would conflict on resumption. Later
+        // access remains the bridge's obligation. Audit: UNSAFE-2026-0013.
         let slot = self.get(here);
         if slot.try_borrow_mut().is_err() {
             park();

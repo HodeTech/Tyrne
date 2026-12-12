@@ -102,6 +102,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
   - **Updated invariant:** The hardware resources accessed via per-core system registers now include the ARM Generic Timer (`CNTVCT_EL0`, `CNTFRQ_EL0`) in addition to DAIF and MPIDR. All three are per-core registers, so the same single-core thread-locality argument applies.
   - **Rejected alternatives unchanged:** wrapping the cached fields in `AtomicU64` would add overhead with no benefit — the values are written once and read many times, with no concurrent writer in the v1 single-core cooperative model.
 
+**Amendment (2026-12-12, commit 2a4af80): Banked handles.** `startup.rs::tyrne_peer_main` initializes an immutable CPU handle in the winning local bank. Its system-register operations always affect the executing CPU. A shared handle alone would confer no bank identity.
+
 ### UNSAFE-2026-0007 — inline assembly in `QemuVirtCpu::Cpu` methods
 
 - **Introduced:** 2026-04-21, T-004 / A5 context-switch implementation.
@@ -119,6 +121,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** In `bsp-qemu-virt/src/cpu.rs`, affinity reads all four MPIDR fields. The terminal park masks DAIF and repeats WFE. Disable, restore and wait retain compiler ordering. No safe intrinsic supplies these privileged accesses.
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
+**Amendment (2026-12-12, commit 2a4af80): Fatal mask.** `cpu.rs::mask_fatal` sets all DAIF bits before fatal output in `main.rs::panic`. A local IRQ-only guard cannot cover the other exception classes.
 
 ### UNSAFE-2026-0008 — context-switch assembly in `context_switch_asm` and callers
 
@@ -194,6 +198,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
+**Amendment (2026-12-12, commit 2a4af80): Primary access.** `primary.rs::Owned::claim` checks table slot identity, then borrows the primary cell under its local witness. A saved raw address alone cannot exclude a conflicting borrower.
+
 ### UNSAFE-2026-0011 — `unsafe impl Sync for TaskStack`
 
 - **Introduced:** 2026-04-21, T-004 / A5 BSP bootstrap.
@@ -248,6 +254,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** Owned::as_mut_ptr in `bsp-qemu-virt/src/primary.rs` replaces the unchecked cast. It checks primary affinity, publication and absence of outstanding checked borrows. The pointer names the stable RefCell payload. All dereferences still need ADR-0021 non-overlap. A checked guard cannot live across the switch.
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
+**Amendment (2026-12-12, commit 2a4af80): Pinned scheduler pointer.** `primary.rs::PerCore::as_mut_ptr` checks the initialized primary bank for a conflicting borrow. Only pinned masked callers may form later momentary references. A RefMut spanning the transfer would prevent resumption.
 
 ### UNSAFE-2026-0014 — Scheduler free-function momentary `&mut` pattern
 
@@ -327,6 +335,12 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** The ordinary and perf bridges retain raw switch pointers. Task registration uses bounded borrows. BSP syscall entry drops scheduler, address-space, endpoint, queue and fallback borrows before interpreting the effect. Only the selected task table uses a registered raw pointer. An exclusive borrow across dispatch effects would alias a resumed task.
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
+**Amendment (2026-12-12, commit 2a4af80): Terminal retirement.** `kernel/src/sched/mod.rs::task_exit_current` retires the exact registration under exclusive access before selection. Returning its slot immediately would expose a still-live exception frame.
+
+**Amendment (2026-12-12, commit 4c5f922): Caller preflight.** `ipc_send_and_yield` and `ipc_recv_and_yield` check the live registration before mutation. A check only on switch would miss immediate delivery and enqueue.
+
+**Amendment (2026-12-12, commit f6bbb84): Validated handoff.** `yield_now`, `ipc_recv_and_yield` and `run_dispatched` pass a copied pair to `main.rs::activation` before switching. A second raw scheduler access is unnecessary and the hook captures only a pinned witness.
 
 ### UNSAFE-2026-0015 — generic-timer system-register reads (`CNTPCT_EL0`, `CNTFRQ_EL0`)
 
@@ -474,6 +488,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, T-079): Secondary startup.** The primary alone initializes the distributor. Each processor programs only its banked priorities, PPIs and CPU interface under masked DAIF, then reads its own target. Peers use private handles with permanent high MMIO bases. Programming only the primary bank would leave peers unqualified.
 
+**Amendment (2026-12-12, commit 2a4af80): Per-CPU GIC.** `gic.rs::set_bit_register` restricts shared lines to the primary. In `startup.rs::tyrne_peer_main` the unique peer initializes only its bank. A global distributor reset on each CPU would disturb admitted peers.
+
 ### UNSAFE-2026-0020 — EL1 exception vector table install + asm trampolines
 
 - **Introduced:** 2026-04-28, T-012. The vector table assembled in [`bsp-qemu-virt/src/vectors.s`](../../bsp-qemu-virt/src/vectors.s) plus the Rust handlers in [`bsp-qemu-virt/src/exceptions.rs`](../../bsp-qemu-virt/src/exceptions.rs) (`irq_entry`, `panic_entry`, `TrapFrame`) plus the `MSR VBAR_EL1` + `MSR DAIFClr` blocks in [`bsp-qemu-virt/src/main.rs`](../../bsp-qemu-virt/src/main.rs)'s `kernel_entry`.
@@ -520,6 +536,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** `kernel_main_high` now clears DAIF.I only after GIC and all primary objects are published. The instruction has compiler memory effects. The IRQ handler obtains GIC through the checked accessor. An earlier unmask exposes incomplete state.
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
+**Amendment (2026-12-12, commit 2a4af80): IRQ bank.** `exceptions.rs::irq_entry` uses the primary GIC only while peers have parked vectors and DAIF masked. An unchecked global device reference would lose the affinity invariant.
 
 ### UNSAFE-2026-0021 — EL1 virtual generic-timer compare-register writes
 
@@ -613,6 +631,10 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
   **Amendment (2026-05-30, T-022 / ADR-0033): scope extension to the high-half migration's system-register writes.** Three migration sites share this entry's EL1-sysreg-write argument (privileged at EL1, single-core, single-caller per boot, architected `ISB` ordering, `options(nostack[, nomem])` correct): (1) `high_half_activate`'s `DSB ISH` → `MSR TTBR1_EL1, <high_root_pa>` → `ISB` → `MSR TCR_EL1, TCR_EL1_VALUE_HIGH_HALF` (EPD1 `1→0`) → `ISB` — the `DSB` precedes the `MSR` so no walk reads a stale descriptor, and the EPD1-cleared TCR is byte-identical to the live `TCR_EL1_VALUE` except bit 23 (host test `tcr_high_half_clears_only_epd1`); (2) the trampoline's `MSR VBAR_EL1, <high_vbar>` (also cross-referenced by UNSAFE-2026-0031); (3) `kernel_main_high`'s `MSR TTBR0_EL1, xzr` + the `EPD0`-set read-modify-write of `TCR_EL1`. Smoke-verified — the kernel runs entirely from `TTBR1` through `tyrne: all tasks complete`. The original-scope `Mmu::activate` `MSR TTBR0_EL1` write now has a *freed* `TTBR0` to swap a per-task root into; the distinct-AS runtime swap remains B6's (host-tested via the scheduler differ-path).
 
   **Amendment (2026-12-12, commit `8a578e3`): local activation invalidation (T-040).** `QemuVirtMmu::activate` selects a per-task root with shared ASID 0. The unsuffixed `VMALLE1` invalidates local translations. Barriers synchronize that operation without broadcasting it. This corrects the original inner-shareable invalidation claim and applies to the current single-core regime. The activation instructions are identical. See the [ADR-0009](../decisions/0009-mmu-trait.md#revision-notes) and [Phase C Milestone C5](../roadmap/phases/phase-c.md#milestone-c5--multi-core-tlb-shootdown).
+
+**Amendment (2026-12-12, commit 2a4af80): Empty-root interval.** `mmu.rs::switch_low` and `installed` use primary-only masked replacement and verify full register values. Invalidating before removing the outgoing root would allow speculative refills.
+
+**Amendment (2026-12-12, commit 4c5f922): Linked operand.** `mmu.rs::switch_low` derives the first operand from the aligned empty symbol in a separate output register. The linker checks the physical range. Matching only instruction names would admit an incorrect operand.
 
 ### UNSAFE-2026-0024 — `TLBI VAE1` / `TLBI VMALLE1` asm + barriers in `QemuVirtMmu::invalidate_tlb_*`
 
@@ -711,6 +733,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
+**Amendment (2026-12-12, commit 2a4af80): Frozen tables.** `mmu.rs::map` and `unmap` reject protected roots and post-seal edits for every instance. Instance-local gates would miss a fresh driver.
+
 ### UNSAFE-2026-0026 — PMM frame-zeroing via `core::ptr::write_bytes` in `Pmm::alloc_frame`
 
 - **Introduced:** 2026-05-10, [T-017 — Physical Memory Manager](../analysis/tasks/phase-b/T-017-physical-memory-manager.md) commit 2 (`kernel/src/mm/pmm.rs`'s `alloc_frame` body). New entry rather than an Amendment of UNSAFE-2026-0001 per the [ADR-0035 §Dependency chain step 5](../decisions/0035-physical-memory-manager.md#dependency-chain) adjudication-deferred verdict — UNSAFE-2026-0001's original scope ("`Pl011Uart::new(PL011_UART_BASE)` — wraps the MMIO base of the QEMU virt PL011 in the BSP's concrete `Console` type") is semantically distant from PMM frame-zeroing (writing 4 KiB of zeros to a PA derived from a freshly-allocated frame). The two operations share the surface-level shape "kernel-static / identity-mapped raw-pointer access" but differ on what they touch (typed MMIO base wrapper vs. RAM zero-fill), what they prove ownership through (well-known QEMU virt PL011 MMIO base address vs. just-set bitmap bit), and what their failure mode is (MMIO write to a wrong base = silent firmware confusion vs. RAM write to a wrong PA = bitmap-or-extent corruption). The honest record is a fresh entry with its own Operation / Invariants / Rejected-alternatives shape.
@@ -754,6 +778,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** The only live PMM reserves the new stack extent as well as all six tables. Exclusive scratch use precedes publication. Both loaders own an IRQ-masked transaction through scan, zeroing, accounting, transfer and rollback. Atomic bitmap updates alone would leave the other state unsynchronized.
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
+**Amendment (2026-12-12, commit 2a4af80): Loader lifetime.** `main.rs::kernel_main_high` and `perf_bench.rs::run` release the exclusive PMM transaction after commit or rollback. A failed load parks before publication. Blindly freeing reachable intermediates could expose reused memory.
 
 ### UNSAFE-2026-0027 — task-loader frame byte-copy via `core::ptr::copy_nonoverlapping` in `task_loader::load_image`
 
@@ -834,6 +860,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
+**Amendment (2026-12-12, commit 2a4af80): Retained identity.** `main.rs::kernel_main_high` preserves the bootstrap wrapper for domain identity. The activation path uses the separate empty root because the original privileged mappings cannot be admitted.
+
 ### UNSAFE-2026-0029 — `SVC` sync trap trampoline + `syscall_entry` register-frame access
 
 - **Introduced:** 2026-05-29, [T-021 — EL0→EL1 SVC dispatch](../analysis/tasks/phase-b/T-021-syscall-dispatch.md). New entry: the syscall trap path is a distinct mechanism from the IRQ trap path (UNSAFE-2026-0020) — a different vector slot pair, a larger full-register-file frame, a synchronous `SVC` cause rather than an asynchronous IRQ, and a frame the Rust handler *writes back* (the syscall result) rather than only reads. Per the [`justify-unsafe`](../../.agents/skills/justify-unsafe/SKILL.md) audit-tag scoping discipline, the honest record is a fresh entry, not an Amendment of 0020.
@@ -868,6 +896,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
   **Amendment (2026-12-12, commit `24b3a74`): Preserve FP/SIMD on returning SVCs (T-075).** The trampoline branches on SVC64 before reserving an assembly-owned 528-byte spill. Its first pair holds FPCR/FPSR, then each successive 32-byte store initializes two vector slots. The handler runs with FPCR/FPSR cleared, receives the original 272-byte GPR frame at `SP + 528`, and has no Rust reference to the spill. Both reservations are 16-byte multiples. Only the saved GPR result slots are changed by Rust. Resume restores all 128 bits of q0–q31 and FPCR/FPSR before using the original GPR-frame offsets and ERET. A parked yield keeps both regions on its live task stack. The non-returning exit abandons them. Boot enables FP/SIMD before the trap path runs. SDK clobbers would leave direct callers and live handler values exposed. A compiler ban would require auditing transitive dependencies and existing non-scalar context assembly. C3 owns asynchronous protection and D8 owns physical verification. [Decision and simulation](../decisions/0048-svc-fp-state-preservation.md)
 
   **Review recording (2026-12-12, T-075).** Independent code and security reviewers approved the synchronous spill and its stack-lifetime contract. The [linked regression check](../../tools/check-svc-fp-state.py) at `619fcff` passed eight profile/feature variants. The [Step 12 security record](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step12.md) records both rounds, the approved review boundary through `77d8f3c` and the runtime evidence limits.
+
+**Amendment (2026-12-12, commit 2a4af80): Caller and return.** `syscall.rs::syscall_entry` revalidates task and installed root after yielding. Retaining a borrowed caller table across a switch would alias another dispatch.
 
 ### UNSAFE-2026-0030 — validated copy-from/to-user byte move via `core::ptr::copy_nonoverlapping`
 
@@ -935,6 +965,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Review recording (2026-12-12, PR #50):** Independent approvals for the copy permission checks, backing, console probe and audit wording amendments in this entry are recorded by [Step 2](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step2.md) `b2step2_r2_security` at `142317c` and ABI clarification `4e485f1`, [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`, [Step 9](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step9.md) `b2step9_r2_security` at `6551167`, [Step 10](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) `b2step10_r2_security` at `a1c3a34`. These are scoped agent verdicts.
 
+**Amendment (2026-12-12, commit 2a4af80): Pinned copy.** `syscall.rs::dispatch_current` holds verified identity, AS and table ownership over the last bounded copy. Page probes alone do not pin the backing.
+
 ### UNSAFE-2026-0031 — boot-time high-half migration trampoline + `TTBR0_EL1` free
 
 - **Introduced:** 2026-05-30, [T-022 — high-half kernel mapping](../analysis/tasks/phase-b/T-022-high-half-kernel-mapping.md) / [ADR-0033](../decisions/0033-kernel-high-half-migration.md). The boot-time migration that moves the running kernel from the low identity (`TTBR0_EL1`) to the high half (`TTBR1_EL1`), freeing `TTBR0_EL1` for per-task userspace.
@@ -1000,6 +1032,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Review recording (2026-12-12, PR #50):** Independent approvals for the EL0 stack-geometry and publication checks amendments in this entry are recorded by [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`. These are scoped agent verdicts.
 
+**Amendment (2026-12-12, commit 2a4af80): User registration.** `kernel/src/sched/mod.rs::add_user_task` rejects occupied slots and duplicate bindings before writing a context. A check after seeding could overwrite a suspended task.
+
 ### UNSAFE-2026-0033 — `tyrne-user` EL0 syscall `svc #0` shims
 
 - **Introduced:** 2026-06-01, [T-027 — userland build pipeline](../analysis/tasks/phase-b/T-027-userland-build-pipeline.md) / [ADR-0039](../decisions/0039-userland-build-pipeline.md). The **userspace-side** inline-asm wrappers a userspace program calls to invoke a syscall — the first `unsafe` in userspace code (per [unsafe-policy §Scope](../standards/unsafe-policy.md), "the rules apply equally in kernel, HAL, and userspace code").
@@ -1057,6 +1091,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
+**Amendment (2026-12-12, commit 2a4af80): Separate range control.** `mmu_range_test.rs::run` adds `check_switch` on fresh trees under exclusive one-core boot. The geometry-only root cannot safely stand in for either private mapping.
+
 ### UNSAFE-2026-0035 — scoped IRQ-masked exclusion
 
 - **Introduced:** 2026-12-12, T-078.
@@ -1080,6 +1116,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Rejected alternatives:** Replaying primary reset clears shared memory. Ordinary Rust cannot establish initial SP or guarantee a stackless park after publication.
 - **Reviewed by:** Implementing agent, independent verdicts follow source review.
 - **Status:** Active.
+
+**Amendment (2026-12-12, commit 2a4af80): Local publication.** `startup.rs::tyrne_peer_main` initializes its own device and scheduler before Ready and makes no later stack accesses. A marker preceding initialization would admit partially populated banks.
 
 ### UNSAFE-2026-0037 — QEMU firmware conduit and state witnesses
 

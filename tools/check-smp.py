@@ -40,6 +40,31 @@ def validate_switch(ops, empty):
             "missing empty-root invalidation interval or incorrect operands")
 
 
+def validate_writers(disassembly, has_range):
+    """Account for every decoded TTBR0 write, including inlined range teardown."""
+    counts = {"tyrne_secondary": 1, "tyrne_secondary_high": 1, "boot": 1,
+              "retire": 1 + int(has_range), "switch": 2}
+    owner = None
+    for line in disassembly.splitlines():
+        if line.endswith(">:"):
+            owner = line.partition("<")[2][:-2]
+        if not re.search(r"\bmsr\s+ttbr0_el1,", line, re.I):
+            continue
+        require(owner, "TTBR0 write outside a function")
+        kind = owner
+        if "3mmu10switch_low" in owner:
+            kind = "switch"
+        elif "13mmu_bootstrap13mmu_bootstrap" in owner:
+            kind = "boot"
+        elif owner == "kernel_main_high" or (has_range and "14mmu_range_test" in owner):
+            kind = "retire"
+        if kind in ("retire", "tyrne_secondary_high"):
+            require(line.rstrip().endswith(", xzr"), "identity root not retired")
+        require(counts.get(kind, 0) > 0, f"unexpected TTBR0 write in {owner}")
+        counts[kind] -= 1
+    require(not any(counts.values()), f"incomplete TTBR0 writer inventory {counts}")
+
+
 def linked(elf):
     root = Path(__file__).resolve().parents[1]
     lib = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], cwd=root, text=True).strip())
@@ -97,6 +122,8 @@ def linked(elf):
     ops = [" ".join(op.partition("//")[0].lower().split()) for op in
            re.findall(r"^[0-9a-f]+:\s+(.+)$", body.split("\n\n", 1)[-1], re.M)]
     validate_switch(ops, s["__empty_l0"])
+    full = subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn", elf], text=True)
+    validate_writers(full, "14mmu_range_test" in listing)
     return symbols
 
 

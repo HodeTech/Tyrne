@@ -273,21 +273,10 @@ pub struct Scheduler<C: ContextSwitch + Cpu> {
     /// Stored handles, indexed by slot index, so the scheduler can find
     /// a `TaskHandle` when unblocking without re-querying the arena.
     task_handles: [Option<TaskHandle>; TASK_ARENA_CAPACITY],
-    /// Per-task `AddressSpaceHandle`, parallel to `task_handles` and
-    /// indexed by the same slot index. Written by [`add_task`] /
-    /// [`register_idle`]; read by the activation-on-context-switch
-    /// hook in [`yield_now`] (and the IPC bridge's context-switch
-    /// paths) to decide whether [`Mmu::activate`] must fire before
-    /// the architectural switch.
-    ///
-    /// Per [ADR-0028 §Simulation row 3][adr-0028]. In v1 all tasks
-    /// share the bootstrap AS, so the activation hook short-circuits
-    /// (zero overhead). The field is populated unconditionally for
-    /// every registered task so B5+ multi-AS tasks slot in
-    /// additively.
-    ///
-    /// [ADR-0028 §Simulation row 3]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md#simulation
-    /// [`Mmu::activate`]: tyrne_hal::Mmu::activate
+    /// Live address-space identity for each registered task, including
+    /// idle. Every handoff consumes the selected [`DispatchTarget`].
+    /// Kernel tasks identify the bootstrap domain but run with the empty
+    /// low root. User roots are private and pinned until retirement.
     task_address_space_handles: [Option<AddressSpaceHandle>; TASK_ARENA_CAPACITY],
     /// Per-task **capability-table** pointer, parallel to `task_handles`.
     /// Written by [`add_user_task`][Self::add_user_task]; read by the BSP
@@ -1007,7 +996,7 @@ unsafe fn start_prelude<C: ContextSwitch + Cpu>(sched: *mut Scheduler<C>) -> usi
 /// never resumes. A fresh EL1 context inherits the mask, while the EL0
 /// trampoline sets its return PSTATE separately. A suspended task restores
 /// its own saved mask on return, always on the same CPU under ADR-0050.
-/// No first-dispatch IRQ delivery is implied by an earlier boot unmask.
+/// The C2 QEMU boot keeps DAIF masked throughout admission.
 ///
 /// **`IrqState(0)` convention (DAIF polarity).** The synthesised
 /// `IrqState(0)` token means **IRQs ENABLED**. This is the canonical
@@ -1086,6 +1075,7 @@ pub unsafe fn task_exit_current<C: ContextSwitch + Cpu>(
 ) -> ! {
     // SAFETY: This is the same masked exclusive handoff as start_prelude.
     // Retire in a separate statement before selecting another context.
+    // A safe receiver on this bridge would span the raw transfer (ADR-0021).
     // No scheduler borrow crosses the switch. Audit: UNSAFE-2026-0014.
     unsafe { (*sched).retire_current() };
     // SAFETY: caller satisfies the Shared safety contract. `start_prelude`
@@ -1121,7 +1111,7 @@ unsafe fn run_dispatched<C: ContextSwitch + Cpu>(
     next_idx: usize,
 ) -> ! {
     // SAFETY: the read happens after `start_prelude`'s `&mut Scheduler` borrow
-    // has dropped and before the activate / context_switch sequence below; no
+    // has dropped. ADR-0021 excludes a receiver spanning the transfer. No
     // `&mut Scheduler<C>` is alive at this point. Audit: UNSAFE-2026-0014.
     let target = unsafe { (*sched).target(next_idx) };
 
@@ -1451,7 +1441,8 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
     // early-return would leave the endpoint in RecvWaiting without a
     // matching ipc_cancel_recv rollback — neither the Deadlock path
     // nor any other recovery branch would clean it up.
-    // SAFETY: read-only snapshot; no `&mut` alive at this point.
+    // SAFETY: read-only snapshot with no live exclusive borrow. A
+    // receiver spanning this bridge would alias on resumption (ADR-0021).
     // Audit: UNSAFE-2026-0014.
     if !unsafe { (*sched).has_live_caller() } {
         return Err(SchedError::NoCurrentTask);
@@ -2260,8 +2251,27 @@ mod tests {
         assert!(sched.task_cap_tables[0].is_some());
         // Synthetic stale arena after retirement. Production never frees it.
         destroy_task(&mut tasks, a).unwrap();
-        let replacement = create_task(&mut tasks, Task::new(2, space)).unwrap();
+        let replacement = create_task(&mut tasks, Task::new(2, other)).unwrap();
         assert_ne!(a, replacement);
+        assert_eq!(a.slot().index(), replacement.slot().index());
+        // SAFETY: Both private stack and table remain valid here. The
+        // fake never enters EL0. Even a new generation with independent
+        // bindings must fail before seeding. Audit: UNSAFE-2026-0032.
+        let result = unsafe {
+            sched.add_user_task(
+                &cpu,
+                replacement,
+                other,
+                4096,
+                8192,
+                other_stack.top(),
+                &raw mut second,
+            )
+        };
+        assert_eq!(result, Err(SchedError::Occupied));
+        assert_eq!(sched.task_states[0], TaskState::Retired);
+        assert_eq!(sched.task_handles[0], Some(a));
+        assert!(sched.ready.is_empty());
         sched.current = Some(a);
         assert!(sched.execution(&tasks).is_none());
     }
