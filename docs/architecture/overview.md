@@ -124,7 +124,7 @@ The v1 register ABI uses `x8` for the number, `x0`–`x5` for arguments, and `x0
 | 2 | `ipc_recv` | Endpoint capability with `RECV`; returns message or `Pending`. |
 | 3 | `task_yield` | Acts on the current caller only; no capability argument. Fails closed without a current task. |
 | 4 | `task_exit` | Terminates the current caller without returning; no capability argument. Fails closed without a current task. |
-| 5 | `console_write` | Recognized only with `debug_assertions`; requires `DebugConsole` / `CONSOLE_WRITE`, then validates the user range and USER mappings before output. |
+| 5 | `console_write` | Recognized only with the `debug-console` feature; requires `DebugConsole` / `CONSOLE_WRITE`, then validates the user range and USER mappings before output. |
 
 Number 5 is rejected as `BadSyscallNumber` in normal release builds before capability lookup or output. The other internal task, address-space, capability and IRQ APIs are not additional syscalls. BSP binding obtains the registered table/window from the current scheduler slot and generation-resolves its AddressSpace handle. Missing table/window or failed AS resolution selects an empty table/window and disables current-task control effects. This path relies on trusted scheduler registration and lifetimes; it does not separately validate the current Task generation or table-pointer identity.
 

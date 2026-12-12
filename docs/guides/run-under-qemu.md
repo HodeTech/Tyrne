@@ -4,7 +4,7 @@ Build and boot Tyrne on QEMU's `virt` AArch64 machine. This guide is for contrib
 
 ## Goal
 
-Boot the single-core debug kernel, observe the userspace greeting, task exit and scheduler completion, then return to the shell.
+Boot the single-core diagnostic kernel, observe the userspace greeting, task exit and scheduler completion, then return to the shell.
 
 ## Prerequisites
 
@@ -42,7 +42,7 @@ Boot the single-core debug kernel, observe the userspace greeting, task exit and
 
    ```sh
    tools/build-userland.sh
-   cargo kernel-build
+   cargo kernel-build-debug
    ```
 
    The ELF is `target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt`.
@@ -54,7 +54,7 @@ Boot the single-core debug kernel, observe the userspace greeting, task exit and
    ```
 
    ```sh
-   cargo kernel-run
+   cargo kernel-run --features debug-console
    ```
 
    Both default to one core. The equivalent manual command keeps that supported default:
@@ -87,7 +87,7 @@ The release ELF is `target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt`. Re
 For a bounded run that builds both images first, captures the trace and checks the debug EL0 markers and fault classes:
 
 ```sh
-tools/smoke.sh --int --timeout 5
+tools/smoke.sh --debug-console --int --timeout 5
 ```
 
 The command prints its trace path and exits after the budget; a timeout after successful completion is expected. An explicit ELF path skips both builds. Increase the budget on a slower host.
@@ -100,7 +100,7 @@ cargo kernel-build --release
 tools/run-qemu.sh --release
 ```
 
-The current release syscall gate rejects the debug console call, so the release trace has no userspace greeting; it still has task exit and completion. Rebuild debug userland before returning to a debug kernel build.
+Both ordinary profiles disable syscall 5 by default and reach task exit and completion without the greeting. `--debug-console` enables and verifies the console independently of `--release`. Pass the matching flags when giving smoke a prebuilt ELF. Rebuild debug userland before returning to the debug profile.
 
 ### Core count
 

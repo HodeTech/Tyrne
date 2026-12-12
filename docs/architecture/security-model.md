@@ -18,7 +18,7 @@ The architectural target is a compromised userspace component attempting to acce
 
 #### Assumed attacker capabilities
 
-An EL0 caller can choose syscall numbers/register payloads, fabricate handle bits and attempt invalid user ranges. The decoder exposes only send, receive, self-yield, self-exit and debug-only console. The BSP chooses the current slot's registered table/window and generation-resolves its AS; incomplete binding fails closed. It does not independently revalidate Task generation/table-pointer identity. Current trusted registration and lifetimes remain part of the boundary.
+An EL0 caller can choose syscall numbers/register payloads, fabricate handle bits and attempt invalid user ranges. The decoder exposes only send, receive, self-yield, self-exit and the feature-gated debug console. The BSP chooses the current slot's registered table/window and generation-resolves its AS; incomplete binding fails closed. It does not independently revalidate Task generation/table-pointer identity. Current trusted registration and lifetimes remain part of the boundary.
 
 The only loaded image is built from in-tree Rust and embedded by the BSP. There is no arbitrary-image or physical-memory-management service. Before untrusted loading/service exposure, the [Phase E](../roadmap/phases/phase-e.md) ownership, derive-correlation, mapping and lifecycle work must accompany the relevant exposure; [Phase C](../roadmap/phases/phase-c.md) has earlier prerequisites where richer scheduling would expose those assumptions.
 

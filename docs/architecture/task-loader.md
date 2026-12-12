@@ -99,7 +99,7 @@ For either current image (less than one 4 KiB page) and the BSP's one-page stack
 | Stack base | `0x0080_1000` |
 | Initial SP / one-past stack | `0x0080_2000` |
 
-Fresh debug and release traces show `tyrne: high-half active`, entry into EL0 at PC `0x800000`, two SVC exceptions, `tyrne: userspace task exited` and `tyrne: all tasks complete`. Only debug prints `hello from userspace`. There is no current `tyrne: image loaded` banner: entry is observed in the exception log; SP/layout follow the loader and BSP setup, not a fabricated trace line. The report distinguishes manual exception counts from the smoke script's marker/fault assertions.
+Fresh debug and release traces show `tyrne: high-half active`, entry into EL0 at PC `0x800000`, two SVC exceptions, `tyrne: userspace task exited` and `tyrne: all tasks complete`. The captured debug trace enabled the userspace console. Current builds print `hello from userspace` when the `debug-console` feature is enabled. There is no current `tyrne: image loaded` banner: entry is observed in the exception log; SP/layout follow the loader and BSP setup, not a fabricated trace line. The report distinguishes manual exception counts from the smoke script's marker/fault assertions.
 
 ## Audit-log surface
 

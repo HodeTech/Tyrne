@@ -28,8 +28,8 @@ Tyrne uses four layers. A given change almost always adds or updates tests in mo
 ### 3. QEMU boot / smoke tests
 
 - Boot the kernel under QEMU `virt` (primary target) and assert it reaches a known checkpoint.
-- **Required:** `tools/smoke.sh` boots the normal debug or release kernel image under QEMU and checks profile-specific serial markers within a timeout, rejecting panic and CPU-fault traces. Build matching userland first, then the kernel; use `tools/smoke.sh --int` or `tools/smoke.sh --release --int`. These are normal images, not a compiled Rust `test` configuration.
-- Debug requires greeting, task exit and completion; release requires exit/completion and forbids the debug-console greeting. Captured serial and exception output supports diagnosis. Exact SVC counting and adversarial EL0 images are separate scope, not current smoke gates.
+- **Required:** `tools/smoke.sh` boots the normal debug or release kernel image under QEMU and checks the selected console feature's serial markers within a timeout, rejecting panic and CPU-fault traces. Build matching userland first, then the kernel; use `tools/smoke.sh --debug-console --int` or `tools/smoke.sh --release --int` for the two CI variants. These are normal images, not a compiled Rust `test` configuration.
+- Every variant requires task exit and completion. Smoke requires the greeting with `--debug-console` and rejects it when the feature is disabled. Captured serial and exception output supports diagnosis. Exact SVC counting and adversarial EL0 images are separate scope, not current smoke gates.
 - The current scenario is the boot/EL0 hello/exit round trip. Additional QEMU scenarios must state what behavior they prove; the current smoke does not establish general page-fault containment.
 - Slower — seconds per test. Run as a CI gate but not on every file save.
 
@@ -102,7 +102,7 @@ Coverage is measured with `cargo llvm-cov` on host-runnable tests. Hardware-only
 Enforced in CI today (block merge):
 
 - `cargo test` (host crates, `default-members`) — must pass.
-- `cargo test --release` (same host crates) — must pass. The separate `tools/check-release-tests.sh` guard requires both named release-only console tests to execute and pass; its isolated profile-flip rejection probe must also pass.
+- `cargo test --release` (same host crates) — must pass. The separate `tools/check-release-tests.sh` guard requires both feature-disabled release console tests to execute and pass. The isolated missing-test probe must fail the guard.
 - Clippy with `-D warnings` — must pass through the `host-clippy` and `kernel-clippy` aliases plus `cargo clippy -p tyrne-user -p tyrne-userland-hello --target aarch64-unknown-none -- -D warnings` after the userland image build; these cover distinct host and bare-metal targets (see [infrastructure.md](infrastructure.md) §"Required gates").
 - `shellcheck tools/*.sh` at default severity — must pass. Isolated expected-failure probes also verify that the shell and userland lint commands reject their deliberate regressions; the production source stays clean.
 - `cargo fmt --all -- --check` — must pass.

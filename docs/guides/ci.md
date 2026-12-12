@@ -63,12 +63,12 @@ The CI matrix mirrors what a contributor should run locally before opening a PR:
 | `cargo host-test` | `lint-and-host-test` |
 | `cargo test --release` | `lint-and-host-test` |
 | `tools/check-release-tests.sh` (both named release tests must pass) | `lint-and-host-test` |
-| `tools/test-ci-gates.sh --release` (profile-flip rejection in a disposable copy) | `lint-and-host-test` |
+| `tools/test-ci-gates.sh --release` (missing-test rejection in a disposable copy) | `lint-and-host-test` |
 | `shellcheck --version` + `shellcheck tools/*.sh` | `lint-and-host-test` |
 | `tools/test-ci-gates.sh --shell` (expected failure in a disposable copy) | `lint-and-host-test` |
 | `tools/test-qemu-tooling.sh` (stubbed QEMU arguments) | `lint-and-host-test` |
 | `cargo kernel-build` | `kernel-build` |
-| `cargo kernel-clippy` | `kernel-build` |
+| `cargo kernel-clippy` and the explicit debug-console Clippy run | `kernel-build` |
 | `tools/test-ci-gates.sh --bsp` (panic-family rejection in a disposable copy) | `kernel-build`, after debug kernel clippy |
 | `cargo clippy -p tyrne-user -p tyrne-userland-hello --target aarch64-unknown-none -- -D warnings` | `kernel-build`, after debug userland build |
 | `tools/test-ci-gates.sh --userland` (expected failure in a disposable copy) | `kernel-build` |
@@ -76,13 +76,13 @@ The CI matrix mirrors what a contributor should run locally before opening a PR:
 | `cargo clippy --release --target aarch64-unknown-none -p tyrne-bsp-qemu-virt -- -D warnings` | `kernel-build`, after release image build |
 | `tools/build-userland.sh` + `cargo build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench` | `kernel-build`, restore debug image immediately before perf build |
 | `cargo clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench -- -D warnings` | `kernel-build`, last variant lint |
-| `tools/smoke.sh --int` + `tools/smoke.sh --release --int` (matching images) | `qemu-smoke` |
+| `tools/smoke.sh --debug-console --int` + `tools/smoke.sh --release --int` (matching images) | `qemu-smoke` |
 | `tools/test-smoke-gates.sh` (synthetic traces) | `lint-and-host-test` and `qemu-smoke` |
 | `tools/test-smoke-gates.sh --real` (also private kernel variants) | `qemu-smoke` |
 | Native workspace check/clippy/test/Miri and `tools/test-ci-gates.sh --arm-host` (commands above) | `arm64-host-check` |
 | `cargo +stable build` + `cargo +stable host-test` (host crates) | `host-stable-check` |
-| `cargo miri test --workspace --exclude tyrne-bsp-qemu-virt` | `miri` |
-| `cargo llvm-cov --workspace --exclude tyrne-bsp-qemu-virt --exclude tyrne-user --exclude tyrne-userland-hello --summary-only` | `coverage` |
+| `cargo miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console` | `miri` |
+| `cargo llvm-cov --workspace --features tyrne-kernel/debug-console --exclude tyrne-bsp-qemu-virt --exclude tyrne-user --exclude tyrne-userland-hello --summary-only` | `coverage` |
 
 If you pass these locally, CI should pass too. Your local `cargo` runs the pinned nightly automatically (the `rust-toolchain.toml` override), which is the same toolchain the kernel CI jobs use — so a local/CI divergence on those jobs is rare. If you see one, confirm your pinned nightly is installed (`rustup toolchain list` should show `nightly-2026-01-15`); rustup installs it on first use, but a stale or partial install can drift. For the `host-stable-check` job, reproduce with the explicit prefix: `cargo +stable build` (install stable first with `rustup toolchain install stable` if needed).
 
@@ -90,7 +90,7 @@ If you pass these locally, CI should pass too. Your local `cargo` runs the pinne
 
 The real ShellCheck and bare-metal userland clippy steps must pass first. `tools/test-ci-gates.sh` then copies the current tracked worktree into a temporary directory, uses a separate Cargo target directory, injects a shell quoting error or a clone-on-Copy lint, and asserts that the exact matching command fails with its expected diagnostic. A passing probe means the deliberate regression was rejected; it is not a red production workflow. The copy is removed on exit, with no source, branch or shared image change. ShellCheck's installed version is printed in CI; measured local and hosted versions are recorded in [T-031](../analysis/tasks/phase-b2/T-031-ci-userland-clippy-and-shellcheck.md).
 
-The release guard runs `cargo test --release -p tyrne-kernel --lib -- console_write_is_absent_in_release_builds console_write_number_is_bad_syscall_in_release_build` and requires both exact test names to pass plus a two-pass summary. Cargo's success alone is insufficient: setting release `debug-assertions = true` compiles both tests out, returns success with zero tests and exposes `console_write`. The `--release` probe makes that profile change only in its disposable copy and requires the guard to reject it. [T-030](../analysis/tasks/phase-b2/T-030-ci-release-profile-gate.md) records local and hosted evidence separately.
+The release guard requires both feature-disabled console tests to execute and pass under `tools/check-release-tests.sh`. Its isolated probe renames one test so a successful Cargo run with incomplete coverage must fail the guard. CI also runs the complete feature-enabled debug and release host suites. The enabled release lane explicitly checks that console decoding and a successful submission ran. The userspace SDK has its own host tests. [T-030](../analysis/tasks/phase-b2/T-030-ci-release-profile-gate.md) records local and hosted evidence separately.
 
 The HAL and BSP deny `clippy::panic`, `clippy::unwrap_used` and `clippy::expect_used` at their crate roots. The `--hal` and `--bsp` probes inject a non-test `None` unwrap outside any allowed function, then require the exact `cargo host-clippy` / `cargo kernel-clippy` command to fail with `clippy::unwrap_used`. The BSP probe first builds its matching debug userland image inside the disposable copy; it never overwrites the checkout's shared image. Existing boot/demo/benchmark invariants and deliberate fatal aborts have narrow function-scoped exceptions with reasons, catalogued in [T-032](../analysis/tasks/phase-b2/T-032-panic-family-denies-hal-bsp.md). These three lints do not prohibit `assert!` or prove a panic-free kernel.
 
@@ -98,12 +98,12 @@ The kernel job builds debug first, then release with its matching userland image
 
 ### Guest smoke and diagnostic artifacts
 
-`qemu-smoke` (display name `QEMU debug + release smoke (nightly)`) builds each matching userland/kernel profile explicitly before booting it with `--int`. Debug requires exact serial lines `hello from userspace`, `tyrne: userspace task exited` and `tyrne: all tasks complete`. Release requires exit/completion and forbids any userspace greeting. Both reject panic/CPU-fault patterns. Job-scoped explicit Bash enables pipefail so `tee` cannot turn a failed production smoke into a green step. A separate synthetic completion-only probe deliberately fails the actual smoke entry point through the inherited CI log pipeline; it requires nonzero pipeline status plus the real missing-exit diagnostic, and retains its output artifact. Removing pipefail makes this guard fail. An explicit ELF skips compilation; pass `--release` for release expectations. These are marker checks, not an exact SVC count or proof of exit code zero.
+`qemu-smoke` (display name `QEMU debug + release smoke (nightly)`) builds each matching userland/kernel profile explicitly before booting it with `--int`. The debug diagnostic uses `cargo kernel-build-debug` and requires the greeting, task exit and completion. The normal release build uses `cargo kernel-build-release` and requires exit and completion with the console disabled. Both reject panic/CPU-fault patterns. Job-scoped explicit Bash enables pipefail so `tee` cannot turn a failed production smoke into a green step. A separate synthetic completion-only probe deliberately fails the actual smoke entry point through the inherited CI log pipeline; it requires nonzero pipeline status plus the real missing-exit diagnostic, and retains its output artifact. Removing pipefail makes this guard fail. An explicit ELF skips compilation; pass the profile and `--debug-console` flags that match the image. These are marker checks, not an exact SVC count or proof of exit code zero.
 
 ```sh
 tools/build-userland.sh
-cargo kernel-build
-tools/smoke.sh --int target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt
+cargo kernel-build-debug
+tools/smoke.sh --debug-console --int target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt
 tools/build-userland.sh --release
 cargo kernel-build-release
 tools/smoke.sh --release --int target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt

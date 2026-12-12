@@ -20,8 +20,8 @@ Build the matching userland/kernel profiles, observe B → A → EL0 hello/exit 
 
    ```sh
    tools/build-userland.sh
-   cargo kernel-build
-   cargo kernel-run
+   cargo kernel-build-debug
+   tools/run-qemu.sh
    ```
 
    Quit interactive QEMU with **Ctrl-A x** after completion. Task A spins permanently; successful completion does not exit QEMU.
@@ -29,12 +29,12 @@ Build the matching userland/kernel profiles, observe B → A → EL0 hello/exit 
 2. **Run the bounded exception-logged smoke.** This entry point builds userland and the BSP in order, captures output, and checks the debug console/exit/completion contract.
 
    ```sh
-   tools/smoke.sh --int
+   tools/smoke.sh --debug-console --int
    ```
 
    `--int` selects QEMU `-d int,unimp`: exception and unimplemented-operation logging, not an instruction trace. The PID-scoped raw-log path is printed at startup.
 
-3. **Verify release separately.** Rebuild both artifacts with the same profile; release rejects debug console syscall number 5, so hello emits no greeting but still exits.
+3. **Verify release separately.** Rebuild both artifacts with the same profile; the default release build rejects debug console syscall number 5, so hello emits no greeting but still exits.
 
    ```sh
    tools/build-userland.sh --release
@@ -74,7 +74,7 @@ tyrne: all tasks complete
 tyrne: boot-to-end elapsed = ... ns
 ```
 
-Release has the same ordering without `hello from userspace`. The smoke gate requires greeting in debug, forbids it in release, requires exit/completion, and rejects its listed panic/CPU-fault classes. Separately inspecting both fresh raw logs found exactly two EL0 SVCs per profile; the smoke script does not count SVCs.
+A build with the console feature disabled has the same ordering without `hello from userspace`. Smoke expects the greeting only with `--debug-console`. Every run checks exit, completion and fault markers. Separately inspecting both fresh raw logs found exactly two EL0 SVCs per profile; the smoke script does not count SVCs.
 
 ### Execution trace
 
@@ -97,7 +97,7 @@ The elapsed line measures from the `kernel_main_high` snapshot after MMU activat
 ## Troubleshooting
 
 - **Missing hello.bin:** build userland first, with the same profile as the BSP. A plain runner does not build either artifact.
-- **No greeting in release:** expected; the debug console call returns `BadSyscallNumber`. Exit/completion must still appear.
+- **No greeting with the console disabled.** The call returns `BadSyscallNumber`, and task exit and completion still appear.
 - **Silent hang:** use the interactive runner's exception log, then inspect the exact path it prints after quitting QEMU:
 
   ```sh

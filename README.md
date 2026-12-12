@@ -28,8 +28,8 @@ Phase B.2 (consolidation and hardening: CI gates, correctness fixes, documentati
 | Physical Memory Manager | **Done** — bitmap allocator with zero-fill on `alloc_frame` and three-stage validation on `free_frame`. |
 | Per-task `AddressSpace` kernel object | **Done** — cap-gated kernel APIs `cap_create_address_space` / `cap_map` / `cap_unmap`; not yet userspace syscalls. |
 | Task loader (load half) | **Done** — `load_image` produces a `LoadedImage` describing a populated address space for a `.rodata`-resident raw-flat blob. |
-| Syscall ABI + dispatcher | **Done** — Phase B5; `SVC` trap → panic-free dispatcher → typed `SyscallError`; four release syscalls plus debug-only capability-gated `console_write`; validated copy-from/to-user primitives. |
-| First userspace task (EL0) | **Done** — Phase B6 (closed 2026-06-01); `userland/hello` runs in its own address space, attempts `console_write` through the real lower-EL `+0x400` vector (greeting in debug only), and exits via `task_exit`; per-page user-VA translation + per-task capability table in place. |
+| Syscall ABI + dispatcher | **Done** — Phase B5; `SVC` trap → panic-free dispatcher → typed `SyscallError`; four default syscalls plus feature-gated, capability-checked `console_write`; validated copy-from/to-user primitives. |
+| First userspace task (EL0) | **Done** — Phase B6 (closed 2026-06-01); `userland/hello` runs in its own address space, attempts `console_write` through the real lower-EL `+0x400` vector (greeting with the `debug-console` feature), and exits via `task_exit`; per-page user-VA translation + per-task capability table in place. |
 | Consolidation and hardening | **Active** — Phase B.2 ([ADR-0040](docs/decisions/0040-phase-b2-consolidation-bridge.md)); real CI gates (`--release`, userland clippy, QEMU smoke), correctness and robustness fixes, documentation catch-up; tasks in [`docs/analysis/tasks/phase-b2/`](docs/analysis/tasks/phase-b2/README.md). |
 | Multi-core + preemption | **Next** (gated by B.2) — Phase C; secondary core bring-up (PSCI), per-core state, preemptive scheduling, cross-core IPC, multi-core TLB shootdown. |
 
@@ -75,17 +75,17 @@ See the [ADR index](docs/decisions/README.md) for the full list with each ADR's 
 ## Quick start
 
 The primary development target is QEMU's `virt` machine.
-From the repository root, build userland before the BSP, then run the debug image:
+From the repository root, build userland before the BSP, then run the diagnostic image:
 
 ```sh
 # 1. Generate hello.bin for the debug profile.
 tools/build-userland.sh
 
 # 2. Build the kernel image (aarch64-unknown-none), embedding hello.bin.
-cargo kernel-build
+cargo kernel-build-debug
 
-# 3. Run it under QEMU; serial is multiplexed onto your terminal.
-cargo kernel-run
+# 3. Boot the built kernel under QEMU.
+tools/run-qemu.sh
 ```
 
 You should see the debug serial lines below in this order. `...` elides build/host-dependent values; the [fresh T-050 trace](docs/analysis/reports/2026-10-13-t050-entry-document-verification.md) records the exact output.
@@ -111,10 +111,10 @@ tyrne: boot-to-end elapsed = ... ns
 Exit QEMU with `Ctrl-A x`; Task A spins after completion. For a bounded exception-logged build/run use:
 
 ```sh
-tools/smoke.sh --int
+tools/smoke.sh --debug-console --int
 ```
 
-For release, use `tools/smoke.sh --release --int`, or build userland with `--release`, then `cargo kernel-build --release` and `tools/run-qemu.sh --release`. Release omits the debug-only greeting and still reaches exit/completion. Rebuild matching userland when switching profiles: both write the same ignored `hello.bin`.
+For a default build without the userspace console, use `tools/smoke.sh --int` or `tools/smoke.sh --release --int`. Both reach task exit and completion without the greeting. Rebuild matching userland before switching profiles because both write the same ignored `hello.bin`.
 Full prerequisites, troubleshooting, and a line-by-line trace breakdown live in [`docs/guides/run-under-qemu.md`](docs/guides/run-under-qemu.md).
 
 **Host-side tests** (no QEMU required):
