@@ -2,7 +2,7 @@
 
 The HAL separates portable kernel mechanisms from privileged CPU and board operations. The kernel calls Rust traits; the QEMU virt Board Support Package (BSP) implements them. This chapter describes the current interfaces, the live EL0 entry mechanism and the limits a new BSP must respect. Userspace drivers are the architectural direction; today's boot console, interrupt controller and timer implementations run in the privileged BSP.
 
-> **Last verified against:** 2026-12-12; source ff81d4f5bcef4ec37104597507031d8abfa8c1ef; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
+> **Last verified against:** 2026-12-12; source c9f97e28c20399f2e90ebbfde4af521801da0604; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 

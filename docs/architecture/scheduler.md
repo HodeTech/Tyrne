@@ -2,7 +2,7 @@
 
 Each initialized CPU owns a [pinned bank](../decisions/0051-pinned-core-state.md). CPU 0 alone dispatches the cooperative FIFO. It owns per-slot saved contexts and registration bindings, dispatches EL1 demo tasks and a real EL0 task, and switches through a raw-pointer bridge whose temporary mutable references end before the architectural switch. This chapter describes that current composition, including idle fallback, address-space activation and non-reclaiming task exit.
 
-> **Last verified against:** 2026-12-12; source ff81d4f5bcef4ec37104597507031d8abfa8c1ef; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
+> **Last verified against:** 2026-12-12; source c9f97e28c20399f2e90ebbfde4af521801da0604; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 

@@ -2,9 +2,9 @@
 
 Tyrne is a [capability](../glossary.md)-based microkernel. This chapter introduces the running QEMU `virt` aarch64 system: the kernel core, HAL and BSP, the first EL0 userspace task, and the boot, IPC and syscall paths between them. It distinguishes that implementation from the planned userspace service architecture; follow the linked subsystem chapters for details.
 
-> **Status (2026-12-12).** Phase C is in local integration review. The default image retains the cooperative demo. Opt-in images run pinned users on up to four CPUs. See [current focus](../roadmap/current.md).
+> **Status (2026-12-12).** The [Phase C merge](https://github.com/HodeTech/Tyrne/commit/c9f97e28c20399f2e90ebbfde4af521801da0604) supplies the QEMU baseline for Raspberry Pi 4 planning. The default image retains the cooperative demo. Opt-in images run pinned users on up to four CPUs. See [current focus](../roadmap/current.md).
 
-> **Last verified against:** 2026-12-12; source ff81d4f5bcef4ec37104597507031d8abfa8c1ef; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
+> **Last verified against:** 2026-12-12; source c9f97e28c20399f2e90ebbfde4af521801da0604; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Choose the execution path
 
