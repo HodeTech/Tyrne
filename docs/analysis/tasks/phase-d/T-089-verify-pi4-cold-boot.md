@@ -21,7 +21,7 @@ This is the first physical evidence gate. A missing board or incompatible firmwa
 
 ## Acceptance criteria
 
-- [ ] Produce deterministic staging instructions and a non-destructive packaging helper. Record the source, tools, features, linker checks, image conversion, manifest and read-back comparison.
+- [ ] Produce deterministic staging instructions and a non-destructive staging and run helper with documented board diagnostics. Record the source, tools, features, linker checks, image conversion, manifest and read-back comparison.
 - [ ] Publish `docs/guides/boot-pi4.md` with the actual board, prerequisites, safe equipment checks, terminal settings, trace interpretation and restoration procedure. Keep proprietary material outside Tyrne artifacts.
 - [ ] Capture at least two independent cold starts of the same build on the named board within a predeclared timeout. Verify the marker order and identity.
 - [ ] Repeat with a distinguishable control build. Reject stale, incomplete and out-of-order traces. Restore the selected image and reproduce from the guide.

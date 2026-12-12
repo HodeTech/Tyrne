@@ -16,7 +16,7 @@ Use this page when selecting work or interpreting a result. [Current focus](curr
 | No supported board network | Finish local storage, loopback and isolated host tests as eligible. Record the missing physical transport. | Keep connected trials blocked. A host handshake cannot qualify a Pi interface. |
 | No recovery or trust path | Continue disconnected lab demonstrations. Resolve missing G or F5 evidence on a non-deployed target. | No field run. Repeat qualification on any changed image or hardware. |
 
-At a switch, preserve the last exact source, task status, outstanding observation, resume trigger and next review in the task and live pointer. Use `Blocked` for a started task that cannot proceed. Record a new selection before resuming work. Never infer task approval from a dependency diagram. A completed milestone gets its [business review](../analysis/reviews/business-reviews/master-plan.md). Earlier phase-specific delivery exceptions expire with their scope.
+At a switch, preserve the last exact source, task status, outstanding observation, resume trigger and next review in the task and live pointer. Use `Blocked` for a started task that cannot proceed. Record a new selection before resuming work. Never infer task approval from a dependency diagram. A completed milestone gets its [business review](../analysis/reviews/business-reviews/master-plan.md). Retain the full reference QEMU regression trace and exception count separately from the target-specific evidence at every closure. Earlier phase-specific delivery exceptions expire with their scope.
 
 ## Read the first boot
 

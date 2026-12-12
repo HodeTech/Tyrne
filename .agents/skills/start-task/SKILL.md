@@ -47,7 +47,7 @@ when-to-use: When the next task in the active milestone becomes ready to pick up
    - If another task was `In Progress`, complete it first or move it explicitly to `Blocked` / `Ready` with a note.
 
 9. **Cross-references.**
-   - If the task requires an ADR, ensure the ADR number is reserved (inspect the highest existing ADR in `docs/decisions/`) and noted in `ADRs required`.
+   - In `ADRs required` link filed records or the stable milestone-plus-purpose identity in the phase ledger. Under [ADR-0043](../../../docs/decisions/0043-documentation-corpus-consistency.md), allocate the number at filing. Preserve the explicit 0034 reservation.
    - If prior tasks inform this one, open those tasks and add this T-NNN in their `Informs` field (bidirectional linking).
 
 10. **Commit.**

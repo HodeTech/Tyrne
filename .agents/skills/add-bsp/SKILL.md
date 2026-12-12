@@ -8,6 +8,8 @@ when-to-use: When adding support for a new hardware target (e.g. Raspberry Pi 4,
 
 > **Length note.** This skill intentionally exceeds the ~200-line soft limit in [the skills README](../README.md). Bringing up a new board is irreducibly long — the `boot.s` template (step 4) and the smoke-test diagnostic table (step 10) are load-bearing checklist content, not padding, and a partial procedure here would be more dangerous than a long one. Kept whole rather than split or moved to a guide.
 
+For a staged port, use the milestone assignments in the phase plan. The [Pi 4 allocation](../../../docs/roadmap/phases/phase-d.md#applying-the-bsp-procedure) separates the parked ELF, serial observation and integrated scheduler smoke. Track the open items at each review and satisfy the full criteria before declaring a complete port. No stage may defer a prerequisite past its first use.
+
 ## Inputs
 
 Before starting, the agent must have:
@@ -166,7 +168,7 @@ tyrne: starting cooperative scheduler
 tyrne: all tasks complete
 ```
 
-Exact intervening/trailing lines depend on the kernel version and target workload; see the [README Quick start](../../../README.md#quick-start) for the verified reference trace. This minimal porting check does not establish full reference EL0/IPC parity: the reference [smoke.sh](../../../tools/smoke.sh) separately gates debug/release console, userspace exit/completion and fault classes. Retain evidence for whichever workload the target ADR declares.
+Exact intervening/trailing lines depend on the kernel version and target workload; see the [QEMU guide](../../../docs/guides/run-under-qemu.md#verifying-it-worked) for the verified reference trace. This minimal porting check does not establish full reference EL0/IPC parity: the reference [smoke.sh](../../../tools/smoke.sh) separately gates debug/release console, userspace exit/completion and fault classes. Retain evidence for whichever workload the target ADR declares.
 
 If the kernel hangs silently, run with `--int-log` (QEMU) or attach a JTAG debugger (real hardware). After quitting QEMU, inspect its printed path:
 

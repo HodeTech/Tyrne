@@ -8,7 +8,21 @@
 
 Follow **D1 → D3 → D7 → D2 → D4 → D6 → D5 → D8** under [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md). Numbers preserve existing references. Start with observable reset, add interrupts and time, validate the firmware map before using it for general allocation, then establish parity. The [runbook](../execution.md) covers equipment delays, operator steps, failure triage and evidence.
 
-The first three milestones use only a board-specific, reviewed early memory and device window. If that window cannot be established independently of the tree, stop and bring the necessary read-only validation into the boot decision before access. Keep later general parsing and reconciliation in D6.
+The first three milestones use only a board-specific, reviewed early memory and device window. If that window cannot be established independently of the tree, stop and bring the necessary read-only validation into the boot decision before access. T-087 owns any required minimum checks before first use. Keep general parsing and reconciliation in D6.
+
+### Applying the BSP procedure
+
+The [BSP procedure](../../../.agents/skills/add-bsp/SKILL.md) describes the complete port. Record an owner and evidence for every item. Check each precondition before its first use.
+
+| Checkpoint | Obligations |
+|---|---|
+| D1 | Boot decision, crate, build and link checks, reset, all applicable pre-Rust invariants, non-returning entry and safe stop without output |
+| D3 and D7 | Bounded console and panic output when available, run helper, equivalent of exception diagnostics for the board, staging and capture instructions |
+| D2 and D4 | CPU and interrupt prerequisites, valid vectors and asynchronous state before delivery, then timer-specific checks |
+| D6 and D5 | Boot information and mappings, CPU and context-switch implementation before dispatch, linked layout checks, cooperative scheduler and userspace smoke |
+| D8 | Repeat the complete procedure on the integrated port, including scheduler markers and all core checks. Record any target-specific differences. |
+
+Apply audit, warning-free builds, review and commit requirements to every increment. Only the complete port can satisfy the full procedure.
 
 ## Milestone D1 — `bsp-pi4` scaffolding
 
@@ -31,6 +45,8 @@ Pass only with repeatable physical serial identification on the declared board, 
 ## Milestone D2 — GIC-400 implementation
 
 Accept [the controller decision](#adr-d2-gic400-register-layout) before implementing `IrqController`. Verify the actual interrupt map, bounds, priorities including private interrupts, routing, CPU interfaces, source identity and full acknowledgement/completion discipline. Reconcile the [QEMU GICv2 scope](../../decisions/0036-qemu-virt-gicv2-no-iommu-v1.md) with board-specific differences.
+
+Before the first newly exercised interrupt, repeat the applicable [C interrupt gates](phase-c.md#execution-order-and-exposure-gates) on the target. Verify vector and frame backing, stack bounds, asynchronous integer and FP/SIMD preservation, mask transitions, core-local controller initialization and the chosen source's readiness. Keep the timer disabled until D4 prerequisites hold. D8 repeats this evidence under load.
 
 Require host layout and limit tests, a board build and observed delivery and completion of a controlled source with installed vectors. Check spurious handling without completing a nonexistent interrupt. Use a dedicated test path. Preserve [cooperative masking](../../decisions/0055-cooperative-interrupt-mask.md).
 
@@ -77,7 +93,7 @@ Require the full matrix, reconciled deviations, applicable implementation, secur
 | <a id="adr-d1-pi4-boot-flow"></a>ADR-D1-pi4-boot-flow | Pi 4 boot flow | D1 | Historical aliases (superseded 2026-10-13): ADR-0042; renumbered 2026-05-22, was ADR-0032 (collided with the live Accepted ADR-0032 endpoint-rollback-and-cancel-recv; Phase D shifted above Phase C's new ceiling) |
 | <a id="adr-d2-gic400-register-layout"></a>ADR-D2-gic400-register-layout | GIC-400 register layout | D2 | Historical aliases (superseded 2026-10-13): ADR-0043; renumbered 2026-05-22, was ADR-0033 (reserved by phase-b.md §B5 ledger for the kernel high-half migration) |
 | <a id="adr-d3-pi4-console"></a>ADR-D3-pi4-console | Pi 4 console choice (PL011 vs. mini-UART) | D3 | Historical aliases (superseded 2026-10-13): ADR-0044; renumbered 2026-05-22, was ADR-0034 (reserved by phase-b.md §B5 ledger for kernel-image section permissions) |
-| _(none)_ | D4 — ARM generic timer on Pi 4 | D4 | implementation-only milestone; the generic-timer behaviour and the `Timer` trait are already settled by ADR-0010, so D4 requires no new ADR. The ledger jumps D3 → D5 for this reason. |
+| _(none)_ | D4 — ARM generic timer on Pi 4 | D4 | Use the existing timer contract. [ADR-0056](../../decisions/0056-pinned-timer-handles.md) specifically covers QEMU. Review any new ownership or routing decision before changing the contract. |
 | <a id="adr-d5-pi4-memory-layout"></a>ADR-D5-pi4-memory-layout | Pi 4 memory layout | D5 | Historical aliases (superseded 2026-10-13): ADR-0045; renumbered 2026-05-22, was ADR-0035 (collided with the live Accepted ADR-0035 physical-memory-manager) |
 | <a id="adr-d6-dtb-parsing"></a>ADR-D6-dtb-parsing | DTB parsing scope | D6 | Historical aliases (superseded 2026-10-13): ADR-0046; renumbered 2026-05-22, was ADR-0036 (avoids the ADR-0036 supersession slot reserved for the GICv2/no-IOMMU decision) |
 

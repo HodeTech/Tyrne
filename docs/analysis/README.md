@@ -40,11 +40,11 @@ See [`reviews/README.md`](reviews/README.md) for the cross-cutting review philos
 ## Cross-links with the roadmap
 
 - A task's frontmatter names the **phase** and **milestone** it belongs to; those are defined in [`../roadmap/phases/`](../roadmap/phases/).
-- [`../roadmap/current.md`](../roadmap/current.md) always names the currently active task.
+- [`../roadmap/current.md`](../roadmap/current.md) records the selected work and whether a task is active.
 - A business review following a milestone closure references the tasks that made up the milestone.
 - A code / security / performance review references the specific commit or PR it is assessing.
 
 ## Cross-links with decisions
 
-- A task may require an ADR as an acceptance criterion. The task file names the expected ADR number.
+- A task may require an ADR as an acceptance criterion. Link the filed record or the planned purpose in the phase ledger under [ADR-0043](../decisions/0043-documentation-corpus-consistency.md).
 - A review may produce new tasks or recommend ADRs; those adjustments are recorded in the review's "Adjustments" section and then executed via the `start-task` / `write-adr` skills.

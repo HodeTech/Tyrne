@@ -8,7 +8,7 @@
 - **Author:** @cemililik (or the AI agent that opened it)
 - **Dependencies:** <comma-separated T-NNN list, or "none">
 - **Informs:** <what downstream tasks become reachable once this is done>
-- **ADRs required:** <comma-separated ADR-NNNN list, or "none">
+- **ADRs required:** <links to filed records or planned ledger identities, or "none">
 
 ---
 

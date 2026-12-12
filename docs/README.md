@@ -8,10 +8,10 @@ This is the canonical documentation tree for Tyrne. It is organized by the *kind
 |--------|----------------------|
 | [architecture/](architecture/) | **How is Tyrne built?** High-level design, subsystem decompositions, component interactions, data and control flow, the security model. |
 | [decisions/](decisions/) | **Why is Tyrne built this way?** Architecture Decision Records (ADRs) in MADR format. One ADR per non-trivial choice. |
-| [guides/](guides/) | **How do I do X?** Task-oriented walkthroughs: setting up the toolchain, running the kernel under QEMU, porting to a new board, writing a new userspace driver. |
+| [guides/](guides/) | **How do I do X?** Run the QEMU demo, inspect userspace, understand CI or recover review evidence. |
 | [standards/](standards/) | **How should things be written?** Documentation style, code style, commit message style, review checklists, security-review checklist. |
 | [analysis/](analysis/) | **What is being built, and how is it going?** Per-task user stories and the business / code / security / performance reviews. |
-| [roadmap/](roadmap/) | **What is active, and what is next?** Phase plans and the currently-active milestone. |
+| [roadmap/](roadmap/) | **What is active, and what is next?** See [current work](roadmap/current.md), the [phase order](roadmap/phases/README.md) and [hardware and service handoffs](roadmap/execution.md). |
 | [audits/](audits/) | **What `unsafe` is in the tree?** The append-only `unsafe` audit log — one entry per audited `unsafe` block. |
 | [glossary.md](glossary.md) | Project-specific terminology. |
 

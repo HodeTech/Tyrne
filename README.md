@@ -27,7 +27,7 @@ Rustup uses the [pinned toolchain](rust-toolchain.toml) and bare-metal target.
 The script builds the userspace image, embeds it in the matching kernel, runs QEMU and checks the result.
 The first build needs network access for missing tools.
 
-**Look for these lines** in the serial output, in order.
+**Look for these lines** in order. The `--int` option also prints exception details between them.
 
 ```text
 tyrne: task B — waiting for IPC
@@ -105,7 +105,7 @@ flowchart TB
 
 | Next question | How we plan to answer it |
 |---|---|
-| Does the kernel reach our code on a Pi 4? | [D](docs/roadmap/phases/phase-d.md) starts with a parked image, then identifies a cold boot over serial. Full physical parity comes later. |
+| Will a Pi 4 boot Tyrne? | [D](docs/roadmap/phases/phase-d.md) starts with a parked image, then identifies a cold boot over serial. Full physical parity comes later. |
 | Can small services work together? | [E](docs/roadmap/phases/phase-e.md) starts with a fixed QEMU exchange. Repeat it on Pi 4 before integrating storage and networking. |
 | Can we rely on a home device? | [F](docs/roadmap/phases/phase-f.md) and [G](docs/roadmap/phases/phase-g.md) require protected communication and a recovery rehearsal before a seven-day field run. |
 
@@ -148,11 +148,12 @@ Repository text is in English. Architecture diagrams use Mermaid.
 ```sh
 cargo host-test
 cargo host-clippy
+tools/build-userland.sh
 cargo kernel-clippy
 cargo fmt --check
 ```
 
-The host checks cover the portable crates. Run the matching userland build before the target Clippy check.
+The host checks cover the portable crates. The target Clippy check uses the debug userland image built immediately before it.
 Agent workflows start in [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md).
 
 ## Contributing

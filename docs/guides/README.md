@@ -18,7 +18,9 @@ Tyrne is pre-alpha. Phases B and B.2 are complete. [Phase C](../roadmap/phases/p
 
 ## Planned topics
 
-The following filenames are ideas, not existing guides or scheduled milestones: `toolchain-setup.md`, `debug-with-gdb.md`, `port-to-new-board.md`, `write-a-driver.md` and `write-an-adr.md`. Use the available guides and [procedure library](../../.agents/skills/README.md) for current workflows.
+[D7](../roadmap/phases/phase-d.md#milestone-d7--sd-card-boot) owns `boot-pi4.md`, [E1](../roadmap/phases/phase-e.md#milestone-e1--userspace-driver-template) owns `write-a-driver.md` and [F4](../roadmap/phases/phase-f.md#milestone-f4--first-smart-home-device) owns `first-smart-home-device.md`. These guides await the corresponding tested workflows. The [first boot plan](../roadmap/execution.md#read-the-first-boot) describes the expected observations.
+
+Other possible topics include toolchain setup, debugging, porting and writing ADRs. Use the [procedure library](../../.agents/skills/README.md) for existing workflows.
 
 ## Conventions
 

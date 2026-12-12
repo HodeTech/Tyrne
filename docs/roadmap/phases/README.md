@@ -35,36 +35,40 @@ flowchart TD
     C --> D8
     D1 -. "normally" .-> E0["E0 · Fixed services"]
     C --> E0
-    E0 --> E3["E1 → E3 · Template, logs, recovery"]
+    E0 --> E3["E1–E3 · Template, logs, recovery"]
     E3 --> Join["Replay early services on Pi 4"]
     D8 --> Join
-    Join --> E6["E4 → E6 · Storage, files, network"]
+    Join --> E6["E4–E6 · Storage, files, network"]
 ```
 
 [ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md) requires B.2 before either C or D. That gate passed. D can start independently of C. Its final hardware comparison includes the completed C contract. Under [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md), prioritize D3 and the short D7 run when ready. See [blocked and resumption cases](../execution.md#choose-the-next-experiment).
 
 ### Deployment and expansion
 
+The next diagram separates lab preparation, the field trial and final phase reviews. H can begin after D8 and needs the tested service subset for credit. J has no outgoing prerequisite edge.
+
 ```mermaid
 flowchart TD
     E["E complete"] --> Lab["F1, F2 and offline F3 selection"]
-    Lab --> Prep
     E --> Prep["G5 initial review and required G evidence"]
     Lab --> Hub["F3 · Protected lab trial"]
     Prep --> Hub
     Hub --> Recover["F5 · Update and rollback on target"]
     Recover --> Field["F4 · Seven days in service"]
-    Field --> G["G · Closed with field results"]
+    Field --> F["F · Deployment reviewed"]
+    Field --> Model["G5 · Field assessment"]
+    Model --> G["G · Assurance reviewed"]
+    Other["G1, G1.5 and G2–G4 complete"] --> G
     D["D8"] --> H["H · Three ports qualified"]
     Sub["E0–E3 tested subset"] --> H
-    Field --> I["I · Mobile prototype"]
+    F --> I["I · Mobile prototype"]
     G --> I
     H --> I
     E --> J["J · Only on request"]
     G --> J
 ```
 
-The second diagram shows handoffs across phases. F4 assembly can precede F5. F4 field operation follows F5. G closure also needs the independent G milestones. H can begin bring-up after D8 and needs the service subset for credit. J has no outgoing prerequisite edge. Its [four hooks](phase-j.md#prerequisites-and-hooks) are individually conditional.
+F4 assembly can precede F5. F4 field operation follows F5. Prepare G evidence alongside the disconnected prototype and confirm the exact subset against the offline F3 choice before connection. The [four J hooks](phase-j.md#prerequisites-and-hooks) are individually conditional.
 
 ## Why split by file
 

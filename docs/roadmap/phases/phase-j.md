@@ -12,7 +12,7 @@ The following are reserved design directions. Check actual implementation and th
 |---|---|---|
 | TEE HAL | [G1.5](phase-g.md#milestone-g15--tee-support-in-the-hal) | J6 requires a qualified provider and relevant G1 evidence. |
 | NPU driver trait | First suitable open accelerator in H or later | Optional J1 acceleration. A CPU-only runtime needs no NPU. |
-| Advisory scheduler hint | After preemption, with a separate bounded interface decision | J5 only. The kernel retains scheduling authority. |
+| Advisory scheduler hint | After preemption, with a separate decision for one narrow advisory syscall | J5 only. The kernel retains scheduling authority. |
 | Capability intent extension | E or later when a policy use case exists | J3 only. The structural check remains mandatory. |
 
 ## Milestone J1 — Userspace inference runtime
@@ -25,7 +25,7 @@ Use E5 and J1. Index only explicitly granted files. Treat embeddings and search 
 
 ## Milestone J3 — Intent-analysis policy service
 
-Decide who grants policy authority, which events are visible and how delay or service failure resolves. Start with deterministic rules. Any model-assisted extension uses J1. Verify that the service can never grant an operation outside the structural capability check. A configured mandatory policy must retain its documented restrictions when unavailable. Test the separate ordinary configuration without J.
+Require a separately granted policy-authority capability to interpose before the mandatory structural check. Decide which events are visible and how delay or service failure resolves. Verify that an ungranted observer cannot interpose. Start with deterministic rules. Any model-assisted extension uses J1. Verify that the service can never grant an operation outside the structural capability check. A configured mandatory policy must retain its documented restrictions when unavailable. Test the separate ordinary configuration without J.
 
 ## Milestone J4 — Natural-language shell
 
@@ -33,7 +33,7 @@ Require a working structured interface for every selected action. Use J1 for an 
 
 ## Milestone J5 — Scheduler-hint daemon
 
-Use only granted observations and reviewed advisory hints. Compare the same workloads with hints on and off, including latency, fairness, power and cost of observation. Retire the experiment if its predeclared benefit does not materialize. Verify that removing the daemon restores the ordinary schedule policy.
+Use only granted observations and the reviewed advisory syscall. Verify denial without authority and confirm that hints cannot dictate a dispatch. Compare the same workloads with hints on and off, including latency, fairness, power and cost of observation. Retire the experiment if its predeclared benefit does not materialize. Verify that removing the daemon restores the ordinary schedule policy.
 
 ## Milestone J6 — On-device LLM with TEE backing
 

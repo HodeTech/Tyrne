@@ -25,11 +25,11 @@ Accept separate [I2C](#adr-f2-i2c-service) and [SPI](#adr-f2-spi-service) decisi
 
 **Offline selection.** Accept [the smart-home protocol](#adr-f3-smart-home-protocol) against actual hub interoperability, available libraries, dependency review, memory and power budgets, commissioning and device removal. Pick the smallest supported protocol set. Record the required [G evidence](phase-g.md#deployment-prerequisites) before connecting.
 
-**Isolated hub trial.** After the prerequisites pass, use a lab peer with the chosen protocol. Show a heartbeat and actual sensor state on a real hub. Observe a permitted command, an unavailable peer, reconnection, duplicate events and stale-state indication. Document identity and authorization checks, expected operator feedback and a separate review of the protocol implementation. A successful TCP exchange alone leaves F3 open.
+**Isolated hub trial.** After the prerequisites pass, use a lab peer with the chosen protocol. Show a heartbeat and actual sensor state on a real hub. Observe a permitted command, an unavailable peer, reconnection, duplicate events and stale-state indication. Document identity and authorization checks, expected operator feedback and an independent [security review](../../analysis/reviews/security-reviews/README.md) of the protocol implementation. A successful TCP exchange alone leaves F3 open.
 
 ## Milestone F5 — Secure field update
 
-Use a bench device matching the intended deployment, including firmware, storage, layout, keys appropriate to the test environment and the actual boot chain. No installed F4 system is needed. Accept [the field update decision](#adr-f5-field-update) covering delivery, update authority, protected metadata, trust root, version policy, activation and recovery. Reconcile storage with E4 and E5. D5's RAM layout does not select the persistent slot format.
+Use a physical Pi 4 on the bench matching the intended deployment, including firmware, storage, layout, keys appropriate to the test environment and the actual boot chain. No installed F4 system is needed. Accept [the field update decision](#adr-f5-field-update) covering delivery, update authority, protected metadata, trust root, version policy, activation and recovery. Define and test capability checks for initiating an update, writing the inactive slot and requesting activation. Reconcile storage with E4 and E5. D5's RAM layout does not select the persistent slot format.
 
 - Deliver a candidate to a running device without a physical reflash. Authenticate it with reviewed primitives before activation. Verify rejected candidates leave the active image unchanged.
 - Stage in the inactive A/B slot. Confirm a valid new image only after defined health checks and a successful reboot. Demonstrate automatic return to the known-good slot after a failed boot.
@@ -38,7 +38,7 @@ Use a bench device matching the intended deployment, including firmware, storage
 
 ## Milestone F4 — First smart-home device
 
-Install the qualified device after the preceding checkpoints. Record the configuration, placement, telemetry interval, expected readings, permitted commands, outage behavior, operating budgets and removal path in `docs/guides/first-smart-home-device.md`.
+Install the qualified Pi 4 device after the preceding checkpoints. Record the configuration, placement, telemetry interval, expected readings, permitted commands, outage behavior, operating budgets and removal path in `docs/guides/first-smart-home-device.md`.
 
 Run for **seven uninterrupted days** under representative load. Record boot continuity, memory use, drops, latency, disconnects and recovery. Require no crash, unplanned restart or unexplained memory growth. Confirm that real events reach the hub and approved commands produce the expected change. A gap in continuity evidence, changed candidate or restart requires a new measured window. Preserve failed attempts. Rehearse disruptive tests separately on the bench.
 

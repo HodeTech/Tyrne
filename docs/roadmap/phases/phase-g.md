@@ -21,23 +21,23 @@ On a supported physical target, produce an ordered measurement log including the
 
 ## Milestone G1.5 — TEE support in the HAL
 
-Under [ADR-0015](../../decisions/0015-ai-integration-stance.md), decide the TEE trait, capability surface, provider, failure model and attestation scope in a separate ADR. Review the firmware boundary and any relationship to G1. Require at least one supported BSP implementation, an independent security review and a documented, reproducible attestation flow. Show a useful non-AI operation and an unavailable-provider outcome. Emulation may test the interface. Hardware-backed claims need physical evidence.
+Under [ADR-0015](../../decisions/0015-ai-integration-stance.md), decide the TEE trait, capability surface, provider, failure model and attestation scope in a separate ADR. Review the firmware boundary and demonstrate attestation with the G1 boot measurements on the chosen provider. Require at least one supported BSP implementation, an independent security review and a documented, reproducible attestation flow. Demonstrate independent use by a G2 cryptographic operation and an unavailable-provider outcome. Document the interface needed for optional J6 use without depending on J6. Emulation may test the interface. Hardware-backed claims need physical evidence.
 
 ## Milestone G2 — Cryptographic primitives
 
-Accept [the crypto selection](#adr-g2-crypto-crate). Inventory the required hashes, authenticated encryption, signatures and randomness. Document dependency provenance, review scope, timing assumptions, initialization, key ownership, rotation and failure behavior. Avoid new hand-written primitives without explicit justification.
+Accept [the crypto selection](#adr-g2-crypto-crate). Provide a reviewed crypto crate covering hashes, authenticated encryption, signatures and randomness. Document dependency provenance, review scope, timing assumptions, initialization, key ownership, rotation and failure behavior. Avoid new hand-written primitives without explicit justification.
 
-Require independent review per primitive, reference vectors, rejection cases and unavailable-randomness behavior for each supported build. Expose the reviewed subset to the relevant services. Publish which use cases each result covers.
+Require a separate security review per primitive, documented constant-time assessment where relevant, reference vectors, rejection cases and unavailable-randomness behavior for each supported build. Expose the reviewed subset to the relevant services. Publish which use cases each result covers.
 
 ## Milestone G3 — TLS / DTLS
 
 Accept [the library and placement decision](#adr-g3-tls-library) against E6, G2 and the F3 protocol. Record service isolation, credential handling, time assumptions, peer identity, version policy, dependency maintenance and memory limits.
 
-Demonstrate a TLS 1.3 handshake and encrypted data exchange with a known peer, identity rejection and bounded recovery after disconnect. Verify any selected datagram mode separately. F3 may use a reviewed protocol-specific protected channel. G3 remains required for G closure.
+Through the E6 network service, demonstrate a TLS 1.3 handshake and encrypted data exchange with a known peer, identity rejection and bounded recovery after disconnect. Verify any selected datagram mode separately. F3 may use a reviewed protocol-specific protected channel. G3 remains required for G closure.
 
 ## Milestone G4 — Formal verification pilot
 
-Accept [the verification tool decision](#adr-g4-verification-tool). Choose one real primitive and a precise invariant. Pin the tool and assumptions, document bounds and exclusions, review counterexamples and retain the reproducible proof. Exercise a failing fixture and make CI fail on a broken invariant. Report exactly which property and implementation are covered. Required tooling or CI changes need their own approvals.
+Accept [the verification tool decision](#adr-g4-verification-tool). Prove at least one precise invariant on a real kernel primitive. Pin the tool and assumptions, document bounds and exclusions, review counterexamples and retain the reproducible proof. Run the verified subset in CI on every commit. Exercise a failing fixture and make CI fail on a broken invariant. Report exactly which property and implementation are covered. Required tooling or CI changes need their own approvals.
 
 ## Milestone G5 — Threat model v2
 
