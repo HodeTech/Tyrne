@@ -2,7 +2,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
-use tyrne_hal::{IrqController, IrqNumber};
+use tyrne_hal::{IrqAck, IrqController, IrqNumber};
 
 /// Architectural maximum INTID; mirrors `QemuVirtGic`'s `GIC_MAX_IRQ`
 /// (= 1020). Any `enable` / `disable` call with `irq.0 >= FAKE_MAX_IRQ`
@@ -24,7 +24,8 @@ pub struct FakeIrqController {
 
 struct FakeIrqState {
     enabled: HashSet<IrqNumber>,
-    pending: VecDeque<IrqNumber>,
+    pending: VecDeque<(IrqNumber, u32)>,
+    tokens: Vec<u32>,
     eoi_history: Vec<IrqNumber>,
 }
 
@@ -37,6 +38,7 @@ impl FakeIrqController {
             state: Mutex::new(FakeIrqState {
                 enabled: HashSet::new(),
                 pending: VecDeque::new(),
+                tokens: Vec::new(),
                 eoi_history: Vec::new(),
             }),
         }
@@ -51,7 +53,7 @@ impl FakeIrqController {
     ///
     /// Panics if the internal mutex has been poisoned.
     pub fn inject(&self, irq: IrqNumber) {
-        self.locked().pending.push_back(irq);
+        self.locked().pending.push_back((irq, irq.0));
     }
 
     /// Return whether the given line is currently enabled.
@@ -121,12 +123,20 @@ impl IrqController for FakeIrqController {
         self.locked().enabled.remove(&irq);
     }
 
-    fn acknowledge(&self) -> Option<IrqNumber> {
-        self.locked().pending.pop_front()
+    fn acknowledge(&self) -> Option<IrqAck<'_>> {
+        let (line, value) = self.locked().pending.pop_front()?;
+        // SAFETY: consuming one injected pending operation is the fake
+        // equivalent of reading IAR. It cannot target a different controller.
+        // The HAL prevents safe token fabrication. Audit: UNSAFE-2026-0040.
+        Some(unsafe { IrqAck::from_controller(self, line, value) })
     }
 
-    fn end_of_interrupt(&self, irq: IrqNumber) {
-        self.locked().eoi_history.push(irq);
+    fn end_of_interrupt(&self, irq: IrqAck<'_>) {
+        let line = irq.line();
+        let value = irq.complete(self).expect("wrong interrupt controller");
+        let mut state = self.locked();
+        state.eoi_history.push(line);
+        state.tokens.push(value);
     }
 }
 
@@ -162,7 +172,7 @@ mod tests {
     #[test]
     fn acknowledge_returns_none_when_queue_empty() {
         let ic = FakeIrqController::new();
-        assert_eq!(ic.acknowledge(), None);
+        assert!(ic.acknowledge().is_none());
     }
 
     #[test]
@@ -170,16 +180,38 @@ mod tests {
         let ic = FakeIrqController::new();
         ic.inject(IrqNumber(30));
         ic.inject(IrqNumber(31));
-        assert_eq!(ic.acknowledge(), Some(IrqNumber(30)));
-        assert_eq!(ic.acknowledge(), Some(IrqNumber(31)));
-        assert_eq!(ic.acknowledge(), None);
+        let token = ic.acknowledge().unwrap();
+        assert_eq!(token.line(), IrqNumber(30));
+        ic.end_of_interrupt(token);
+        let token = ic.acknowledge().unwrap();
+        assert_eq!(token.line(), IrqNumber(31));
+        ic.end_of_interrupt(token);
+        assert!(ic.acknowledge().is_none());
+    }
+
+    #[test]
+    fn completion_keeps_source_bits_and_rejects_another_interface() {
+        let ic = FakeIrqController::new();
+        let other = FakeIrqController::new();
+        for value in [0x402, 0x802] {
+            ic.locked().pending.push_back((IrqNumber(2), value));
+            let ack = ic.acknowledge().unwrap();
+            assert_eq!(ack.line(), IrqNumber(2));
+            ic.end_of_interrupt(ack);
+        }
+        assert_eq!(ic.locked().tokens, [0x402, 0x802]);
+        ic.inject(IrqNumber(27));
+        assert!(ic.acknowledge().unwrap().complete(&other).is_none());
+        assert!(other.eoi_history().is_empty());
     }
 
     #[test]
     fn end_of_interrupt_records_irq_in_order() {
         let ic = FakeIrqController::new();
-        ic.end_of_interrupt(IrqNumber(30));
-        ic.end_of_interrupt(IrqNumber(31));
+        ic.inject(IrqNumber(30));
+        ic.end_of_interrupt(ic.acknowledge().unwrap());
+        ic.inject(IrqNumber(31));
+        ic.end_of_interrupt(ic.acknowledge().unwrap());
         assert_eq!(ic.eoi_history(), vec![IrqNumber(30), IrqNumber(31)]);
     }
 
@@ -191,7 +223,7 @@ mod tests {
         assert_eq!(ic.pending_count(), 1);
 
         let irq = ic.acknowledge().expect("pending IRQ must ack");
-        assert_eq!(irq, IrqNumber(30));
+        assert_eq!(irq.line(), IrqNumber(30));
         assert_eq!(ic.pending_count(), 0);
 
         ic.end_of_interrupt(irq);
@@ -222,6 +254,8 @@ mod tests {
         let ic = FakeIrqController::new();
         assert!(!ic.is_enabled(IrqNumber(30)));
         ic.inject(IrqNumber(30));
-        assert_eq!(ic.acknowledge(), Some(IrqNumber(30)));
+        let token = ic.acknowledge().unwrap();
+        assert_eq!(token.line(), IrqNumber(30));
+        ic.end_of_interrupt(token);
     }
 }

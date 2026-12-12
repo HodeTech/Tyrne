@@ -13,7 +13,7 @@
  *   +0x100 FIQ    curr_el_sp0
  *   +0x180 SError curr_el_sp0
  *   +0x200 sync   curr_el_spx
- *   +0x280 IRQ    curr_el_spx   ← only handled IRQ slot in v1
+ *   +0x280 IRQ    curr_el_spx   (masked compatibility mode)
  *   +0x300 FIQ    curr_el_spx
  *   +0x380 SError curr_el_spx
  *   +0x400 sync   lower_el_aarch64
@@ -32,7 +32,7 @@
  * SVC64 they save the full register frame and call the Rust syscall
  * dispatcher; any other sync cause falls through to the panic path.
  * Ordinary v1 smoke exercises +0x400 through the live EL0 task. +0x200
- * still routes SVCs from EL1. Timer delivery through +0x280 is unverified.
+ * still routes SVCs from EL1. IRQ delivery uses separate complete run vectors.
  * FIQ/SError on any class, and sync on the unused SP_EL0 / AArch32
  * categories, still trampoline to a panic.
  *
@@ -60,7 +60,7 @@ tyrne_vectors:
     .balign 0x80
     b       tyrne_sync_trampoline                   // +0x200 sync (SVC→dispatch; else→panic) ★
     .balign 0x80
-    b       tyrne_irq_curr_el_trampoline            // +0x280 IRQ ★
+    b       tyrne_unhandled_irq_trampoline          // +0x280 IRQ
     .balign 0x80
     b       tyrne_unhandled_exception_trampoline    // +0x300 FIQ
     .balign 0x80
@@ -87,72 +87,6 @@ tyrne_vectors:
     b       tyrne_unhandled_exception_trampoline    // +0x780 SError
     .balign 0x80
     // (table ends at +0x800 — 2 KiB total)
-
-/*
- * ── IRQ trampoline (curr_el_spx) ──────────────────────────────────────
- *
- * Save the AAPCS64 caller-saved GPRs (x0..x18) plus x30 (LR) plus
- * ELR_EL1 + SPSR_EL1 to the kernel stack, call irq_entry(&mut frame)
- * in Rust, then restore everything and ERET.
- *
- * Frame layout (192 bytes; 16-byte aligned):
- *   [sp + 0x00]  x0,  x1
- *   [sp + 0x10]  x2,  x3
- *   [sp + 0x20]  x4,  x5
- *   [sp + 0x30]  x6,  x7
- *   [sp + 0x40]  x8,  x9
- *   [sp + 0x50]  x10, x11
- *   [sp + 0x60]  x12, x13
- *   [sp + 0x70]  x14, x15
- *   [sp + 0x80]  x16, x17
- *   [sp + 0x90]  x18, x30 (lr)
- *   [sp + 0xA0]  ELR_EL1, SPSR_EL1
- *   [sp + 0xB0]  reserved (alignment to 192 = 0xC0)
- *
- * Rust function signature:
- *   #[no_mangle] extern "C" fn irq_entry(frame: *mut TrapFrame);
- *
- * AAPCS64 callee-saved registers (x19..x28, x29) survive the bl
- * naturally — Rust preserves them across function-call boundary, so
- * the trampoline doesn't need to save them. (If a future preemption
- * scheme needs the full register set, the trampoline grows.)
- */
-// exceptions.rs checks this frame size, every field offset and the
-// 16-byte stack alignment against the Rust TrapFrame at compile time.
-tyrne_irq_curr_el_trampoline:
-    sub     sp, sp, #192
-    stp     x0,  x1,  [sp, #0x00]
-    stp     x2,  x3,  [sp, #0x10]
-    stp     x4,  x5,  [sp, #0x20]
-    stp     x6,  x7,  [sp, #0x30]
-    stp     x8,  x9,  [sp, #0x40]
-    stp     x10, x11, [sp, #0x50]
-    stp     x12, x13, [sp, #0x60]
-    stp     x14, x15, [sp, #0x70]
-    stp     x16, x17, [sp, #0x80]
-    stp     x18, x30, [sp, #0x90]
-    mrs     x0,  elr_el1
-    mrs     x1,  spsr_el1
-    stp     x0,  x1,  [sp, #0xA0]
-
-    mov     x0, sp
-    bl      irq_entry
-
-    ldp     x0,  x1,  [sp, #0xA0]
-    msr     elr_el1, x0
-    msr     spsr_el1, x1
-    ldp     x18, x30, [sp, #0x90]
-    ldp     x16, x17, [sp, #0x80]
-    ldp     x14, x15, [sp, #0x70]
-    ldp     x12, x13, [sp, #0x60]
-    ldp     x10, x11, [sp, #0x50]
-    ldp     x8,  x9,  [sp, #0x40]
-    ldp     x6,  x7,  [sp, #0x30]
-    ldp     x4,  x5,  [sp, #0x20]
-    ldp     x2,  x3,  [sp, #0x10]
-    ldp     x0,  x1,  [sp, #0x00]
-    add     sp, sp, #192
-    eret
 
 /*
  * ── SVC sync trampoline (current-EL +0x200 and lower-EL +0x400) ──────
@@ -324,16 +258,12 @@ tyrne_unhandled_exception_trampoline:
     b       1b
 
 /*
- * ── Unhandled-IRQ trampoline (lower-EL or curr_el_sp0; should not
- *    fire in v1) ────────────────────────────────────────────────────
- *
- * V1 runs AArch64 EL0 with IRQs masked on entry (ADR-0037). IRQs from
- * lower EL or current EL using SP_EL0 reach this unhandled slot. Phase C
- * must verify lower-EL IRQ delivery before timer preemption.
+ * All compatibility IRQ vectors are fatal. Only run_vectors.s
+ * admits timer IRQs after the complete masked setup.
  */
 tyrne_unhandled_irq_trampoline:
     sub     sp, sp, #16
-    mov     x0, #1                    // class = 1 (unhandled IRQ outside curr_el_spx)
+    mov     x0, #1                    // class = 1 (unhandled IRQ in compatibility mode)
     mrs     x1, esr_el1
     bl      panic_entry
 1:  wfe

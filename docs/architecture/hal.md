@@ -73,15 +73,15 @@ The EL0 path is live: [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.
 
 #### `IrqController`
 
-[`IrqController`](../../hal/src/irq_controller.rs), [ADR-0011](../decisions/0011-irq-controller-trait.md) (original value type, revised by [ADR-0052](../decisions/0052-pinned-preemption.md)), exposes `enable`, `disable`, `acknowledge() -> Option<IrqNumber>` and `end_of_interrupt`. Routing, priority and trigger configuration are not methods on this trait. BSP initialization configures GICv2 directly.
+[`IrqController`](../../hal/src/irq_controller.rs) keeps the [ADR-0011](../decisions/0011-irq-controller-trait.md) four-method split. [ADR-0052](../decisions/0052-pinned-preemption.md) changes the last two operations to `acknowledge() -> Option<IrqAck<'_>>` and `end_of_interrupt(IrqAck<'_>)`. Enable and disable still use the line number.
 
-The current ISR acknowledges, handles the known timer source or panics after EOI for an unexpected nonspurious interrupt. It does not notify a userspace driver. Spurious acknowledge returns None without EOI. The default demo arms no deadline; installed IRQ support is distinct from demonstrated delivery.
+One token holds the decoded line, issuing controller identity and complete acknowledgement including SGI source bits. The caller must consume it on the originating CPU. The type prevents copying and sending between threads. Dropping it performs no MMIO. GICv2 INTIDs 1020–1023 return None. The qualification path silences the timer before combined EOI. Any other active line completes before failure.
 
 #### `Timer`
 
 [`Timer`](../../hal/src/timer.rs), [ADR-0010](../decisions/0010-timer-trait.md), has `now_ns`, `arm_deadline(absolute_ns)`, `cancel_deadline` and `resolution_ns`. QEMU uses the virtual generic-timer family: CNTVCT for reads, CNTV_CVAL/CNTV_CTL for deadlines. Counter-to-nanosecond conversion rounds down with saturating arithmetic; nanosecond-to-tick conversion rounds up so a sub-tick deadline is not programmed early. Resolution rounds the period and clamps it to at least one nanosecond.
 
-These are counter-derived timestamps, not timestamps rebased to zero at kernel entry. Default boot measures elapsed time by subtraction. Arming enables the virtual timer PPI; cancellation masks/disables it. The known future arming/race and IRQ-verification limits remain in [exceptions.md](exceptions.md) and the audit record.
+The HAL reports counter-derived timestamps. Default boot measures elapsed time by subtraction. Arming enables the virtual timer PPI and cancellation disables it. [IRQ qualification](exceptions.md#dispatch-flow-irq-path) uses the banked compare directly with the same source.
 
 #### `Console`
 
@@ -101,7 +101,7 @@ The real package is `tyrne-bsp-qemu-virt`. Build the matching user image first w
 
 ### Initial BSPs
 
-QEMU virt is the current development target: one active core, 128 MiB RAM at `0x4000_0000`, image PA `0x4008_0000`, PL011 at `0x0900_0000`, GICv2 and the virtual generic timer. These describe the supplied configuration, not arbitrary QEMU machines. Pi 4 is the first planned hardware BSP in [Phase D](../roadmap/phases/phase-d.md); Pi 5 and later targets follow the support-tier policy in ADR-0004. Their firmware, DMA, address layout and secondary-core contracts require bring-up evidence rather than copying QEMU assumptions.
+The QEMU virt development profile supports one through four admitted Cortex-A72 CPUs, 128 MiB RAM at `0x4000_0000`, image PA `0x4008_0000`, PL011 at `0x0900_0000`, GICv2 and the virtual generic timer. The cooperative demo leaves peers parked. [Phase D](../roadmap/phases/phase-d.md) covers Raspberry Pi hardware.
 
 ### Boot handoff, in detail
 

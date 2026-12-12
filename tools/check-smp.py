@@ -187,7 +187,7 @@ def check_park(cpu, address):
             f"expected masked EL1h WFE at {address:#x}, got {cpu}")
 
 
-def check_row(row, index, count, s, cpu):
+def check_row(row, index, count, s, cpu, *, parked=True):
     fields = row.split()
     require(fields[:4] == ["tyrne:", "core", str(index), "ready"], "wrong CPU order")
     pairs = [field.split("=") for field in fields[4:]]
@@ -206,15 +206,13 @@ def check_row(row, index, count, s, cpu):
             and v["mair"] == 0xff00 and v["sctlr"] & 0x1005 == 0x1005, "wrong execution regime")
     require(s["__bss_start"] <= v["bank"] < s["__boot_pt_start"] and v["bank"] % 8 == 0
             and v["present"] == v["online"] == (1 << count) - 1, "invalid bank or membership")
-    if index:
+    if index and parked:
         check_park(cpu, s["tyrne_peer_park"])
         require(lo <= cpu["SP"] <= hi and cpu["SP"] % 16 == 0, "parked peer left assigned stack")
-
-
     return v["bank"]
 
 
-def run(args, verify=traces, stop_on=()):
+def run(args, verify=traces, stop_on=(), *, trap_stop=None):
     def expired(*_):
         raise TimeoutError("independent boot deadline exceeded")
 
@@ -256,9 +254,11 @@ def run(args, verify=traces, stop_on=()):
                     request("stop")
                     print("deadline registers", request("human-monitor-command",
                                                        **{"command-line": "info registers -a"}))
-                    expired()
+                    raise TimeoutError("guest did not reach expected stop")
                 text = uart.read_text(errors="replace")
                 if any(marker in text for marker in (FAILED, UNSUPPORTED, "boot-to-end elapsed", "panic", *stop_on)):
+                    break
+                if trap_stop and trace.exists() and trap_stop in trace.read_text(errors="replace"):
                     break
                 time.sleep(.01)
             time.sleep(.03)

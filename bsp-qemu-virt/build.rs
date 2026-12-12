@@ -34,6 +34,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/boot.s");
     println!("cargo:rerun-if-changed=src/secondary.s");
     println!("cargo:rerun-if-changed=src/vectors.s");
+    println!("cargo:rerun-if-changed=src/run_vectors.s");
 
     // Userland image (ADR-0039 / T-027): `main.rs` embeds this via
     // `include_bytes!`. It is produced by `tools/build-userland.sh`

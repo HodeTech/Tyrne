@@ -337,6 +337,8 @@ jobs:
         run: tools/test-smoke-gates.sh --real --artifact-dir "$SMOKE_EVIDENCE/probes"
       - name: Check private EL0 yield, mismatched root, table conflict and partial load
         run: python3 tools/test-core-bindings.py 2>&1 | tee "$SMOKE_EVIDENCE/core-bindings.log"
+      - name: Exercise local timer interrupts and EL0 privilege controls
+        run: tools/test-irq.sh "$SMOKE_EVIDENCE/irq"
       - name: Check actual BSP MMU address-range errors in EL1
         env:
           CARGO_TARGET_DIR: target/mmu-range

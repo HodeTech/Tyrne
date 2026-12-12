@@ -165,3 +165,7 @@ Atomic caller identity before preemption/SMP, physical ownership before untruste
 - [Syscall dispatcher](../../kernel/src/syscall/dispatch.rs), [BSP binding](../../bsp-qemu-virt/src/syscall.rs), [user access](../../kernel/src/syscall/user_access.rs).
 - [Memory](memory-management.md), [scheduler](scheduler.md), [task loader](task-loader.md), [overview](overview.md).
 - [Retained debug/release evidence and limits](../analysis/reports/2026-10-13-t045-architecture-verification.md).
+
+## C3 timer qualification
+
+The [isolated image](../decisions/0052-pinned-preemption.md) uses a trusted two-instruction loop, no syscall entry or console capability and a private return stack per CPU. Each CPU disables EL0 timer, counter, PMU and DAIF control before entry. Unsupported exceptions store a permanent failure and park masked. Admission and completion reports use release/acquire ordering. A late failure invalidates the observation. Local parking alone cannot establish cross-CPU quiescence.

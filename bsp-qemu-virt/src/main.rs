@@ -48,6 +48,19 @@ use core::arch::global_asm;
 use core::cell::UnsafeCell;
 use core::fmt::Write;
 mod primary;
+#[cfg(feature = "irq-check")]
+mod run;
+#[cfg(feature = "irq-check")]
+mod run_gate;
+#[cfg(all(
+    feature = "irq-check",
+    any(
+        feature = "perf-bench",
+        feature = "mmu-range-test",
+        feature = "smp-bad-token"
+    )
+))]
+compile_error!("irq-check requires a dedicated image");
 use core::panic::PanicInfo;
 use primary::{Owned, PerCore, Primary};
 use tyrne_kernel::sync::IrqLock;
@@ -219,10 +232,8 @@ static SCHED: PerCore<core::cell::RefCell<Scheduler<QemuVirtCpu>>> = PerCore::ne
 /// The CPU handle — needed by `yield_now` and IPC bridge to mask IRQs.
 static CPU: PerCore<QemuVirtCpu> = PerCore::new();
 
-/// The GIC v2 controller handle. Constructed once in `kernel_entry`
-/// and accessed via `&` from `irq_entry` (the asm-trampoline-side
-/// dispatcher in `src/exceptions.rs`). Pre-T-012 v1 had no IRQ source;
-/// T-012 lights this up alongside the vector-table install.
+/// One immutable controller handle per CPU. Only its owner may
+/// acknowledge and complete interrupts on the banked interface.
 static GIC: PerCore<QemuVirtGic> = PerCore::new();
 
 /// The PL011 console — used by task functions for diagnostic output.
@@ -299,6 +310,7 @@ static BOOTSTRAP_AS_TABLE: Owned<CapabilityTable> = Owned::new();
 ///
 /// [adr-0029]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0029-initial-userspace-image-format.md
 /// [adr-0039]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0039-userland-build-pipeline.md
+#[cfg(not(feature = "irq-check"))]
 static USERSPACE_IMAGE: &[u8] = include_bytes!("../../userland/hello/hello.bin");
 
 /// Base VA the loader places the image at — userspace VA range per
@@ -313,6 +325,10 @@ static USERSPACE_IMAGE: &[u8] = include_bytes!("../../userland/hello/hello.bin")
 ///
 /// [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
 const USERSPACE_IMAGE_BASE_VA: usize = 0x0080_0000;
+
+// Trusted A64: add x0, x0, #1 / b .-4. No memory, calls or authority.
+#[cfg(feature = "irq-check")]
+static USERSPACE_IMAGE: &[u8] = &[0x00, 0x04, 0x00, 0x91, 0xff, 0xff, 0xff, 0x17];
 
 /// Stack region size in `PAGE_SIZE`-multiples. Minimum 1; v1's
 /// placeholder never pushes to its stack but the loader requires a
@@ -1208,6 +1224,12 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
             PMM.get(&here)
                 .try_with(cpu, |pmm| {
                     load_image(
+                        // The IRQ checker can substitute one instruction
+                        // in a private ELF. Keep the loader read observable
+                        // in optimized builds, too.
+                        #[cfg(feature = "irq-check")]
+                        core::hint::black_box(USERSPACE_IMAGE),
+                        #[cfg(not(feature = "irq-check"))]
                         USERSPACE_IMAGE,
                         pmm,
                         mmu,
@@ -1350,7 +1372,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
         // also gives it the least-privilege console capability at the ABI
         // handle `tyrne_user::HELLO_CONSOLE_CAP`.
         let user_task_table = CapabilityTable::new();
-        #[cfg(feature = "debug-console")]
+        #[cfg(all(feature = "debug-console", not(feature = "irq-check")))]
         let user_task_table = {
             let mut table = user_task_table;
             let console_cap = table
@@ -1479,6 +1501,8 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
             console.write_bytes(b"tyrne: secondary startup failed\n");
             startup::reject();
         }
+        #[cfg(feature = "irq-check")]
+        run::launch(count, user_as_handle);
         // Keep all masks through first dispatch. Only an EL0 return
         // may select a different PSTATE before the C3 IRQ gate.
         console.write_bytes(b"tyrne: starting cooperative scheduler\n");
@@ -1507,6 +1531,10 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
+    #[cfg(feature = "irq-check")]
+    if run::started() {
+        run::fail();
+    }
     cpu::mask_fatal();
     primary::require_primary();
     // Pick the UART MMIO alias for the regime we panicked in, so the panic

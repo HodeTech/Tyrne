@@ -47,7 +47,7 @@ pub mod timer;
 pub use console::{write_with_retry_budget, Console, FmtWriter};
 pub use context_switch::ContextSwitch;
 pub use cpu::{CoreId, Cpu, IrqGuard, IrqState};
-pub use irq_controller::{IrqController, IrqNumber};
+pub use irq_controller::{IrqAck, IrqController, IrqNumber};
 pub use mmu::{
     kernel_va_to_phys, phys_to_kernel_va, FrameProvider, MapperFlush, MappingFlags, Mmu, MmuError,
     PhysAddr, PhysFrame, VirtAddr, KERNEL_HIGH_HALF_OFFSET, PAGE_SIZE,

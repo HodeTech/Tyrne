@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Verify the isolated ADR-0052 timer workload, including actual exception origins."""
+
+import argparse
+from collections import Counter
+import hashlib
+import importlib.util
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("observer", ROOT / "tools/check-smp.py")
+guest = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(guest)
+require = guest.require
+DONE = "tyrne: irq qualification complete"
+IRQ = "Taking exception 5 [IRQ] on CPU "
+PRIV = "Taking exception 1 [Undefined Instruction] on CPU 0"
+
+
+def check_frame(dis):
+    symbols = {label: int(addr, 16) for addr, label in
+               re.findall(r"^([0-9a-f]+) <(tyrne_\w+)>:$", dis, re.M)}
+    ops = {int(addr, 16): " ".join(op.partition("//")[0].lower().split())
+           for addr, op in re.findall(r"^([0-9a-f]+):\s+(.+)$", dis, re.M)}
+    for i in range(16):
+        dest = "tyrne_irq_save" if i in (5, 9) else "tyrne_run_fault"
+        require(ops[symbols["tyrne_run_vectors"] + 128 * i] == f"b {symbols[dest]:#x} <{dest}>",
+                "unexpected run vector")
+    pairs = ["x0, x1, [sp]"] + [f"x{i}, x{i + 1}, [sp, #{i * 8:#x}]" for i in range(2, 30, 2)]
+    quads = [f"q{i}, q{i + 1}, [sp, #{272 + 16 * i:#x}]" for i in range(0, 32, 2)]
+    save = [
+        "sub sp, sp, #0x340", *("stp " + pair for pair in pairs),
+        "mrs x0, sp_el0", "stp x30, x0, [sp, #0xf0]", "mrs x0, elr_el1",
+        "mrs x1, spsr_el1", "stp x0, x1, [sp, #0x100]", *("stp " + pair for pair in quads),
+        "add x2, sp, #0x310", "mrs x0, fpcr", "mrs x1, fpsr", "stp x0, x1, [x2]",
+        "mrs x0, tpidr_el0", "mrs x1, tpidrro_el0", "stp x0, x1, [x2, #0x10]",
+        "mrs x0, tpidr_el1", "stp x0, xzr, [x2, #0x20]", "msr fpcr, xzr", "msr fpsr, xzr",
+        "clrex", "mov x0, sp", f"bl {symbols['tyrne_timer_entry']:#x} <tyrne_timer_entry>",
+    ]
+    restore = [
+        "add x2, sp, #0x310", "ldp x0, x1, [x2, #0x10]", "msr tpidr_el0, x0",
+        "msr tpidrro_el0, x1", "ldp x0, x1, [x2]", "msr fpcr, x0", "msr fpsr, x1",
+        *("ldp " + pair for pair in quads), "ldp x0, x1, [sp, #0x100]", "msr elr_el1, x0",
+        "msr spsr_el1, x1", "ldp x30, x0, [sp, #0xf0]", "msr sp_el0, x0",
+        *("ldp " + pair for pair in pairs), "add sp, sp, #0x340", "eret",
+    ]
+    base = symbols["tyrne_irq_save"]
+    require(symbols["tyrne_run_restore"] == base + 4 * len(save), "wrong ERET entry")
+    for i, expected in enumerate(save + restore):
+        pc = base + 4 * i
+        require(ops[pc] == expected, f"IRQ {pc:#x} expected {expected}, got {ops[pc]}")
+
+
+def verify(log, trace, count, console, symbols, cpus, case):
+    del console
+    records = [line for line in log.splitlines() if line.startswith("tyrne: core ")]
+    require(len(records) == count and not any(s in log for s in (
+        guest.DISPATCH, guest.FAILED, guest.UNSUPPORTED, guest.HELLO, "panic", "fault", "Abort")),
+        "missing admission or unexpected diagnostic")
+    banks = set()
+    for i, row in enumerate(records):
+        banks.add(guest.check_row(row, i, count, symbols, cpus[i], parked=False))
+        guest.check_park(cpus[i], symbols["tyrne_reject_wait"])
+    require(len(banks) == count and len({cpu["SP"] for cpu in cpus.values()}) == count,
+            "local stack or scheduler bank reused")
+    events = [line for line in trace.splitlines() if line.startswith("Taking exception")]
+    calls = 0 if count == 1 else 3 * count + 1
+    require(events[:calls] == [guest.HVC] * calls and trace.count("...handled as PSCI call") == calls,
+            "unexpected firmware trace")
+    expected = Counter({IRQ + str(i): 4 for i in range(count)})
+    expected[IRQ + "0"] += 0 if case else 4
+    if case:
+        require(events[-1] == PRIV and DONE not in log and "tyrne: irq cpu" not in log, "privilege test returned")
+        tail = trace.rsplit(PRIV, 1)[1]
+        syndrome = "0x6232f806" if case == "timer" else "0x620793e4"
+        require("...from EL0 to EL1" in tail and f"...with ESR 0x18/{syndrome}" in tail
+                and "...with ELR 0x800000" in tail and "Exception return" not in tail,
+                "wrong privilege fault or unexpected resumption")
+        events.pop()
+    else:
+        require(all(word not in trace for word in ("Abort", "Undefined", "fault", "unimplemented")),
+                "unexpected trace diagnostic")
+        reports = [line for line in log.splitlines() if line.startswith("tyrne: irq")]
+        require(reports == [f"tyrne: irq cpu={i} el1=4 el0={4 if i == 0 else 0} source=27 registers=ok canary=ok"
+                            for i in range(count)] + [DONE], "wrong IRQ reports")
+    require(Counter(events[calls:]) == expected, "missing or repeated interrupt")
+    # QEMU can interleave trace lines from different CPUs. Compare totals
+    # and exact vector addresses, independent of their relative ordering.
+    for origin, n, offset in [(1, 4 * count, 0x280), (0, 0 if case else 4, 0x480)]:
+        dest = symbols["tyrne_run_vectors"] + offset
+        require(trace.count(f"...to EL1 PC {dest:#x} PSTATE 0x3c5") == n, "wrong IRQ vector")
+        require(trace.count(f"...from EL{origin} to EL1") == n + int(case is not None and not origin),
+                "unexpected origin")
+        require(trace.count(f"...with SPSR 0xa000034{5 if origin else 0}") ==
+                n + int(case is not None and not origin), "incorrect IRQ return mask or flags")
+    require(trace.count("Exception return from AArch64 EL1 to AArch64 EL0 PC 0x80000") ==
+            (1 if case else 4), "incorrect user resume count")
+
+
+def reject(check, *args):
+    try:
+        check(*args)
+    except ValueError:
+        return
+    raise ValueError(f"negative control passed {check.__name__}")
+
+
+def controls(log, trace, count, console, symbols, cpus, case):
+    args = (count, console, symbols, cpus, case)
+    verify(log, trace, *args)
+    for old, new in (("canary=ok", "canary=bad"), ("source=27", "source=26"), (DONE, "")):
+        reject(verify, log.replace(old, new, 1), trace, *args)
+    for change in (trace.replace(IRQ, "lost ", 1), trace + IRQ + "0\n", trace + PRIV + "\n",
+                   trace.replace("SPSR 0xa0000345", "SPSR 0xa00003c5", 1)):
+        reject(verify, log, change, *args)
+    print("PASS synthetic rejection: canary, source, report, missed/extra IRQ, fault and mask")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("elf", type=Path)
+    parser.add_argument("--smp", required=True, type=int, choices=(1, 2, 3, 4))
+    parser.add_argument("--timeout", type=int, default=15)
+    parser.add_argument("--debug-console", action="store_true")
+    parser.add_argument("--privilege", choices=("timer", "daif"))
+    parser.add_argument("--controls", action="store_true", help="exercise observation failures")
+    args = parser.parse_args()
+    require(not args.controls or not args.privilege, "controls require the positive image")
+    require(1 <= args.timeout <= 120, "timeout must be in 1..120 seconds")
+    require(not args.privilege or args.smp == 1, "privilege controls run on one CPU")
+    llvm = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], cwd=ROOT, text=True).strip()).parent / "bin"
+    dis = subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn",
+                                   "--print-imm-hex", args.elf], text=True)
+    check_frame(dis)
+    if args.controls:
+        restore = dis.index("<tyrne_run_restore>:")
+        reject(check_frame, dis[:restore] + dis[restore:].replace("q30, q31", "q28, q29", 1))
+    args.failure, args.unimp, args.el2 = args.privilege, True, False
+    with tempfile.TemporaryDirectory(prefix="tyrne-irq-") as tmp:
+        if args.privilege:
+            section = Path(tmp) / "image"
+            copy = Path(tmp) / "private.elf"
+            subprocess.run([llvm / "llvm-objcopy", f"--dump-section=.rodata={section}", args.elf, copy], check=True)
+            data, rodata = args.elf.read_bytes(), section.read_bytes()
+            print(f"input SHA256={hashlib.sha256(data).hexdigest()}")
+            pulse = bytes.fromhex("00040091ffffff17")
+            require(data.count(rodata) == 1 and rodata.count(pulse) == 1, "ambiguous test image")
+            start = data.index(rodata) + rodata.index(pulse)
+            # Only change the embedded EL0 instruction in the private file.
+            # MSR CNTV_CTL_EL0, X0 or MSR DAIFSet, #2, followed by the loop.
+            word = 0xd51be320 if args.privilege == "timer" else 0xd50342df
+            copy.write_bytes(data[:start] + word.to_bytes(4, "little") + data[start + 4:])
+            args.elf = copy
+        guest.run(args, controls if args.controls else verify, (DONE,), trap_stop=PRIV if args.privilege else None)
+        if args.controls:
+            # Withhold the completion trigger from the observer. Even a
+            # successful masked park must not satisfy this deadline.
+            args.timeout = 2
+            try:
+                guest.run(args, verify, ("never present",))
+            except TimeoutError as error:
+                require(str(error) == "guest did not reach expected stop", str(error))
+                print("PASS: independent missing-completion timeout")
+            else:
+                raise ValueError("no missing-completion timeout")
+    print(f"PASS: {args.smp} CPU(s), {args.privilege or 'IRQ preservation'}")
+
+
+if __name__ == "__main__":
+    main()

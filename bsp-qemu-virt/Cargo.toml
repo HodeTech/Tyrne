@@ -21,6 +21,8 @@ tyrne-kernel = { path = "../kernel" }
 debug-console = ["tyrne-kernel/debug-console"]
 # CI-only regression for the actual EL1 mapper and its supported geometry.
 mmu-range-test = []
+# Isolated register and local virtual timer qualification, without scheduling.
+irq-check = []
 # Opt-in negative guest control. Corrupt the token only inside the peer stub.
 smp-bad-token = []
 # Off by default. Turns the BSP into a MEASUREMENT BUILD (T-029): instead of the

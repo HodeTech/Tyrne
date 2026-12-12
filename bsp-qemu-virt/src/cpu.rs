@@ -46,7 +46,7 @@ use crate::GIC;
 /// virtual timer raises this interrupt when `CNTVCT_EL0` reaches the
 /// programmed `CNTV_CVAL_EL0` value (with `CNTV_CTL_EL0.ENABLE = 1`
 /// and `CNTV_CTL_EL0.IMASK = 0`).
-const TIMER_IRQ: IrqNumber = IrqNumber(27);
+pub(crate) const TIMER_IRQ: IrqNumber = IrqNumber(27);
 
 // ─── QemuVirtCpu ────────────────────────────────────────────────────────────
 
@@ -231,8 +231,12 @@ pub(crate) fn affinity() -> u64 {
     raw & 0x00ff_00ff_ffff
 }
 
-/// Terminal path. Does not access any shared state or device.
+/// Terminal path. After run admission publish failure before parking.
 pub(crate) fn park() -> ! {
+    #[cfg(feature = "irq-check")]
+    if crate::run::started() {
+        crate::run::fail()
+    }
     // SAFETY: Privileged DAIF and WFE lack safe Rust equivalents. At EL1
     // all masks may be set and a spurious wake only repeats the wait.
     // Audit: UNSAFE-2026-0007.

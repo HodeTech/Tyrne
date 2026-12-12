@@ -21,7 +21,7 @@
 
 use core::ptr::{read_volatile, write_volatile};
 
-use tyrne_hal::{IrqController, IrqNumber};
+use tyrne_hal::{IrqAck, IrqController, IrqNumber};
 
 /// QEMU virt's default `GICv2` distributor MMIO base.
 ///
@@ -48,10 +48,6 @@ const GICC_IAR: usize = 0x00C;
 const GICC_EOIR: usize = 0x010;
 
 // ── Magic constants ────────────────────────────────────────────────────────────
-
-/// `GICv2`'s spurious-interrupt INTID. Returned by `GICC_IAR` when
-/// nothing real is pending; the trait contract folds this to `None`.
-const GIC_SPURIOUS_INTID: u32 = 1023;
 
 /// Bottom 10 bits of `GICC_IAR` are the INTID; upper bits are CPU ID.
 const GICC_IAR_INTID_MASK: u32 = 0x3FF;
@@ -382,25 +378,35 @@ impl IrqController for QemuVirtGic {
         self.set_bit_register(GICD_ICENABLER_BASE, irq);
     }
 
-    fn acknowledge(&self) -> Option<IrqNumber> {
+    fn acknowledge(&self) -> Option<IrqAck<'_>> {
         // SAFETY: `GICC_IAR` at offset 0x00C is RO and within the CPU
         // interface window. Reading IAR has the side-effect of
         // marking the top-pending IRQ active, which is intentional
         // per the trait contract. Audit: UNSAFE-2026-0019.
         let raw = unsafe { self.read_cpu_interface(GICC_IAR) };
         let intid = raw & GICC_IAR_INTID_MASK;
-        if intid == GIC_SPURIOUS_INTID {
+        if intid >= GIC_MAX_IRQ {
             None
         } else {
-            Some(IrqNumber(intid))
+            // SAFETY: IAR returned one active interrupt on this banked
+            // interface. Exclude all four special IDs. A line alone would
+            // lose SGI source bits. Audit: UNSAFE-2026-0040.
+            Some(unsafe { IrqAck::from_controller(self, IrqNumber(intid), raw) })
         }
     }
 
-    fn end_of_interrupt(&self, irq: IrqNumber) {
+    fn end_of_interrupt(&self, irq: IrqAck<'_>) {
+        let value = irq.complete(self).unwrap_or_else(|| crate::cpu::park());
         // SAFETY: `GICC_EOIR` at offset 0x010 is WO and within the
         // CPU interface window. Writing the active IRQ ID signals
         // end-of-interrupt; on `GICv2` this performs both Priority
         // Drop and Deactivation in one write. Audit: UNSAFE-2026-0019.
-        unsafe { self.write_cpu_interface(GICC_EOIR, irq.0) };
+        // Complete source deassertion before deactivation, then ensure
+        // the combined EOI has reached the interface before proceeding.
+        unsafe {
+            core::arch::asm!("dsb sy", options(nostack));
+            self.write_cpu_interface(GICC_EOIR, value);
+            core::arch::asm!("dsb sy", "isb", options(nostack));
+        }
     }
 }

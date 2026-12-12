@@ -183,3 +183,7 @@ The helper prints the exception-log path. Inspect it for unexpected fault classe
 - [ADR-0039: Userland build pipeline](../decisions/0039-userland-build-pipeline.md).
 - [Phase C: SMP and preemption](../roadmap/phases/phase-c.md).
 - [QEMU `virt` machine documentation](https://qemu.readthedocs.io/en/latest/system/arm/virt.html).
+
+## Verify asynchronous timer entry
+
+From a clean checkout run `tools/test-irq.sh "$(mktemp -d)"` or supply a fresh evidence directory. The script builds debug and release images both with and without `debug-console`, checks linked registers and executes 1, 2 and 4 CPUs under TCG. Inspect each log for the ELF digest, QMP park snapshot and precise IRQ counts. Private copies exercise privileged timer and DAIF writes. Synthetic rejection and the intentional missing-completion timeout are labeled separately. Use `python3 tools/reproduce-svc-stack-budget.py --revision HEAD --irq` for committed source stack bounds and omit `--irq` for the separate cooperative SVC budget.

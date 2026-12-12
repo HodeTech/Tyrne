@@ -20,6 +20,27 @@ pub(crate) struct Local {
     _pinned: core::marker::PhantomData<*mut ()>,
 }
 
+#[cfg(target_os = "none")]
+impl Local {
+    /// Run code needs a completed C1 bank and the setup release.
+    #[cfg(feature = "irq-check")]
+    pub(crate) fn admitted() -> Self {
+        let id = usize::try_from(affinity()).unwrap_or_else(|_| crate::run::fail());
+        if id >= 4 || !crate::run::started() || crate::startup::online() & (1 << id) == 0 {
+            crate::run::fail();
+        }
+        Self {
+            index: id,
+            _pinned: core::marker::PhantomData,
+        }
+    }
+
+    #[cfg(feature = "irq-check")]
+    pub(crate) const fn id(&self) -> usize {
+        self.index
+    }
+}
+
 impl Local {
     /// Before admission only the winning stub can initialize a peer bank.
     pub(crate) fn entering() -> Self {

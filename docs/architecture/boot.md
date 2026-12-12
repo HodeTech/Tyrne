@@ -135,3 +135,7 @@ Peer task ownership requires the C2 decision. C1 deliberately leaves the seconda
 - [Memory](memory-management.md), [exceptions](exceptions.md), [HAL](hal.md), [scheduler](scheduler.md), [task loader](task-loader.md).
 - [ADR-0035 PMM](../decisions/0035-physical-memory-manager.md), [ADR-0037 EL0 entry](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption), [ADR-0038 user access](../decisions/0038-mmu-translate-and-user-access.md).
 - [Unsafe audit](../audits/unsafe-log.md), [QEMU guide](../guides/run-under-qemu.md).
+
+## Optional timer qualification
+
+The [run gate](../../bsp-qemu-virt/src/run_gate.rs) starts only after complete ordinary admission. CPU 0 publishes the sealed input, completes a release store and wakes Ready peers. Each CPU installs the high run vectors, protects its local controls and prepares its private stack under masks. All setup reports must precede CPU 0's final acquire of the common failure word. Both bounded polls and a timer deadline protect the second gate. All participants recheck failure before first entry. Only the IRQ image takes this path.

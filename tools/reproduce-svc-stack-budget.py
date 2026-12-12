@@ -20,7 +20,7 @@ FEATURES = (
 )
 
 
-def verify(directory, stem):
+def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK_BYTES):
     functions = {}
     names = {}
     mangled = {}
@@ -138,11 +138,11 @@ def verify(directory, stem):
         longest, chain = max((bound(callee, path + (address,)) for callee in callees), default=(0, ()))
         return frame + longest, ((frame, function),) + chain
 
-    frame, chain = bound(exact('syscall_entry'))
-    total = frame + TRAP_BYTES
-    if total >= STACK_BYTES:
+    frame, chain = bound(exact(entry))
+    total = frame + spill
+    if total >= limit:
         raise ValueError(f'{stem}: the {total}-byte bound exhausts the task stack')
-    print(f'{stem}: {total} bytes, {STACK_BYTES - total} bytes margin')
+    print(f'{stem} {entry}: {total} bytes, {limit - total} bytes margin')
     print('  deepest chain: ' + ' + '.join(f'{size} {name}' for size, name in chain))
     print('  prologue-derived frames:')
     for func, size in sorted(measured_prologues):
@@ -192,12 +192,19 @@ def capture_image(directory, profile, variant, feature, llvm, output):
     }
     for suffix, command in commands.items():
         (output / f"{stem}.{suffix}").write_bytes(run(command, directory))
-    verify(output, stem)
+    if feature.startswith("irq-check"):
+        # The only interrupted EL1 code is stackless. The terminal
+        # continuation runs after ERET with all masks set and a fresh SP.
+        for entry, spill in (("tyrne_timer_entry", 832), ("tyrne_irq_finish", 0)):
+            verify(output, stem, entry, spill, 16384 - 16)
+    else:
+        verify(output, stem)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", default=SOURCE, help="Git revision to rebuild and review")
+    parser.add_argument("--irq", action="store_true", help="check the isolated C3 IRQ and terminal stacks")
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without Python optimization so verification assertions are enabled")
@@ -212,8 +219,9 @@ def main():
         output = directory / "evidence"
         output.mkdir()
         print(f"Executable source {revision}", flush=True)
+        features = (("irq", "irq-check"), ("irq-console", "irq-check,debug-console")) if args.irq else FEATURES
         for profile in ("debug", "release"):
-            for variant, feature in FEATURES:
+            for variant, feature in features:
                 capture_image(directory, profile, variant, feature, llvm, output)
 
 

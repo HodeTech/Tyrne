@@ -1162,3 +1162,33 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, T-080, UNSAFE-2026-0013/0014).** Selection copies the exact Task and AS handles out of the validated slot under exclusive scheduler access. The one-shot activation callback consumes them and a borrowed pinned affinity witness before the raw switch. No scheduler reborrow, outstanding arena guard, migrating context or unverified slot is permitted on that path. The BSP still checks both live arenas and actual translation registers.
 
 **Review recording (2026-12-12, T-080):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-local.md) cover UNSAFE-2026-0038 and 0039 plus revised existing sites and the corresponding amendments.
+
+### UNSAFE-2026-0040 — Controller-bound interrupt acknowledgement
+
+- **Introduced:** 2026-12-12, T-081.
+- **Location:** `hal/src/irq_controller.rs::IrqAck::from_controller`, the GIC and fake `acknowledge` implementations in `bsp-qemu-virt/src/gic.rs` and `test-hal/src/irq_controller.rs`.
+- **Operation:** Construct a single-use completion token from one actual device read or one fake queue removal.
+- **Invariants:** Each implementation supplies its stable controller address, exact original value and corresponding decoded line. The token carries the borrow and cannot be copied or sent. The executing CPU remains pinned and masked through consumption. Only a matching interface may use the value for EOI. No Drop-side completion.
+- **Rejected alternatives:** Re-encoding the decoded line loses the SGI source. Safe public construction would bypass the driver witness.
+- **Reviewed by:** Implementing agent, independent verdicts follow source review.
+- **Status:** Active.
+
+### UNSAFE-2026-0041 — Release and local setup of run-mode banks
+
+- **Introduced:** 2026-12-12, T-081.
+- **Location:** `bsp-qemu-virt/src/startup.rs::tyrne_peer_main`, `run.rs` (Stack, publish, launch, protect, setup and guard).
+- **Operation:** Publish Ready, wait stacklessly, wake setup waiters, restrict EL0 access, install private vectors and initialize and check raw stack storage.
+- **Invariants:** Each admitted, pinned physical owner has one distinct stack. The setup release follows C1 admission and frozen input publication. No ordinary stack access after Ready until the acquire succeeds. Masked setup initializes the disjoint 16-byte guard and top frame before publishing readiness. VBAR identifies the aligned high table. Every owner verifies privileged controls before allowing any IRQ. The static stack wrapper exposes no shared slice of the active bytes.
+- **Rejected alternatives:** A normal Rust return could touch the bootstrap stack in the wait. A compiler fence cannot order memory completion before SEV. Safe references cannot model hardware stack writes or program system registers.
+- **Reviewed by:** Implementing agent, independent verdicts follow source review.
+- **Status:** Active.
+
+### UNSAFE-2026-0042 — Complete asynchronous entry and return
+
+- **Introduced:** 2026-12-12, T-081.
+- **Location:** `bsp-qemu-virt/src/run_vectors.s`, `run.rs` (global assembly, enter, setup and tyrne_timer_entry).
+- **Operation:** Install an initialized SP, save and restore the full context, inspect TTBR1 and return through ERET. Unsupported vectors set failure and stop without a stack.
+- **Invariants:** No nested entry. Only EL1h and EL0t IRQ are eligible. All 832 aligned bytes are initialized before Rust observes them, including the last zero word. A local slot equality check precedes borrowing. Kernel FP controls start clear. No Rust borrow survives a transfer. A privileged return uses only trusted code and masks. No return installs a user-controlled privileged thread pointer. The fixture loop uses no stack. Bound the call chain separately from the non-overlapping compatibility SVC.
+- **Rejected alternatives:** A cooperative register subset loses live state. A compiler prologue can overwrite registers before saving them and cannot safely replace SP.
+- **Reviewed by:** Implementing agent, independent verdicts follow source review.
+- **Status:** Active.

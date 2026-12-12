@@ -43,6 +43,7 @@ unsafe extern "C" {
     static __boot_pt_l0_hh: u8;
     static __text_start: u8;
     static __text_end: u8;
+    #[cfg(not(feature = "irq-check"))]
     fn tyrne_publish_ready(slot: *mut u32) -> !;
 }
 
@@ -50,6 +51,11 @@ unsafe extern "C" {
 // before the assembly release and after the coordinator's acquire.
 type Report = [u64; 11];
 static REPORTS: [[AtomicU64; 11]; MAX] = [const { [const { AtomicU64::new(0) }; 11] }; MAX];
+
+#[cfg(feature = "irq-check")]
+pub(crate) fn online() -> u32 {
+    TYRNE_BOOT.masks().1
+}
 
 pub(crate) fn entering(id: usize) -> bool {
     TYRNE_BOOT.entering(id)
@@ -164,7 +170,18 @@ unsafe extern "C" fn tyrne_peer_main(id: usize) -> ! {
     // release-publishes Ready then parks without another stack or payload
     // access, which a Rust function epilogue cannot guarantee.
     // Audit: UNSAFE-2026-0036.
-    unsafe { tyrne_publish_ready(TYRNE_BOOT.slots[id].as_ptr()) }
+    #[cfg(feature = "irq-check")]
+    // SAFETY: The same winning owner and publication as the park path.
+    // The run entry needs a stackless wait after Ready. Audit: UNSAFE-2026-0041.
+    unsafe {
+        crate::run::publish(TYRNE_BOOT.slots[id].as_ptr())
+    }
+    #[cfg(not(feature = "irq-check"))]
+    // SAFETY: The assembly tail must not reuse this stack after Ready.
+    // The winning peer supplies its own slot. Audit: UNSAFE-2026-0036.
+    unsafe {
+        tyrne_publish_ready(TYRNE_BOOT.slots[id].as_ptr())
+    }
 }
 
 struct Board;
