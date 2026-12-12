@@ -1304,6 +1304,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Clarification (2026-12-12, T-083).** In the second T-083 review the disposable setup case deliberately sends a premature work signal after verifying the setup release with both interfaces enabled and mapped. CPU 1 must complete the token, reject it and stop all owners before Execute. No production sender is authorized to do this.
 
+**Attribution (2026-12-12, T-083 second review).** The late-failure helper already acquired the stop word in 9f90c5d. Commit cae5940 moved its invocation inside the acquired terminal branch, closing the gap between the helper and the subsequent stop check. Commit 984c5d4 added the premature work test and the corresponding empty-IAR enforcement under 0040 and 0045.
+
 ### UNSAFE-2026-0046 — Fixed linked EL0 actors
 
 - **Introduced:** 2026-12-12, T-083.
@@ -1317,3 +1319,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Early exit control.** A disposable register selector adds two padded, position-independent SVC paths. A real Pending receiver exits. After sealing, a real offer must return StaleHandle without losing the transfer. The normal two fixed images remain unchanged. An EL1 simulation would skip retirement through the user trap.
 
 **Attribution (2026-12-12, T-083).** The initial implementation was 9f90c5d. The first review corrections were committed in cae5940. The disposable early-exit actor paths date to cae5940.
+
+**Review recording (2026-12-12, T-083):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-remote.md) cover UNSAFE-2026-0045 and 0046 plus amended 0019, 0021, 0035 and 0040 through 0044 and the corresponding amendments.

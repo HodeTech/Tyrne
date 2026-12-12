@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C5
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-083](T-083-implement-cross-core-ipc.md)

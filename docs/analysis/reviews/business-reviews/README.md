@@ -24,6 +24,7 @@ A business review may point at outcomes from those other reviews as part of "wha
 
 | Date | Scope | File |
 |------|-------|------|
+| 2026-12-12 | Phase C4 | [2026-12-12-phase-c4.md](2026-12-12-phase-c4.md) |
 | 2026-12-12 | Phase C3 | [2026-12-12-phase-c3.md](2026-12-12-phase-c3.md) |
 | 2026-12-12 | Phase C2 | [2026-12-12-phase-c2.md](2026-12-12-phase-c2.md) |
 | 2026-12-12 | Phase C1 | [2026-12-12-phase-c1.md](2026-12-12-phase-c1.md) |
