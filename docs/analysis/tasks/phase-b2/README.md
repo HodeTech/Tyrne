@@ -2,15 +2,15 @@
 
 Tasks belonging to [Phase B.2 — Consolidation & Hardening](../../../roadmap/phases/phase-b2.md), the bridge phase between Phase B and Phase C. The phase is governed by [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md): it is a **mandatory gate** — Phase C (and D) cannot open until its exit bar is met.
 
-All 46 tasks were opened on 2026-10-11. Task IDs continue the project-wide sequence (T-029 was the last Phase B task). The 141 plan items of `phase-b2.md` are all accounted for (see [Coverage](#coverage)); the 71 polish items stay in `phase-b2.md` as an opportunistic backlog and are **not** exit-gating as a set. Tasks that consume polish gate only their plan items; T-036 and T-056 are optional for the phase exit. The requested Track B.2-1 sequence below includes T-036 explicitly; the approved Track B.2-2 sequence includes full T-056 implementation.
+The opening 46 tasks date to 2026-10-11. The readiness sweep added T-076 for two v1 source documentation corrections. Task IDs continue the project-wide sequence from Phase B's T-029. [Coverage](#coverage) maps the 141 opening items; the [pre-merge verification packet](../../reports/2026-12-12-phase-b2-verification.md) records their dispositions. The 71 polish items form an opportunistic backlog. T-036 and T-056 were optional for phase exit and completed in Tracks B.2-1 and B.2-2 respectively.
 
 ## How to use this folder
 
 1. **ADR-0040 was Accepted by the maintainer on 2026-10-11**, following the [independent approval follow-up](../../reviews/code-reviews/2026-10-11-adr-0040-approval-follow-up.md). Acceptance is a phase-level precondition: no task started before it, so individual tasks do not list it as a dependency.
-2. Pick the next task from the [recommended order](#recommended-order). Each task's `Dependencies` field is binding; `Informs` is advisory. For the maintainer-requested Track B.2-1 sequence below, the Accepted ADR-0040 execution policy permits a successor after its predecessor's implementation, applicable gates and two fresh review rounds pass on `development`; the predecessor remains `In Review` pending the final PR. Accepted [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) extends that reviewed-execution exception to the approved Track B.2-2 sequence below only.
+2. Pick the next task from the [recommended order](#recommended-order). Each task's `Dependencies` field is binding; `Informs` is advisory. For the maintainer-requested Track B.2-1 sequence below, the Accepted ADR-0040 execution policy permits a successor after its predecessor's implementation, applicable gates and two fresh review rounds pass on `development`; the predecessor remains `In Review` pending the final PR. Accepted [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) extends that reviewed-execution exception to the approved Track B.2-2 sequence below only. Accepted [ADR-0045](../../../decisions/0045-phase-b2-reviewed-delivery.md) applies the reviewed-dependency rule to the [remaining B.2 delivery](../../reports/2026-12-12-phase-b2-remaining-preflight-and-plan.md), with completion authority reserved to the maintainer.
 3. Start it with the [`start-task`](../../../../.agents/skills/start-task/SKILL.md) skill's status rules (`Ready` → `In Progress`; update [`current.md`](../../../roadmap/current.md)).
 4. **Every task begins by re-verifying its plan item against the live tree** (ADR-0040 rule 5). The source review was static; if an item no longer reproduces, close the task with evidence and no code change.
-5. Tasks marked `Draft` carry an open design decision (listed in the task under *Open decisions*); settle design policy through an ADR or an appropriate clarification rider before implementing. Routine implementation choices belong in task history. (T-075 is `Draft` for a different reason: its dependency set is still growing; promote it to `Ready` when the last implementation task is `In Review`.)
+5. Settle open design decisions recorded in `Draft` tasks through an ADR or an appropriate clarification before implementing. Record routine implementation choices in task history. T-075 was opened in `Draft` to collect the closure dependencies and started after the last implementation step passed its reviewed dependency gate.
 
 ## Track B.2-1 implementation sequence (approved 2026-10-11)
 
@@ -31,7 +31,7 @@ Each step follows the maintainer's requested cycle: implement → run applicable
 
 Stay on `development`; negative probes use disposable copies, never alternate branches or deliberately broken commits. Push clean step commits to `development` for hosted verification. Open the final PR after the sequence and integrated documentation/verification pass. Before that PR is reviewed and merged, tasks stay `In Review`: neither a local pass nor an agent verdict substitutes for maintainer authorisation of `Done`. Checks specific to the PR, the first merged `main` run and default-branch workflow registration are recorded when they actually occur, rather than reported as pre-merge evidence.
 
-The scope includes release kernel clippy and release EL0 smoke now. The current hello program ignores a rejected console call and exits cleanly, so release smoke can require the greeting's absence plus task exit/completion without changing userland or the syscall gate. T-065 later re-keys these expectations to its explicit console feature; T-067 remains the separate adversarial-image task. No release runtime coverage is claimed until the actual local and hosted runs pass.
+The scope includes release kernel clippy and release EL0 smoke now. The current hello program ignores a rejected console call and exits cleanly, so release smoke can require the greeting's absence plus task exit/completion without changing userland or the syscall gate. T-065 later re-keys these expectations to its explicit console feature; T-067 adds required host rejection evidence and synthetic smoke parser checks. No release runtime coverage is claimed until the actual local and hosted runs pass.
 
 **Sequence completion status (2026-10-12):** Steps 1–8 are Done after the maintainer merged [PR #48](https://github.com/HodeTech/Tyrne/pull/48) at `c16997e003fbd1726d1205734380394781c52002` and authorized T-030–T-037 promotion, date_done 2026-10-12. Each step was committed and reviewed twice by fresh independent agents. First merged-main [CI 38217531542](https://github.com/HodeTech/Tyrne/actions/runs/38217531542) passes all seven jobs, including native ARM/Miri and debug/release guests; [performance dispatch 38217799773](https://github.com/HodeTech/Tyrne/actions/runs/38217799773) passes on clean main with 20 valid/0 failed samples. Six required app-bound checks remain live and the complete versioned policy matches read-back. The [post-merge retrospective](../../reviews/business-reviews/2026-10-12-phase-b2-track1-completion.md) and [exact-byte main report](../../reports/perf-baseline-2026-10-12-t035-main-dispatch-check.md) retain permanent evidence. This completes Track B.2-1 and prerequisite T-037, without closing other tracks or Phase B.2.
 
@@ -47,6 +47,8 @@ Every step follows the two-round fresh-review/fix/commit loop; security-sensitiv
 New tasks stop at In Review for the maintainer. Optional-for-general-exit T-056 is fully selected and cannot close by a decision-only or carry-forward outcome.
 All work stays on development. The maintainer explicitly authorized combined publication in existing PR #49 on2026-10-15; final PR-tip verification and maintainer review remain.
 
+**Completion (2026-10-16):** [PR49](https://github.com/HodeTech/Tyrne/pull/49) merged at `52fa323`; Done promotions follow explicit maintainer authorization and verified merged-main gates. All 161 current criteria (156 original plus five maintenance criteria) are checked, including the human SECURITY wording approval. Earlier In Review/pending statements in the dated implementation paragraph above remain historical. [Completion retrospective](../../reviews/business-reviews/2026-10-16-phase-b2-track2-completion.md).
+
 ## Index
 
 | ID | Title | Track | Status | Depends on |
@@ -59,48 +61,49 @@ All work stays on development. The maintainer explicitly authorized combined pub
 | [T-035](T-035-ci-hygiene-tail.md) | Track and land the CI hygiene tail (perf-harness schedule, merge gates as code) | B.2-1 | Done | T-034, T-036 |
 | [T-036](T-036-ci-arm64-host-check-job.md) | Add an arm64 host-check CI job *(polish; optional for exit)* | B.2-1 | Done | T-037 |
 | [T-037](T-037-userland-bare-metal-cfg-gate.md) | Fix the bare-metal target gate in the userland crates | B.2-3 | Done | — |
-| [T-038](T-038-console-write-x2-clobber.md) | Mark `x2` as clobbered in the `console_write` syscall shim | B.2-3 | Ready | T-037 |
-| [T-039](T-039-console-write-bounded-spin-and-length-cap.md) | Bound `console_write`'s per-byte spin and cap its length | B.2-3 | Draft | — |
-| [T-040](T-040-mapperflush-asid-discriminant.md) | Add an AS/ASID discriminant to `MapperFlush` | B.2-3 | Draft | — |
-| [T-041](T-041-blockmappedmmu-already-mapped.md) | Make `BlockMappedMmu::map` return `AlreadyMapped` | B.2-3 | Ready | — |
-| [T-042](T-042-pmm-defensive-validation.md) | Harden PMM input validation (+ correct the false atomicity comment) | B.2-3 | Ready | — |
-| [T-043](T-043-user-access-hardening.md) | Harden the copy-user path (DEVICE exclusion, zero-length probe, top-page test) | B.2-3 | Ready | — |
-| [T-044](T-044-bootstrap-as-handle-invariant.md) | Reconcile the bootstrap address-space handle with the real allocation | B.2-3 | Ready | — |
-| [T-045](T-045-docs-overview-taskloader-arch-index.md) | Refresh the entry-point architecture docs (overview, task-loader, architecture index) | B.2-2 | In Review | — |
-| [T-046](T-046-docs-subsystem-chapters-refresh.md) | Refresh the subsystem architecture chapters (hal, scheduler, exceptions, security-model, memory-management, boot, ipc) | B.2-2 | In Review | — |
-| [T-047](T-047-roadmap-state-and-phase-index-sync.md) | Synchronise roadmap live state and phase index | B.2-2 | In Review | — |
-| [T-048](T-048-phase-b-task-corpus-sync.md) | Synchronise the Phase B task corpus and fix task-file links | B.2-2 | In Review | — |
-| [T-049](T-049-review-indices-sync.md) | Synchronise the review-family indices | B.2-2 | In Review | — |
-| [T-050](T-050-entry-docs-and-glossary-sync.md) | Refresh README, guides index, glossary, and the add-bsp skill trace | B.2-2 | In Review | — |
-| [T-051](T-051-contributing-and-security-status.md) | Update CONTRIBUTING.md and SECURITY.md to the post-Phase-B state | B.2-2 | In Review | — |
-| [T-052](T-052-standards-docs-reality-sync.md) | Reconcile standards claims with CI and lint reality (decisions required) | B.2-2 | In Review | T-032 |
-| [T-053](T-053-standards-docs-mechanical-fixes.md) | Apply mechanical corrections to the standards docs | B.2-2 | In Review | — |
-| [T-054](T-054-adr-ledger-renumbering-cascade.md) | Cascade the ADR ledger renumbering across phase files | B.2-2 | In Review | — |
-| [T-055](T-055-adr-append-only-corrections.md) | Apply append-only corrections to Accepted ADRs | B.2-2 | In Review | — |
-| [T-056](T-056-docs-consistency-automation.md) | Automate docs-corpus consistency checks *(polish; optional for exit)* | B.2-2 | In Progress | T-047, T-048, T-049, T-052, T-053, T-054, T-055 |
-| [T-057](T-057-typed-addresses-phys-virt.md) | Give `PhysAddr`/`VirtAddr` an audited API and use typed addresses at public boundaries | B.2-4 | Ready | T-042, T-043 |
-| [T-058](T-058-capability-table-on-arena.md) | Rebase `CapabilityTable` storage on the shared `Arena` | B.2-4 | Ready | — |
-| [T-059](T-059-capability-resolve-typed-primitive.md) | Introduce a single typed capability-resolution primitive | B.2-4 | Ready | T-058 |
-| [T-060](T-060-user-access-walk-helper-dedup.md) | Deduplicate the copy-user per-page walk | B.2-4 | Ready | T-043, T-057 |
-| [T-061](T-061-mechanical-dedup-bundle.md) | Remove mechanical duplication (object boilerplate, bitflag types, descriptor encoders, GIC enable/disable) | B.2-4 | Ready | T-057 |
-| [T-062](T-062-linker-and-boot-consistency-checks.md) | Add linker and boot consistency checks | B.2-4 | Ready | — |
-| [T-063](T-063-syscall-error-taxonomy-polish.md) | Polish the kernel `SyscallError` taxonomy | B.2-4 | Ready | — |
-| [T-064](T-064-tyrne-user-api-polish.md) | Polish the `tyrne-user` API (CapWord, error decode, docs) | B.2-4 (+B.2-5) | Ready | T-037, T-038 |
-| [T-065](T-065-debug-console-feature-flag.md) | Gate `console_write` on a dedicated `debug-console` feature | B.2-4 | Draft | T-030 |
-| [T-066](T-066-bsp-syscall-context-extraction.md) | Extract the BSP syscall-context selection into a host-testable function | B.2-4 | Ready | — |
-| [T-067](T-067-adversarial-el0-smoke-image.md) | Add an adversarial EL0 userland image to the smoke suite | B.2-4 | Draft | T-034, T-037 |
-| [T-068](T-068-kernel-tests-and-nits-bundle.md) | Close kernel test gaps and clean up nits | B.2-4 | Ready | — |
-| [T-069](T-069-unsafe-log-corrections.md) | Correct the unsafe audit log entries | B.2-5 | Ready | — |
-| [T-070](T-070-trap-frame-offset-assertions.md) | Pin trap-frame layouts with `offset_of!` assertions | B.2-5 | Ready | — |
-| [T-071](T-071-unsafe-contract-hardening.md) | Make unsafe preconditions enforceable (`FrameProvider::alloc_frame`, `add_user_task`) | B.2-5 | Ready | — |
-| [T-072](T-072-doc-comment-hygiene.md) | Correct stale doc comments across kernel, HAL, and BSP | B.2-5 | Ready | T-042, T-062 |
-| [T-073](T-073-console-write-copy-path-performance-decision.md) | Decide the `console_write` copy-path performance items | B.2-6 | Draft | T-039 |
-| [T-074](T-074-phase-c-readiness-sweep.md) | Run the Phase C readiness sweep | readiness | Draft | T-033, T-034, T-047, T-054 |
-| [T-075](T-075-phase-b2-closure.md) | Close Phase B.2 | closure | Draft | all non-polish tasks |
+| [T-038](T-038-console-write-x2-clobber.md) | Mark `x2` as clobbered in the `console_write` syscall shim | B.2-3 | In Review | T-037 |
+| [T-039](T-039-console-write-bounded-spin-and-length-cap.md) | Bound `console_write`'s per-byte spin and cap its length | B.2-3 | In Review | — |
+| [T-040](T-040-mapperflush-asid-discriminant.md) | Add an AS/ASID discriminant to `MapperFlush` | B.2-3 | In Review | — |
+| [T-041](T-041-blockmappedmmu-already-mapped.md) | Make `BlockMappedMmu::map` return `AlreadyMapped` | B.2-3 | In Review | — |
+| [T-042](T-042-pmm-defensive-validation.md) | Harden PMM input validation (+ correct the false atomicity comment) | B.2-3 | In Review | — |
+| [T-043](T-043-user-access-hardening.md) | Harden the copy-user path (DEVICE exclusion, zero-length probe, top-page test) | B.2-3 | In Review | — |
+| [T-044](T-044-bootstrap-as-handle-invariant.md) | Reconcile the bootstrap address-space handle with the real allocation | B.2-3 | In Review | — |
+| [T-045](T-045-docs-overview-taskloader-arch-index.md) | Refresh the entry-point architecture docs (overview, task-loader, architecture index) | B.2-2 | Done | — |
+| [T-046](T-046-docs-subsystem-chapters-refresh.md) | Refresh the subsystem architecture chapters (hal, scheduler, exceptions, security-model, memory-management, boot, ipc) | B.2-2 | Done | — |
+| [T-047](T-047-roadmap-state-and-phase-index-sync.md) | Synchronise roadmap live state and phase index | B.2-2 | Done | — |
+| [T-048](T-048-phase-b-task-corpus-sync.md) | Synchronise the Phase B task corpus and fix task-file links | B.2-2 | Done | — |
+| [T-049](T-049-review-indices-sync.md) | Synchronise the review-family indices | B.2-2 | Done | — |
+| [T-050](T-050-entry-docs-and-glossary-sync.md) | Refresh README, guides index, glossary, and the add-bsp skill trace | B.2-2 | Done | — |
+| [T-051](T-051-contributing-and-security-status.md) | Update CONTRIBUTING.md and SECURITY.md to the post-Phase-B state | B.2-2 | Done | — |
+| [T-052](T-052-standards-docs-reality-sync.md) | Reconcile standards claims with CI and lint reality (decisions required) | B.2-2 | Done | T-032 |
+| [T-053](T-053-standards-docs-mechanical-fixes.md) | Apply mechanical corrections to the standards docs | B.2-2 | Done | — |
+| [T-054](T-054-adr-ledger-renumbering-cascade.md) | Cascade the ADR ledger renumbering across phase files | B.2-2 | Done | — |
+| [T-055](T-055-adr-append-only-corrections.md) | Apply append-only corrections to Accepted ADRs | B.2-2 | Done | — |
+| [T-056](T-056-docs-consistency-automation.md) | Automate docs-corpus consistency checks *(polish; optional for exit)* | B.2-2 | Done | T-047, T-048, T-049, T-052, T-053, T-054, T-055 |
+| [T-057](T-057-typed-addresses-phys-virt.md) | Give `PhysAddr`/`VirtAddr` an audited API and use typed addresses at public boundaries | B.2-4 | In Review | T-042, T-043 |
+| [T-058](T-058-capability-table-on-arena.md) | Rebase `CapabilityTable` storage on the shared `Arena` | B.2-4 | In Review | — |
+| [T-059](T-059-capability-resolve-typed-primitive.md) | Introduce a single typed capability-resolution primitive | B.2-4 | In Review | T-058 |
+| [T-060](T-060-user-access-walk-helper-dedup.md) | Deduplicate the copy-user per-page walk | B.2-4 | In Review | T-043, T-057 |
+| [T-061](T-061-mechanical-dedup-bundle.md) | Remove mechanical duplication (object boilerplate, bitflag types, descriptor encoders, GIC enable/disable) | B.2-4 | In Review | T-057 |
+| [T-062](T-062-linker-and-boot-consistency-checks.md) | Add linker and boot consistency checks | B.2-4 | In Review | — |
+| [T-063](T-063-syscall-error-taxonomy-polish.md) | Polish the kernel `SyscallError` taxonomy | B.2-4 | In Review | — |
+| [T-064](T-064-tyrne-user-api-polish.md) | Polish the `tyrne-user` API (CapWord, error decode, docs) | B.2-4 (+B.2-5) | In Review | T-063, T-037, T-038 |
+| [T-065](T-065-debug-console-feature-flag.md) | Gate `console_write` on a dedicated `debug-console` feature | B.2-4 | In Review | T-030 |
+| [T-066](T-066-bsp-syscall-context-extraction.md) | Extract the BSP syscall-context selection into a host-testable function | B.2-4 | In Review | — |
+| [T-067](T-067-adversarial-el0-smoke-image.md) | Verify EL0 boundary checks and smoke evidence | B.2-4 | In Review | T-034, T-037, T-065, T-066 |
+| [T-068](T-068-kernel-tests-and-nits-bundle.md) | Close kernel test gaps and clean up nits | B.2-4 | In Review | — |
+| [T-069](T-069-unsafe-log-corrections.md) | Correct the unsafe audit log entries | B.2-5 | In Review | — |
+| [T-070](T-070-trap-frame-offset-assertions.md) | Pin trap-frame layouts with `offset_of!` assertions | B.2-5 | In Review | — |
+| [T-071](T-071-unsafe-contract-hardening.md) | Make unsafe preconditions enforceable (`FrameProvider::alloc_frame`, `add_user_task`) | B.2-5 | In Review | — |
+| [T-072](T-072-doc-comment-hygiene.md) | Correct stale doc comments across kernel, HAL, and BSP | B.2-5 | In Review | T-042, T-062 |
+| [T-073](T-073-console-write-copy-path-performance-decision.md) | Decide the `console_write` copy-path performance items | B.2-6 | In Review | T-039 |
+| [T-074](T-074-phase-c-readiness-sweep.md) | Run the Phase C readiness sweep | readiness | In Review | T-033, T-034, T-047, T-054 |
+| [T-075](T-075-phase-b2-closure.md) | Close Phase B.2 | closure | In Review | all non-polish tasks |
+| [T-076](T-076-v1-boot-audit-and-irq-comments.md) | Correct v1 boot audit tags and IRQ comments | B.2-5 | In Review | T-069, T-072 |
 
 ## Coverage
 
-Every plan item of [`phase-b2.md`](../../../roadmap/phases/phase-b2.md) is accounted for: 139 by a single owning task, one split between two tasks (T-047 and T-048) and one already fixed by the ADR-0040 kickoff (see below). The counts below are plan items (the review's finding counts), not tasks.
+Every plan item of [`phase-b2.md`](../../../roadmap/phases/phase-b2.md) is accounted for: 139 by a single owning task, one split between two tasks (T-047 and T-048) and one already fixed by the ADR-0040 kickoff (see below). The counts below describe the 141 opening plan items. T-076 was added by the readiness sweep and covers two v1 source-documentation items outside those counts.
 
 | Track | Items | Owning tasks (items each) and items already done |
 |-------|------:|---------------------------|
@@ -124,7 +127,9 @@ flowchart LR
     T037 --> T036[T-036 arm64 CI]
     T037 --> T064[T-064 tyrne-user API]
     T038 --> T064
-    T037 --> T067[T-067 adversarial image]
+    T037 --> T067[T-067 EL0 evidence]
+    T065 --> T067
+    T066 --> T067
     T033[T-033 smp/timeout] --> T034[T-034 qemu-smoke job]
     T030[T-030 release gate] --> T034
     T034 --> T035[T-035 CI tail]
@@ -148,24 +153,26 @@ flowchart LR
     T034 --> T074
     T047[T-047 roadmap sync] --> T074
     T054 --> T074
+    T069[T-069 audit corrections] --> T076[T-076 v1 boot annotations]
+    T072 --> T076
 ```
 
-## Remaining work after Track B.2-2 implementation
+## Historical snapshot after Track B.2-2 completion (2026-10-16)
 
-There are 46 tasks:8 Done,19 Ready,11 In Review,1 In Progress and 7 Draft. T-049 archival/citation maintenance returned In Review; T-056 remains In Progress for the approved ADR-0044 prevention/final-validation unit; the original twelve-task delivery remains subject to maintainer review/merge; 26 other tasks remain unimplemented. Thus 38 tasks are not Done, which does not mean 38 tasks still need implementation. T-056 remains optional for general phase exit, and is fully implemented in this selected sequence.
+At this checkpoint the inventory was 46 tasks, with 20 Done, 19 Ready and seven Draft. The [completion retrospective](../../reviews/business-reviews/2026-10-16-phase-b2-track2-completion.md) records PR49's actual source, the verified first-main gates and the scope remaining then. Read [current.md](../../../roadmap/current.md) for the live census.
 
-| Scope | Tasks | Count | Current boundary |
+| Scope | Tasks | Count | Boundary at the checkpoint |
 |-------|-------|------:|------------------|
-| B.2-2 documentation cascade | T-045–T-056 | 12 | Original delivery reviewed; T-049 archival/citation review complete, In Review; T-056 In Progress for prevention/final validation; maintainer gates remain. |
+| B.2-2 documentation cascade | T-045–T-056 | 12 | Done after PR49 merge, explicit completion authorization and verified first-main gates; all maintenance criteria closed. |
 | B.2-3 correctness and robustness | T-038–T-044 | 7 | Unimplemented; T-038 Ready/HIGH is next. |
 | B.2-4 code quality and API design | T-057–T-068 | 12 | Unimplemented; individual dependency/decision gates apply. |
 | B.2-5 unsafe-audit and doc comments | T-069–T-072; T-064 supplies shared docs | 4 | Unimplemented; shared ownership adds no extra task. |
 | B.2-6 performance decisions | T-073 | 1 | Unimplemented. |
 | Readiness and phase closure | T-074, T-075 | 2 | Unimplemented; whole-phase gates remain. |
 
-**Current maintenance (2026-10-16):** T-049 has completed archival/citation maintenance and T-056 executes the remaining prevention/final-validation unit of the approved [PR49 cleanup plan](../../reports/2026-10-16-pr49-evidence-cleanup.md) under [ADR-0044](../../../decisions/0044-review-evidence-retention.md); both stop In Review after the archival/guard/hosted gates.
+**Maintenance complete (2026-10-16):** T-049/T-056 close the approved [cleanup plan](../../reports/2026-10-16-pr49-evidence-cleanup.md) under [ADR-0044](../../../decisions/0044-review-evidence-retention.md), including immutable recovery, bounded history/citation migration, both fresh rounds per unit and required footprint enforcement. Merged-source CI and ordinary clone are verified; no raw evidence or historical verdict was discarded.
 
-**Following implementation:** HIGH [T-038](T-038-console-write-x2-clobber.md), Ready after completed T-037; no new ADR required, but its UNSAFE-2026-0033 amendment, separate security review and userland/QEMU verification remain binding. It has not started in this track. Prioritize remaining correctness work under the existing waves; T-039/T-040 and other decision-bearing tasks need their recorded decisions first. ADR-0040's scope checkpoint follows CI and HIGH-correctness work; documentation delivery alone does not clear it. C/D remain gated on whole-phase closure, owned by T-075.
+The next target at that checkpoint was HIGH [T-038](T-038-console-write-x2-clobber.md). The [December execution plan and scope checkpoint](../../reports/2026-12-12-phase-b2-remaining-preflight-and-plan.md) record how that work and the decision-bearing tasks proceeded. T-075 owns the whole-phase closure gate for C and D.
 
 ## Recommended order
 
@@ -188,5 +195,5 @@ Security-sensitive refactors — T-058, T-059, T-060, T-065, T-066, T-070, T-071
 ## Conventions
 
 - Files are named `T-NNN-<slug>.md`; sections follow [`../TEMPLATE.md`](../TEMPLATE.md); statuses follow the [vocabulary](../README.md#status-vocabulary). The `Phase` field reads `B.2` and `Milestone` reads `Track B.2-N` (T-074 reads `Track B.2 readiness`, T-075 reads `B.2 closure`).
-- When a task is split, the original ID stays and the new tasks take the next free numbers (continue after T-075); add them to this index in the same change.
+- When a task is split, the original ID stays. Assign new tasks the next free project-wide IDs and add them to this index in the same change.
 - When a task becomes `Done`, add a `date_done` field to its frontmatter (the T-019 precedent, formalised by [T-048](T-048-phase-b-task-corpus-sync.md)) and update this index.

@@ -2,7 +2,7 @@
 
 Tyrne's scheduler is single-core, cooperative and FIFO. It owns per-slot saved contexts and registration bindings, dispatches EL1 demo tasks and a real EL0 task, and switches through a raw-pointer bridge whose temporary mutable references end before the architectural switch. This chapter describes that current composition, including idle fallback, address-space activation and non-reclaiming task exit.
 
-> **Last verified against:** 2026-10-13; source da18ed5c2a2d8b3d61f82337a9da021d05d73451; owner [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -40,9 +40,9 @@ stateDiagram-v2
     Blocked --> Ready: delivered message wakes receiver
 ```
 
-`Idle` is the state sentinel, not the idle task. `Ready` includes queued and currently executing tasks. `add_task` initializes context, then enqueues, then records registration arrays. Context storage can already have changed if enqueue fails; it is not a universally mutation-free error path. Correct trusted registration avoids duplicate/stale handles and preserves the fixed-capacity queue invariant.
+`Idle` is the state sentinel for an unregistered slot. `Ready` includes queued and currently executing tasks. `add_task` checks queue capacity before initializing context, then enqueues and records registration arrays. `QueueFull` leaves context and registration unchanged. The callers of `add_task`, `add_user_task` and `register_idle` must supply a live handle with a slot free of other registrations. The handle's generation and exclusive slot must remain valid for the full scheduler registration, including while a task is blocked. These are caller obligations. The dedicated idle task also occupies a slot even though it stays outside the ready queue.
 
-`add_user_task` additionally takes the AS handle and caller table pointer, initializes EL0 context/window and binds the kernel stack. It is live through [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.md), [T-024](../analysis/tasks/phase-b/T-024-task-create-from-image.md) and [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md), running the image built under [ADR-0039](../decisions/0039-userland-build-pipeline.md). The table, contexts and aligned stacks must remain live for registration's lifetime. Debug alignment assertions do not replace this unsafe caller contract.
+`add_user_task` additionally takes the AS handle and caller table pointer, initializes EL0 context/window and binds the kernel stack. It is live through [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.md), [T-024](../analysis/tasks/phase-b/T-024-task-create-from-image.md) and [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md), running the image built under [ADR-0039](../decisions/0039-userland-build-pipeline.md). Both profiles check stack geometry before registration. The caller must provide valid stack and context backing and keep the table and backing live for the registration lifetime.
 
 Current-task accessors read the current slot's registered AS/table/window. BSP syscall entry generation-resolves the AS and fails closed on incomplete binding, but it does not independently check Task generation or table-pointer identity. Trusted registration/lifetimes are load-bearing; see [overview](overview.md#syscall-surface).
 
@@ -73,7 +73,7 @@ These unsafe free functions take a raw scheduler pointer; actual signatures also
 | `ipc_recv_and_yield` | Attempt receive; Pending blocks, dispatches, then collects on resume; Deadlock rolls back. |
 | `start_prelude` | Private selection/state helper exercised by host tests. |
 
-Each helper materializes mutable references only inside bounded lexical blocks, ending before a switch. The pointer owners must supply valid, distinct storage and must not retain conflicting references. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) cover BSP pointer acquisition and momentary borrowing; Removed UNSAFE-2026-0012 records the earlier unsound receiver pattern. Existing Miri tests exercise host paths, not the complete assembly or all possible future interleavings.
+Each helper materializes mutable references only inside bounded lexical blocks, ending before a switch. Debug entry checks diagnose null pointers before the first access. EL1 and EL0 registration reject a full queue before initializing the context. EL0 registration also checks the initial stack geometry in release. The pointer owners must supply valid, distinct storage and must not retain conflicting references. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) cover BSP pointer acquisition and momentary borrowing; Removed UNSAFE-2026-0012 records the earlier unsound receiver pattern. Existing Miri tests exercise host paths, not the complete assembly or all possible future interleavings.
 
 `task_exit_current` abandons the exiting syscall frame and replaces current. The old slot can still be Ready in metadata; Task/AS/table/frames are not destroyed. There is no general destroy-to-Idle lifecycle here. Kernel `task_exit` logs and dispatches away; arbitrary EL0 execution faults still panic the kernel, rather than reaching a supervisor.
 

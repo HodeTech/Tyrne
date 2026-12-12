@@ -1,0 +1,59 @@
+# T-085 — Verify Phase C integration
+
+- **Phase:** C
+- **Milestone:** C5
+- **Status:** Draft
+- **Created:** 2026-12-12
+- **Author:** Codex (AI agent), opened on behalf of @cemililik
+- **Dependencies:** [T-084](T-084-complete-cross-core-memory-protocol.md)
+- **Informs:** [Phase C closure](../../../roadmap/phases/phase-c.md#phase-c-closure) and [D8 hardware parity](../../../roadmap/phases/phase-d.md#milestone-d8--qemu-parity-on-pi-4)
+- **ADRs required:** none beyond the Accepted milestone decisions; changed designs require their own decision
+
+---
+
+## User story
+
+As the maintainer, I want one source-bound integration and review packet, so that Phase C closes only when its combined behavior and remaining hardware obligations are demonstrated.
+
+## Context
+
+Milestone evidence must compose on the final source. Rendezvous, host models, IRQ markers, IPC tests and TLB acknowledgement counts each prove different properties. D may overlap C after B.2; only actual hardware verification can support D's Phase C parity claim.
+
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. This is a planning draft: [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) keeps C gated until T-075's authorized closure. Ordinary dependency completion applies after B.2; ADR-0045's execution exception does not extend to C.
+
+## Acceptance criteria
+
+- [ ] The five filed purpose-identity ADRs are Accepted and all C1–C5 task/milestone criteria have reviewed dispositions on the final source. Reconcile task/index statuses, dependencies and every readiness row without claiming a planned algorithm was implemented.
+- [ ] Run the required host, clippy, build, stable/release, Miri, coverage and applicable feature/perf gates, preserving source/tool/ELF identity and raw evidence under ADR-0044. Explain changes against T-077's opening baseline; ordinary smoke and perf fixtures remain separately attributed.
+- [ ] A combined bounded QEMU matrix uses one core for compatibility/control cases and 2/4 cores to demonstrate unique rendezvous, non-yielding preemption, state preservation, core-local timer/EOI, idle wake, capability-gated EL0 remote IPC, stop behavior and cross-core memory completion/reuse. Record unexpected-fault counts, rejection controls and the applicable debug/release/console combinations.
+- [ ] Reconcile all source audit tags and unsafe entries in both directions, lock/IRQ/switch contracts and architecture/threat documentation. Resolve or record exposure-bound dispositions for lifecycle, finite generations, revocation, kernel section permissions, loader trust and stack limits.
+- [ ] File business, separate security and performance reviews under the existing master plans, complete required correction rounds and index their artifacts. Preserve the five milestone review records; bind the final integrated verdict to the actual reviewed source.
+- [ ] The closure report declares the exact C/D baseline and hardware validation owed by D8, with actionable carry-forwards and triggers. Record PR/merge/first-main evidence and explicit maintainer completion authorization before changing Phase C to Closed or this integration task to Done. Earlier C tasks follow their ordinary reviewed completion gates.
+
+## Out of scope
+
+Closing Phase C during planning, declaring Pi parity from QEMU results, waiving a milestone review, or adding CI tools/dependencies/settings without their own approved scope.
+
+## Approach
+
+Integrate the already reviewed milestones, then exercise the combined runtime on the same immutable candidate. Use the existing review/evidence conventions and separate measured behavior from host/synthetic controls. Stage final status changes only after the actual closure conditions hold.
+
+## Definition of done
+
+- [ ] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
+- [ ] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
+- [ ] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
+- [ ] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
+- [ ] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
+
+## Design notes
+
+PC-10/12/13. No new ADR is automatically required for this evidence task; any changed design reopens its own decision workflow.
+
+No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
+
+## Review history
+
+| Date | Reviewer | Note |
+|------|----------|------|
+| 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |

@@ -8,13 +8,14 @@
 # trace to a log file, and reports the boot markers.
 #
 # Usage:
-#   tools/smoke.sh                       — debug build, 20s budget
-#   tools/smoke.sh --release             — release build
+#   tools/smoke.sh                       — debug build with console disabled
+#   tools/smoke.sh --debug-console       — enable and verify the userspace console
+#   tools/smoke.sh --release             — release build with console disabled
 #   tools/smoke.sh --int                 — add -d int,unimp (fault-class check)
 #   tools/smoke.sh --smp N               — positive core count
 #   tools/smoke.sh --timeout 30          — override the wall-clock budget (s)
 #   tools/smoke.sh <path/to/elf>         — explicit ELF
-#   tools/smoke.sh --release <elf>       — explicit ELF, release expectations
+#   tools/smoke.sh --debug-console <elf> — explicit ELF with console enabled
 #
 # Core count precedence: --smp N, then QEMU_SMP, then 1.
 # N > 1 is a tooling affordance; the current kernel has no SMP bring-up.
@@ -23,6 +24,7 @@
 set -euo pipefail
 
 PROFILE="debug"
+DEBUG_CONSOLE=off
 TO=20
 INT_FLAGS=()
 KERNEL=""
@@ -41,6 +43,7 @@ usage_error() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --release) PROFILE="release"; shift ;;
+        --debug-console) DEBUG_CONSOLE=on; shift ;;
         --int) INT_FLAGS=(-d "int,unimp"); shift ;;  # no guest_errors: PL011 noise interleaves the trace
         --timeout)
             [[ $# -ge 2 ]] || usage_error "--timeout requires a value"
@@ -74,22 +77,30 @@ fi
 # build.rs panics otherwise) and then the kernel, making this the one-command
 # integration entry point. An explicit ELF argument is used as-is (no build).
 if [[ -z "$KERNEL" ]]; then
-    REL_FLAG=""
-    [[ "$PROFILE" == "release" ]] && REL_FLAG="--release"
-    # shellcheck disable=SC2086  # word-split the optional --release flag
-    "$(dirname "$0")/build-userland.sh" $REL_FLAG
-    # shellcheck disable=SC2086
-    cargo kernel-build $REL_FLAG
+    REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+    TARGET_DIR="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}"
+    [[ "$TARGET_DIR" == /* ]] || TARGET_DIR="$REPO_ROOT/$TARGET_DIR"
+    USERLAND_BUILD=("$REPO_ROOT/tools/build-userland.sh")
+    KERNEL_BUILD=(cargo kernel-build --target-dir "$TARGET_DIR")
+    if [[ "$PROFILE" == "release" ]]; then
+        USERLAND_BUILD+=(--release)
+        KERNEL_BUILD+=(--release)
+    fi
+    if [[ "$DEBUG_CONSOLE" == "on" ]]; then
+        KERNEL_BUILD+=(--features debug-console)
+    fi
+    "${USERLAND_BUILD[@]}"
+    (cd "$REPO_ROOT" && "${KERNEL_BUILD[@]}")
+    KERNEL="$TARGET_DIR/aarch64-unknown-none/$PROFILE/tyrne-bsp-qemu-virt"
 fi
 
-[[ -z "$KERNEL" ]] && KERNEL="target/aarch64-unknown-none/${PROFILE}/tyrne-bsp-qemu-virt"
 if [[ ! -f "$KERNEL" ]]; then
     echo "error: kernel image not found at $KERNEL (run 'cargo kernel-build' first)" >&2
     exit 1
 fi
 
 LOG="${TMPDIR:-/tmp}/tyrne-smoke.$$.log"
-echo "smoke: $KERNEL  (budget ${TO}s)  log -> $LOG" >&2
+echo "smoke: $KERNEL ($PROFILE, debug-console=$DEBUG_CONSOLE, budget ${TO}s) log -> $LOG" >&2
 
 # The demo keeps spinning after completion and never exits on its own, so the
 # run must be bounded by a wall-clock timeout. Prefer coreutils `timeout(1)`
@@ -128,24 +139,40 @@ grep -nE "Taking exception|Translation fault|Permission fault|Data Abort|Prefetc
 # ── Gate (usable as a CI / regression check) ──────────────────────────────────
 # The demo keeps spinning after completion and is SIGTERM'd, so a non-zero QEMU
 # exit is expected and ignored above (|| true). Pass/fail is decided by the
-# trace contents, not QEMU's exit code. Debug requires greeting, task exit and
-# completion; release requires exit/completion and forbids the greeting.
-# Explicit ELFs still need --release to select release expectations.
+# trace contents. Every run requires exit and completion. The selected console
+# feature controls whether the userspace greeting must appear. Match the flags
+# to the build when supplying an existing ELF.
 # There must be no panic or CPU fault. `--int` uses `-d int,unimp` (no
 # `guest_errors`), so the pre-existing PL011 "data written to disabled UART"
 # noise does not interleave with the serial markers or the fault grep.
 rc=0
 REQUIRED_MARKERS=('tyrne: userspace task exited' 'tyrne: all tasks complete')
-if [[ "$PROFILE" == "debug" ]]; then
+if [[ "$DEBUG_CONSOLE" == "on" ]]; then
     REQUIRED_MARKERS=('hello from userspace' "${REQUIRED_MARKERS[@]}")
 elif grep -Fq 'hello from userspace' "$LOG"; then
-    echo "FAIL: release trace contains forbidden userspace greeting" >&2
+    echo "FAIL: console-disabled trace contains forbidden userspace greeting" >&2
     rc=1
 fi
+previous_line=0
 for marker in "${REQUIRED_MARKERS[@]}"; do
-    if ! grep -Fxq "$marker" "$LOG"; then
+    marker_line=$(awk -v marker="$marker" '
+        $0 == marker { line = NR; count++ }
+        END {
+            if (count > 1) print "duplicate"
+            else if (count == 1) print line
+        }
+    ' "$LOG")
+    if [[ -z "$marker_line" ]]; then
         echo "FAIL: '$marker' marker missing ($PROFILE EL0 smoke did not finish)" >&2
         rc=1
+    elif [[ "$marker_line" == duplicate ]]; then
+        echo "FAIL: '$marker' marker appears more than once" >&2
+        rc=1
+    elif (( marker_line <= previous_line )); then
+        echo "FAIL: '$marker' marker arrived out of order" >&2
+        rc=1
+    else
+        previous_line="$marker_line"
     fi
 done
 if grep -qE "tyrne panic|Translation fault|Permission fault|Data Abort|Prefetch Abort|Undefined Instruction" "$LOG"; then

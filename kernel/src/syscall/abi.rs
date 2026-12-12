@@ -56,24 +56,18 @@ pub enum SyscallNumber {
     TaskYield,
     /// `4` — `task_exit` on the caller's own task (does not return).
     TaskExit,
-    /// `5` — `console_write` through a debug-console capability. **Debug-gated**:
-    /// [`SyscallNumber::decode`] only recognises it under `debug_assertions`.
+    /// `5` — `console_write` through a debug-console capability.
+    /// [`SyscallNumber::decode`] recognizes this only with `debug-console` enabled.
     ConsoleWrite,
 }
 
 impl SyscallNumber {
-    /// Decode the raw `x8` value into a v1 syscall, or `None` if it names no
-    /// syscall (number `0` reserved-invalid, any number above the v1 ceiling,
-    /// or `console_write`'s number `5` in a **non-debug build**).
+    /// Decode the raw `x8` value into a v1 syscall.
     ///
-    /// The release **debug-gate** is implemented here as a `cfg!(debug_assertions)`
-    /// match guard (the mechanism [ADR-0031][adr-0031] left to T-021): in a
-    /// non-debug build, number `5` falls through to `None`, so the dispatcher
-    /// returns [`SyscallError::BadSyscallNumber`] and the debug console is
-    /// *absent* from the production syscall surface even for a holder of the
-    /// debug-console capability. `cfg!` (not `#[cfg]`) keeps the
-    /// [`SyscallNumber::ConsoleWrite`] arm compiled and referenced in every
-    /// build, so no dead-code arises in release.
+    /// Number 0 is reserved. Number 5 requires the `debug-console` feature
+    /// regardless of the build profile, as specified by [ADR-0031][adr-0031].
+    /// Otherwise it returns `None` and dispatch rejects it before any
+    /// capability lookup. The enum keeps the stable ABI number in every build.
     ///
     /// [adr-0031]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0031-initial-syscall-set.md
     #[must_use]
@@ -83,9 +77,7 @@ impl SyscallNumber {
             2 => Some(Self::Recv),
             3 => Some(Self::TaskYield),
             4 => Some(Self::TaskExit),
-            // Debug-gate: number 5 is only a syscall in a debug build.
-            5 if cfg!(debug_assertions) => Some(Self::ConsoleWrite),
-            // 0 (reserved-invalid), out-of-range, and 5-in-release → no syscall.
+            5 if cfg!(feature = "debug-console") => Some(Self::ConsoleWrite),
             _ => None,
         }
     }
@@ -369,16 +361,14 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)]
-    fn console_write_is_a_syscall_in_debug_builds() {
+    #[cfg(feature = "debug-console")]
+    fn console_write_is_available_with_debug_console() {
         assert_eq!(SyscallNumber::decode(5), Some(SyscallNumber::ConsoleWrite));
     }
 
     #[test]
-    #[cfg(not(debug_assertions))]
-    fn console_write_is_absent_in_release_builds() {
-        // The release debug-gate: number 5 names no syscall, so the dispatcher
-        // returns BadSyscallNumber even for a debug-console capability holder.
+    #[cfg(not(feature = "debug-console"))]
+    fn console_write_is_absent_without_debug_console() {
         assert_eq!(SyscallNumber::decode(5), None);
     }
 

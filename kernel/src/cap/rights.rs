@@ -1,17 +1,28 @@
 //! Rights bitfield for [`super::Capability`].
 //!
-//! Hand-rolled rather than using the `bitflags` crate to keep the kernel
-//! dependency-free for now; see the open question in [ADR-0014][adr-0014].
+//! Uses the flag operations shared with `tyrne-hal`; see [ADR-0014][adr-0014].
 //!
 //! [adr-0014]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0014-capability-representation.md
-
-use core::ops::{BitAnd, BitOr, BitOrAssign};
 
 /// A set of rights a capability confers.
 ///
 /// Rights are **narrowing-only**: [`super::CapabilityTable::cap_copy`] and
 /// [`super::CapabilityTable::cap_derive`] may drop rights but never add
 /// them. Attempting to widen returns [`super::CapError::WidenedRights`].
+///
+/// Narrowing uses the named `intersection` and `difference` methods.
+///
+/// ```compile_fail,E0368
+/// use tyrne_kernel::cap::CapRights;
+/// let mut rights = CapRights::SEND | CapRights::RECV;
+/// rights &= CapRights::SEND;
+/// ```
+///
+/// ```compile_fail,E0368
+/// use tyrne_kernel::cap::CapRights;
+/// let mut rights = CapRights::SEND | CapRights::RECV;
+/// rights -= CapRights::RECV;
+/// ```
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct CapRights(u32);
 
@@ -72,12 +83,6 @@ impl CapRights {
             | Self::CONSOLE_WRITE.0,
     );
 
-    /// Construct an empty flag set.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self::EMPTY
-    }
-
     /// Construct a flag set from raw bits, masking away bits outside
     /// [`KNOWN_BITS`][Self::KNOWN_BITS].
     ///
@@ -89,42 +94,6 @@ impl CapRights {
     #[must_use]
     pub const fn from_raw(bits: u32) -> Self {
         Self(bits & Self::KNOWN_BITS.0)
-    }
-
-    /// Return the raw bit pattern.
-    #[must_use]
-    pub const fn raw(self) -> u32 {
-        self.0
-    }
-
-    /// Return `true` if every flag in `other` is set in `self`.
-    #[must_use]
-    pub const fn contains(self, other: Self) -> bool {
-        (self.0 & other.0) == other.0
-    }
-
-    /// Return the bitwise union of two rights sets.
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Return the bitwise intersection of two rights sets.
-    #[must_use]
-    pub const fn intersection(self, other: Self) -> Self {
-        Self(self.0 & other.0)
-    }
-
-    /// Return `self` with every flag in `other` cleared.
-    #[must_use]
-    pub const fn difference(self, other: Self) -> Self {
-        Self(self.0 & !other.0)
-    }
-
-    /// Return `true` if no flags are set.
-    #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
     }
 }
 
@@ -138,25 +107,7 @@ impl CapRights {
 // every rights-reduction explicit and grep-able at the call site. The
 // asymmetry is intentional, not an oversight.
 
-impl BitOr for CapRights {
-    type Output = Self;
-    fn bitor(self, rhs: Self) -> Self {
-        self.union(rhs)
-    }
-}
-
-impl BitAnd for CapRights {
-    type Output = Self;
-    fn bitand(self, rhs: Self) -> Self {
-        self.intersection(rhs)
-    }
-}
-
-impl BitOrAssign for CapRights {
-    fn bitor_assign(&mut self, rhs: Self) {
-        *self = *self | rhs;
-    }
-}
+tyrne_hal::u32_flag_operations!(CapRights);
 
 #[cfg(test)]
 #[allow(

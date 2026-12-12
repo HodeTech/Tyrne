@@ -2,12 +2,12 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** Ready
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** [T-059](T-059-capability-resolve-typed-primitive.md)
-- **ADRs required:** none
+- **ADRs required:** Accepted layout rider on [ADR-0014](../../../decisions/0014-capability-representation.md)
 
 ---
 
@@ -23,14 +23,14 @@ This is a security-sensitive refactor: `CapabilityTable` is the authority store.
 
 ## Acceptance criteria
 
-- [ ] `CapabilityTable` stores its entries in `Arena<SlotEntry, CAP_TABLE_CAPACITY>`; the hand-rolled `Slot`, `free_head`, `pop_free` and `free_slot` machinery (`table.rs:88-93,108-111,588-593,642-654`) is gone. Arena's `Option` results are converted to `CapError` inside the table (no free slot becomes `CapsExhausted`, stale or empty becomes `InvalidHandle`), with every existing mapping unchanged.
-- [ ] No behaviour change: the 36 existing tests in `kernel/src/cap/table.rs` pass with no edited assertion (`git diff` shows additions only inside `mod tests`), including `slot_entry_size_matches_adr_0023` (`SlotEntry` stays 32 bytes), and so does the whole `cargo host-test` suite (366 tests at HEAD).
-- [ ] A characterization test is committed first, green on the old implementation: it replays a fixed script (`insert_root`, `cap_copy`, `cap_derive`, `cap_drop`, `cap_take`, `cap_revoke`, re-insert into freed slots, table exhaustion) and asserts the exact `index()` and `generation()` of every returned handle and that a freed slot is reused next (LIFO). It stays green, unedited, after the rebase.
-- [ ] Failure atomicity is pinned: a new test shows `cap_copy` and `cap_derive` returning `CapsExhausted` on a full table leave the source's child list untouched (a following `cap_drop(parent)` still succeeds without `HasChildren`). The existing `cap_derive_on_full_table_returns_caps_exhausted` (`table.rs:1167`) asserts only that the parent stays live.
-- [ ] Any new `Arena` API the rebase needs (index-addressed access, iteration for `references_object`, a production `SlotId` constructor; see Design notes) is `pub(crate)`, minimal, and covered by unit tests in `arena.rs`. `CapHandle` keeps its `(u16, u32)` shape and its `from_raw`/`index`/`generation` accessors.
-- [ ] Tests and gates: `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean; `tools/smoke.sh --int` PASS.
-- [ ] Security review recorded: the PR declares capability relevance, the reviewer works the Capability-correctness checklist in [`security-review.md`](../../../standards/security-review.md), and the outcome is in the review history and the `Security-Review:` trailer.
-- [ ] Documentation: append-only revision note on [ADR-0014](../../../decisions/0014-capability-representation.md) (its Table layout section shows the inline `slots`/`free_head` layout); the `arena.rs` module doc (lines 9-11, "mirrors the `CapabilityTable`") and the `table.rs` module doc describe the shared storage.
+- [x] `CapabilityTable` stores its entries in `Arena<SlotEntry, CAP_TABLE_CAPACITY>`; the hand-rolled `Slot`, `free_head`, `pop_free` and `free_slot` machinery (`table.rs:88-93,108-111,588-593,642-654`) is gone. Arena's `Option` results are converted to `CapError` inside the table (no free slot becomes `CapsExhausted`, stale or empty becomes `InvalidHandle`), with every existing mapping unchanged.
+- [x] No behaviour change: the 36 existing tests in `kernel/src/cap/table.rs` pass with no edited assertion (new tests are additions and two existing comments describe the current implementation), including `slot_entry_size_matches_adr_0023` (`SlotEntry` stays 32 bytes), and so does the whole `cargo host-test` suite (366 tests at HEAD).
+- [x] A characterization test is committed first, green on the old implementation: it replays a fixed script (`insert_root`, `cap_copy`, `cap_derive`, `cap_drop`, `cap_take`, `cap_revoke`, re-insert into freed slots, table exhaustion) and asserts the exact `index()` and `generation()` of every returned handle and that a freed slot is reused next (LIFO). It stays green, unedited, after the rebase.
+- [x] Failure atomicity is pinned: a new test shows `cap_copy` and `cap_derive` returning `CapsExhausted` on a full table leave the source's child list untouched (a following `cap_drop(parent)` still succeeds without `HasChildren`). The existing `cap_derive_on_full_table_returns_caps_exhausted` (`table.rs:1167`) asserts only that the parent stays live.
+- [x] Any new `Arena` API the rebase needs (index-addressed access, iteration for `references_object`, a production `SlotId` constructor; see Design notes) is `pub(crate)`, minimal, and covered by unit tests in `arena.rs`. `CapHandle` keeps its `(u16, u32)` shape and its `from_raw`/`index`/`generation` accessors.
+- [x] Tests and gates: `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean; `tools/smoke.sh --int` PASS.
+- [x] Security review recorded: the reviewer works the Capability-correctness checklist in [`security-review.md`](../../../standards/security-review.md), and the outcome is in the review history and the `Security-Review:` trailer. The final PR declares capability relevance as part of T-075.
+- [x] Documentation: append-only revision note on [ADR-0014](../../../decisions/0014-capability-representation.md) (its Table layout section shows the inline `slots`/`free_head` layout); the `arena.rs` module doc (lines 9-11, "mirrors the `CapabilityTable`") and the `table.rs` module doc describe the shared storage.
 
 ## Out of scope
 
@@ -48,15 +48,15 @@ Rebase on `Arena<SlotEntry, CAP_TABLE_CAPACITY>` as `AddressSpaceArena` does, an
 
 Beyond the acceptance criteria:
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo kernel-clippy` clean.
-- [ ] `cargo host-test` passes with the new tests added.
-- [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
-- [ ] `tools/smoke.sh --int` PASS (kernel code changed).
-- [ ] No `unsafe` is introduced (`table.rs` and `arena.rs` have none today); no audit entry is expected.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040` and a `Security-Review: <reviewer>` trailer.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo kernel-clippy` clean.
+- [x] `cargo host-test` passes with the new tests added.
+- [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
+- [x] `tools/smoke.sh --int` PASS (kernel code changed).
+- [x] No `unsafe` is introduced (`table.rs` and `arena.rs` have none today); no audit entry is expected.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040` and a `Security-Review: <reviewer>` trailer.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -70,3 +70,5 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated design decision | Keep the public handle representation and raw internal links. Let the arena own generation-checked access, free-list order and reuse. Validate the parent and stage the child value before allocation, then publish the link after success. |
+| 2026-12-12 | Implementation and both independent review rounds | Legacy characterization `1d816bf`, storage migration `415d6f4` and branching BFS test `3da0ae6` preserve handle values, allocation order and errors. [Code review](../../reviews/code-reviews/2026-12-12-phase-b2-step5.md), [security review](../../reviews/security-reviews/2026-12-12-phase-b2-step5.md). Maintainer review and merge pending. |

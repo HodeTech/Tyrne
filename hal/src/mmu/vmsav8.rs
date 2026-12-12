@@ -37,7 +37,7 @@
 //! [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
 //! [mm-doc]: https://github.com/HodeTech/Tyrne/blob/main/docs/architecture/memory-management.md
 
-use super::MappingFlags;
+use super::{MappingFlags, PhysAddr, VirtAddr};
 
 // ── MAIR attribute indices ─────────────────────────────────────────────────────
 //
@@ -135,6 +135,30 @@ pub const AP_USER_RO: u8 = 0b11;
 //   IPS            bits 34:32  = 0b010
 //   AS             bit  36     = 0
 
+const TTBR0_VA_BITS: u32 = 48;
+const TCR_IPS_40_BIT: u64 = 0b010;
+
+/// Whether an untagged virtual address is in this regime's TTBR0 range.
+#[inline]
+#[must_use]
+pub const fn ttbr0_contains(va: VirtAddr) -> bool {
+    (va.0 as u64) < (1u64 << TTBR0_VA_BITS)
+}
+
+/// Whether a physical address fits this regime's configured 40-bit IPS.
+#[inline]
+#[must_use]
+pub const fn output_address_fits(pa: PhysAddr) -> bool {
+    (pa.0 as u64) < (1u64 << 40)
+}
+
+/// Encode the VA page for `TLBI VAE1` with ASID and TTL both zero.
+#[inline]
+#[must_use]
+pub const fn tlbi_vae1_operand(va: VirtAddr) -> u64 {
+    ((va.0 as u64) >> 12) & 0x0000_0FFF_FFFF_FFFF
+}
+
 /// `TCR_EL1` value v1 commits to. See the comment in this module's source
 /// for the field-by-field decomposition.
 ///
@@ -146,7 +170,7 @@ pub const AP_USER_RO: u8 = 0b11;
     reason = "system-register bit-pattern; field-by-field decomposition lives in the surrounding comment"
 )]
 pub const TCR_EL1_VALUE: u64 = {
-    let t0sz: u64 = 16;
+    let t0sz: u64 = u64::BITS.wrapping_sub(TTBR0_VA_BITS) as u64;
     let epd0: u64 = 0 << 7;
     let irgn0: u64 = 0b01 << 8;
     let orgn0: u64 = 0b01 << 10;
@@ -159,7 +183,7 @@ pub const TCR_EL1_VALUE: u64 = {
     let orgn1: u64 = 0b01 << 26;
     let sh1: u64 = 0b11 << 28;
     let tg1: u64 = 0b10 << 30;
-    let ips: u64 = 0b010 << 32;
+    let ips: u64 = TCR_IPS_40_BIT << 32;
     let as_field: u64 = 0 << 36;
     t0sz | epd0
         | irgn0
@@ -219,13 +243,18 @@ pub const SCTLR_EL1_MMU_ENABLE_MASK: u64 = (1 << 0) | (1 << 2) | (1 << 12);
 // ── Descriptor field bit positions ─────────────────────────────────────────────
 
 const DESC_VALID_BIT: u64 = 1 << 0;
-/// Bit 1: discriminates table from block/page. The semantic *changes*
-/// with level:
-/// - L0/L1/L2 with bit1=1 → table descriptor (points at next level)
-/// - L0/L1 with bit1=0 → block descriptor (huge page)
-/// - L2 with bit1=0 → 2 MiB block descriptor
-/// - L3 with bit1=1 → page descriptor (4 KiB)
-/// - L3 with bit1=0 → reserved (translation fault)
+/// Descriptor type for Tyrne's 4 KiB granule, 48-bit virtual addresses
+/// and VMSAv8-64 format with LPA2 disabled. For entries with bit 0 set:
+///
+/// - L0–L2, bit 1 set: a table descriptor for the next level.
+/// - L1, bit 1 clear: a 1 GiB block descriptor.
+/// - L2, bit 1 clear: a 2 MiB block descriptor.
+/// - L3, bit 1 set: a 4 KiB page descriptor.
+/// - L0 or L3, bit 1 clear: a reserved encoding that faults translation.
+///
+/// See Arm DDI 0487B.a §D4.3.1–2 and [ADR-0027][adr-0027].
+///
+/// [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
 const DESC_TABLE_OR_PAGE_BIT: u64 = 1 << 1;
 const DESC_AF_BIT: u64 = 1 << 10;
 const DESC_NG_BIT: u64 = 1 << 11;
@@ -449,17 +478,7 @@ pub const fn descriptor_bits_to_flags(desc: u64) -> MappingFlags {
 /// for alignment (C6-004).
 #[must_use]
 pub const fn block_descriptor(pa: u64, bits: DescriptorBits) -> u64 {
-    DESC_VALID_BIT
-        // bit 1 = 0 (block, not table)
-        | ((bits.attr_idx as u64) & 0x7) << 2
-        // bit 5 (NS) = 0
-        | ((bits.ap as u64) & 0x3) << 6
-        | ((bits.sh as u64) & 0x3) << 8
-        | DESC_AF_BIT
-        | (if bits.ng { DESC_NG_BIT } else { 0 })
-        | (pa & BLOCK_OA_MASK_L2)
-        | (if bits.pxn { DESC_PXN_BIT } else { 0 })
-        | (if bits.uxn { DESC_UXN_BIT } else { 0 })
+    leaf_descriptor(pa, bits, false, BLOCK_OA_MASK_L2)
 }
 
 /// Encode an L3 page descriptor (4 KiB page) per ARM ARM §D5.3.
@@ -477,14 +496,18 @@ pub const fn block_descriptor(pa: u64, bits: DescriptorBits) -> u64 {
 /// caller must validate 4 KiB alignment before calling (C6-004).
 #[must_use]
 pub const fn page_descriptor(pa: u64, bits: DescriptorBits) -> u64 {
+    leaf_descriptor(pa, bits, true, PAGE_OA_MASK_L3)
+}
+
+const fn leaf_descriptor(pa: u64, bits: DescriptorBits, is_page: bool, oa_mask: u64) -> u64 {
     DESC_VALID_BIT
-        | DESC_TABLE_OR_PAGE_BIT
+        | (if is_page { DESC_TABLE_OR_PAGE_BIT } else { 0 })
         | ((bits.attr_idx as u64) & 0x7) << 2
         | ((bits.ap as u64) & 0x3) << 6
         | ((bits.sh as u64) & 0x3) << 8
         | DESC_AF_BIT
         | (if bits.ng { DESC_NG_BIT } else { 0 })
-        | (pa & PAGE_OA_MASK_L3)
+        | (pa & oa_mask)
         | (if bits.pxn { DESC_PXN_BIT } else { 0 })
         | (if bits.uxn { DESC_UXN_BIT } else { 0 })
 }
@@ -511,9 +534,93 @@ mod tests {
         ATTR_IDX_NORMAL, MAIR_EL1_VALUE, SCTLR_EL1_MMU_ENABLE_MASK, SH_INNER_SHAREABLE,
         SH_NON_SHAREABLE, TCR_EL1_VALUE, TCR_EL1_VALUE_HIGH_HALF,
     };
+
+    #[test]
+    fn v1_address_limits_match_tcr_and_descriptor_geometry() {
+        use super::{output_address_fits, ttbr0_contains, PhysAddr, VirtAddr, PAGE_OA_MASK_L3};
+
+        assert_eq!(TCR_EL1_VALUE & 0x3f, 16);
+        assert_eq!((TCR_EL1_VALUE >> 32) & 0x7, 0b010);
+        assert!(ttbr0_contains(VirtAddr(0)));
+        assert!(ttbr0_contains(VirtAddr((1 << 48) - 1)));
+        assert!(!ttbr0_contains(VirtAddr(1 << 48)));
+        assert!(!ttbr0_contains(VirtAddr(usize::MAX)));
+        assert!(output_address_fits(PhysAddr((1 << 40) - 1)));
+        assert!(!output_address_fits(PhysAddr(1 << 40)));
+        assert!(!output_address_fits(PhysAddr(1 << 48)));
+        assert_eq!((1u64 << 40) & PAGE_OA_MASK_L3, 1u64 << 40);
+    }
+
+    #[test]
+    fn tlbi_vae1_operand_leaves_ttl_and_asid_clear() {
+        use super::{tlbi_vae1_operand, VirtAddr};
+
+        assert_eq!(tlbi_vae1_operand(VirtAddr(0x4008_2123)), 0x0004_0082);
+        assert_eq!(
+            tlbi_vae1_operand(VirtAddr(0xFFFF_FFFF_4008_2123)),
+            0x0000_0FFF_FFF4_0082
+        );
+        assert_eq!(tlbi_vae1_operand(VirtAddr(usize::MAX)) >> 44, 0);
+    }
     use crate::MappingFlags;
 
     // ── Translation-table-format constants ────────────────────────────────────
+
+    #[test]
+    fn leaf_descriptors_match_previous_encoders_for_every_field_combination() {
+        use super::{
+            DescriptorBits, BLOCK_OA_MASK_L2, DESC_AF_BIT, DESC_NG_BIT, DESC_PXN_BIT,
+            DESC_TABLE_OR_PAGE_BIT, DESC_UXN_BIT, DESC_VALID_BIT, PAGE_OA_MASK_L3,
+        };
+
+        const fn previous_block(pa: u64, bits: DescriptorBits) -> u64 {
+            DESC_VALID_BIT
+            // bit 1 = 0 (block, not table)
+            | ((bits.attr_idx as u64) & 0x7) << 2
+            // bit 5 (NS) = 0
+            | ((bits.ap as u64) & 0x3) << 6
+            | ((bits.sh as u64) & 0x3) << 8
+            | DESC_AF_BIT
+            | (if bits.ng { DESC_NG_BIT } else { 0 })
+            | (pa & BLOCK_OA_MASK_L2)
+            | (if bits.pxn { DESC_PXN_BIT } else { 0 })
+            | (if bits.uxn { DESC_UXN_BIT } else { 0 })
+        }
+
+        const fn previous_page(pa: u64, bits: DescriptorBits) -> u64 {
+            DESC_VALID_BIT
+                | DESC_TABLE_OR_PAGE_BIT
+                | ((bits.attr_idx as u64) & 0x7) << 2
+                | ((bits.ap as u64) & 0x3) << 6
+                | ((bits.sh as u64) & 0x3) << 8
+                | DESC_AF_BIT
+                | (if bits.ng { DESC_NG_BIT } else { 0 })
+                | (pa & PAGE_OA_MASK_L3)
+                | (if bits.pxn { DESC_PXN_BIT } else { 0 })
+                | (if bits.uxn { DESC_UXN_BIT } else { 0 })
+        }
+
+        for attr_idx in 0..8 {
+            for ap in 0..4 {
+                for sh in 0..4 {
+                    for signs in 0..8 {
+                        let bits = DescriptorBits {
+                            attr_idx,
+                            ap,
+                            sh,
+                            ng: signs & 1 != 0,
+                            pxn: signs & 2 != 0,
+                            uxn: signs & 4 != 0,
+                        };
+                        for pa in [0, 1, 0x4000_0000, 0x1234_5678_9abc, u64::MAX] {
+                            assert_eq!(block_descriptor(pa, bits), previous_block(pa, bits));
+                            assert_eq!(page_descriptor(pa, bits), previous_page(pa, bits));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn mair_value_attr0_device_attr1_normal_others_zero() {

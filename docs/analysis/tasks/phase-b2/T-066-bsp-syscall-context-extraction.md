@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** Ready
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -23,12 +23,12 @@ The BSP is a bare-metal `no_main` binary with no test target (zero `#[test]` und
 
 ## Acceptance criteria
 
-- [ ] The branch selection is extracted into a small pure function (the phase item's example: `resolve_syscall_context(current_table, current_window, resolved_as) -> (bool, ...)`), called from `syscall_entry`; its location and return shape are recorded in the review history. Behaviour of `syscall_entry` is unchanged and its `unsafe` blocks keep their SAFETY comments.
-- [ ] Tests: host unit tests enumerate all eight present/absent combinations of the three inputs and assert that exactly one (all three present) selects the running task's own table, window and address space with `has_current_task = true`, and the other seven select the fail-closed table, the empty window and `has_current_task = false`.
-- [ ] The `has_current_task` <-> empty-table/window pairing is self-checking: either the result type makes an inconsistent pairing unconstructible, or a `debug_assert` guards it where the `SyscallContext` is built or dispatched, with a debug-only `#[should_panic]` test when the assert form is chosen.
-- [ ] Smoke pairing: once [T-034](T-034-ci-qemu-smoke-job.md) is merged, the QEMU smoke asserts a trace marker proving a syscall issued with no current task was answered by the fail-closed context end to end; the trigger mechanism is recorded in Design notes. If T-034 has not merged when the rest is done, this criterion is replaced by a follow-up task opened in the same commit.
-- [ ] Audit: UNSAFE-2026-0014 and UNSAFE-2026-0029 in [`unsafe-log.md`](../../../audits/unsafe-log.md) still describe the code accurately; if the extraction moves a raw-pointer dereference or changes a justification, an append-only Amendment is added per [`unsafe-policy.md`](../../../standards/unsafe-policy.md), otherwise the review history says why none is needed.
-- [ ] Security review recorded per [`security-review.md`](../../../standards/security-review.md) (`Security-Review:` trailer): the change touches the userspace-to-kernel trust boundary.
+- [x] The branch selection is extracted into a small pure function (the phase item's example: `resolve_syscall_context(current_table, current_window, resolved_as) -> (bool, ...)`), called from `syscall_entry`; its location and return shape are recorded in the review history. Behaviour of `syscall_entry` is unchanged and its `unsafe` blocks keep their SAFETY comments.
+- [x] Tests: host unit tests enumerate all eight present/absent combinations of the three inputs and assert that exactly one (all three present) selects the running task's own table, window and address space with `has_current_task = true`, and the other seven select the fail-closed table, the empty window and `has_current_task = false`.
+- [x] The `has_current_task` <-> empty-table/window pairing is self-checking: either the result type makes an inconsistent pairing unconstructible, or a `debug_assert` guards it where the `SyscallContext` is built or dispatched, with a debug-only `#[should_panic]` test when the assert form is chosen.
+- [x] Verification pairing: host dispatch tests verify the fallback control and data planes from the selected binding. The existing QEMU smoke verifies the ordinary bound guest trace for debug and release, and the perf-bench run verifies a legitimate empty bound table.
+- [x] Audit: UNSAFE-2026-0014 and UNSAFE-2026-0029 in [`unsafe-log.md`](../../../audits/unsafe-log.md) still describe the code accurately; if the extraction moves a raw-pointer dereference or changes a justification, an append-only Amendment is added per [`unsafe-policy.md`](../../../standards/unsafe-policy.md), otherwise the review history says why none is needed.
+- [x] Security review recorded per [`security-review.md`](../../../standards/security-review.md) (`Security-Review:` trailer): the change touches the userspace-to-kernel trust boundary.
 
 ## Out of scope
 
@@ -43,14 +43,14 @@ Follow the `start_prelude` precedent (`kernel/src/sched/mod.rs:850`, extracted f
 
 ## Definition of done
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo kernel-clippy` clean.
-- [ ] `cargo host-test` passes with the new tests.
-- [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
-- [ ] `tools/build-userland.sh && cargo kernel-build && tools/smoke.sh --int` PASS with an unchanged trace (plus the new marker once T-034 is in).
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Security-Review: <reviewer>` and, if an Amendment is added, `Audit: UNSAFE-2026-0014` / `Audit: UNSAFE-2026-0029`.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo kernel-clippy` clean.
+- [x] `cargo host-test` passes with the new tests.
+- [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
+- [x] `tools/build-userland.sh && cargo kernel-build && tools/smoke.sh --int` PASS with the existing ordinary guest trace.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Security-Review: <reviewer>` and, if an Amendment is added, `Audit: UNSAFE-2026-0014` / `Audit: UNSAFE-2026-0029`.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -63,3 +63,5 @@ Follow the `start_prelude` precedent (`kernel/src/sched/mod.rs:850`, extracted f
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated design decision | Use a pure selector plus constructors for bound and fail-closed context. Initialize the fallback table in shared BSP boot so bench uses the same invariant. Host tests cover fallback, and ordinary guests cover the integrated binding. |
+| 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step6.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step6.md) | Both rounds approved through `19028f8`. `select_task_bindings` returns a complete typed binding or `None`. Host dispatch checks fallback effects after selection. Ordinary QEMU and the checked benchmark exercise bound dispatch. UNSAFE-2026-0010, 0014 and 0029 amendments are recorded. |

@@ -2,7 +2,7 @@
 
 Tyrne boots through temporary identity translation, migrates the EL1 kernel to shared privileged TTBR1, and activates per-task low TTBR0 roots for execution. This chapter describes that live layout, descriptor/flush contracts, the PMM, AddressSpace objects and trusted loader composition. Physical ownership, complete reclamation, kernel section permissions and hostile fault recovery remain separate work.
 
-> **Last verified against:** 2026-10-13; source da18ed5c2a2d8b3d61f82337a9da021d05d73451; owner [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -78,13 +78,13 @@ Read permission is implicit. nG is cleared for GLOBAL and set otherwise; not eve
 
 ### The `MapperFlush` flush-token discipline
 
-`map` returns `Result<MapperFlush, MmuError>`; `unmap` returns the token and removed frame. `flush(mmu)` invalidates the recorded VA; `ignore()` documents deferral for a later bulk invalidation. `#[must_use]` plus the denied unused-result lint catches accidental unused values, but explicit discarding can bypass it. Review still verifies the right MMU/root, invalidation ordering and the correctness of any ignored token.
+`map` returns a [`MapperFlush`](../glossary.md#mapperflush) on success. A successful `unmap` returns the token and removed frame. A root-bound token holds the changed VA and live target root. `flush(mmu, target)` uses the shared ASID 0 to invalidate the VA on the current core when roots match. It returns a pending token for a root mismatch or a rootless token requiring full invalidation.
 
-The mapper allocates intermediate tables through a kernel `FrameProvider`, returns typed failures and keeps existing roots/intermediate tables after leaf unmap. It is neither a heap allocator nor complete AS destruction. [T-040](../analysis/tasks/phase-b2/T-040-mapperflush-asid-discriminant.md) separately owns flush-token AS identity.
+The capability wrappers keep the target live and discharge the token before returning. If the HAL returns a token for another root or requires full invalidation after committing a mutation, the wrapper fully invalidates the local TLB. Returning a map error at that point would allow a caller to recycle a frame that is already mapped. See [ADR-0009](../decisions/0009-mmu-trait.md#revision-notes).
 
-### Why two methods (`flush` and `ignore`) instead of just `flush`?
+A bulk operation can use `ignore()` for each token and perform a single full invalidation before relying on changed mappings or releasing frames. Review still checks the MMU instance, token lifetime, and bulk ordering. Keep tokens within the current lifetime of their root. Phase C C1 gates secondary startup on exclusive mutation of each address space. C5 owns cross-core invalidation, completion and safety of in-flight copy backing.
 
-Leaf-by-leaf immediate invalidation is simple; a loader rollback/bulk operation can instead remove several mappings and perform one full invalidation. `ignore()` makes that choice visible, not automatically correct. It does not disable a future invalidation obligation or prove stale translations are inaccessible.
+The mapper allocates intermediate tables through a kernel `FrameProvider`, returns typed failures and keeps existing roots and intermediate tables after leaf unmap. [ADR-0047](../decisions/0047-frame-provider-ownership-contract.md) assigns initialized backing and frame ownership to the provider contract. PMM setup requires exclusive ownership of the unreserved direct-mapped RAM, and reclamation requires all uses and invalidations to complete.
 
 ### Boot-time MMU activation sequence
 
@@ -131,7 +131,7 @@ Both kernel and non-SVC EL0 synchronous faults reach panic-class handling. No de
 
 ## Invariants
 
-- Bootstrap table reservations are aligned and zeroed before activation; kernel PC/SP/VBAR are high before freeing low translation.
+- Bootstrap table reservations are aligned and zeroed before activation. Kernel PC, SP and VBAR are high before disabling TTBR0 walks and clearing stale translations. The low bootstrap root remains reserved for later EL1 use.
 - Trusted USER mappings are separate from privileged TTBR1; current activation flushes ASID-0 translations before task execution.
 - PMM allocation excludes configured reservations and zeroes returned frames under its current single-core ownership contract.
 - AS creation checks authority/depth/capacity before root allocation; map/unmap's narrower current enforcement is explicit.

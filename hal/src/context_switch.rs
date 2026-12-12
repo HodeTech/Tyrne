@@ -7,6 +7,8 @@
 //!
 //! [ADR-0020]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0020-cpu-trait-v2-context-switch.md
 
+use crate::mmu::VirtAddr;
+
 /// Context-switch extension for BSPs that support cooperative task switching.
 ///
 /// Separate from [`Cpu`][crate::Cpu] to preserve `Cpu`'s object-safety.
@@ -103,10 +105,9 @@ pub trait ContextSwitch: Send + Sync {
     ///   stack region valid for the task's entire lifetime; it becomes the
     ///   task's `SP_EL1`. **Size contract (stronger than
     ///   [`init_context`][Self::init_context]'s cooperative ≥ 512 bytes):**
-    ///   every EL0→EL1 trap (`+0x400`) lands on this stack and pushes the full
-    ///   ~272-byte syscall/exception trap frame *plus* the kernel handler call
-    ///   tree, so the region must accommodate that trap-time worst case — not
-    ///   merely the cooperative-switch frame.
+    ///   every EL0→EL1 trap lands on this stack. Its region must accommodate
+    ///   the BSP's complete exception state and deepest handler call path.
+    ///   The QEMU BSP uses 800 bytes for SVC state under ADR-0048.
     /// - `user_entry` must be a valid, EL0-executable userspace VA, and
     ///   `user_sp` a valid, 16-byte-aligned userspace stack top, **both mapped
     ///   and EL0-reachable in the task's address space before it is first
@@ -122,8 +123,8 @@ pub trait ContextSwitch: Send + Sync {
     unsafe fn init_user_context(
         &self,
         ctx: &mut Self::TaskContext,
-        user_entry: usize,
-        user_sp: usize,
-        kernel_stack_top: *mut u8,
+        user_entry: VirtAddr,
+        user_sp: VirtAddr,
+        kernel_stack_top: VirtAddr,
     );
 }

@@ -15,9 +15,9 @@ use core::fmt;
 ///
 /// # Contract
 ///
-/// - **Synchronous.** Calls do not return until the implementation has handed
-///   the bytes off to its transport (for a `UART`, that typically means the
-///   `FIFO` has accepted them; it does not mean the pins have cleared).
+/// - **Synchronous and bounded.** Callers do not wait for asynchronous
+///   completion. Each byte is submitted to the transport or dropped before the
+///   call returns. FIFO acceptance does not mean data has left the UART pins.
 /// - **Infallible.** A console that cannot write silently drops bytes. The
 ///   goal is best-effort communication, not reliable transport; any failure
 ///   mode a caller could do something useful with belongs to a different
@@ -36,6 +36,29 @@ pub trait Console: Send + Sync {
     ///
     /// Best-effort; see the trait-level contract for the failure model.
     fn write_bytes(&self, bytes: &[u8]);
+}
+
+/// Submit bytes in order to a nonblocking sink with a shared retry budget.
+///
+/// `try_write(byte)` returns `true` if it accepted the byte and `false` if the
+/// sink was full and did not accept it. Each full observation consumes one
+/// unit of `full_budget`. Exhaustion drops the unwritten suffix. A zero budget
+/// permits attempts while the sink is ready but stops at the first failure.
+/// The callback must itself return in finite time.
+pub fn write_with_retry_budget(
+    bytes: &[u8],
+    mut full_budget: usize,
+    mut try_write: impl FnMut(u8) -> bool,
+) {
+    for &byte in bytes {
+        while !try_write(byte) {
+            full_budget = full_budget.saturating_sub(1);
+            if full_budget == 0 {
+                return;
+            }
+            core::hint::spin_loop();
+        }
+    }
 }
 
 /// Adapter that implements [`core::fmt::Write`] on top of any [`Console`].
@@ -62,5 +85,36 @@ impl fmt::Write for FmtWriter<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         self.0.write_bytes(s.as_bytes());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_with_retry_budget;
+
+    #[test]
+    fn ready_sink_receives_the_entire_slice_in_order() {
+        let mut received = [0; 3];
+        let mut len = 0;
+        write_with_retry_budget(b"abc", 0, |byte| {
+            received[len] = byte;
+            len += 1;
+            true
+        });
+        assert_eq!(received, *b"abc");
+        assert_eq!(len, 3);
+    }
+
+    #[test]
+    fn full_budget_is_shared_across_bytes() {
+        let mut offers = [0; 4];
+        let mut len = 0;
+        write_with_retry_budget(b"abc", 3, |byte| {
+            offers[len] = byte;
+            len += 1;
+            len == 2
+        });
+        assert_eq!(offers, *b"aabb");
+        assert_eq!(len, 4);
     }
 }

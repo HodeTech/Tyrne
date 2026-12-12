@@ -15,32 +15,25 @@
 //! - UNSAFE-2026-0025 — per-call `Mmu::map` / `Mmu::unmap` page-table entry
 //!   writes; lands with the body of those methods (Stage 4).
 //! - UNSAFE-2026-0028 — `QemuVirtAddressSpace::from_existing_root` wraps the
-//!   already-live, populated bootstrap L0 root without zero-fill (distinct
-//!   from `create_address_space`'s zero-filled-root contract).
+//!   retained bootstrap L0 root and preserves its populated descriptors.
 //!
 //! [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
 //! [UNSAFE-2026-0023]: https://github.com/HodeTech/Tyrne/blob/main/docs/audits/unsafe-log.md
 //! [UNSAFE-2026-0024]: https://github.com/HodeTech/Tyrne/blob/main/docs/audits/unsafe-log.md
 
-// `QemuVirtMmu` and its `Mmu` impl are the post-bootstrap address-
-// space-management surface (per ADR-0027 §Decision outcome (c)). The
-// v1 cooperative demo does not call `Mmu::map` / `Mmu::unmap`
-// post-bootstrap — bootstrap covers everything v1 needs — so the
-// impl + helpers are infrastructure for the first B3+ task that
-// introduces a post-bootstrap mapping caller (e.g., a real PMM-driven
-// kernel-stack remap or the future userspace bring-up). They are
-// `pub` so future BSP / kernel callers can use them; the
-// `dead_code` allow disappears when that first caller lands.
+// The loader uses this post-bootstrap mapper for task address spaces.
+// Production boot uses only a subset of the supported HAL operations.
 #![allow(
     dead_code,
-    reason = "QemuVirtMmu post-bootstrap surface; first caller is a future B3+ task (no v1 demo caller per ADR-0027 §Out of scope)"
+    reason = "the BSP exposes HAL operations beyond the ordinary boot workload"
 )]
 
 use core::arch::asm;
 
 use tyrne_hal::mmu::vmsav8::{
-    descriptor_bits_to_flags, flags_to_descriptor_bits, page_descriptor, table_descriptor,
-    PAGE_OA_MASK_L3, TABLE_NLA_MASK, TCR_EL1_EPD0_BIT,
+    descriptor_bits_to_flags, flags_to_descriptor_bits, output_address_fits, page_descriptor,
+    table_descriptor, tlbi_vae1_operand, ttbr0_contains, PAGE_OA_MASK_L3, TABLE_NLA_MASK,
+    TCR_EL1_EPD0_BIT,
 };
 use tyrne_hal::{
     phys_to_kernel_va, FrameProvider, MapperFlush, MappingFlags, Mmu, MmuError, PhysAddr,
@@ -66,11 +59,9 @@ const DESC_AF_BIT: u64 = 1 << 10;
 
 /// Address-space representation for [`QemuVirtMmu`].
 ///
-/// Carries the root translation-table frame (the L0 table that
-/// [`Mmu::activate`] writes into `TTBR0_EL1`). v1 has a single
-/// kernel-half address space populated at boot by `mmu_bootstrap`;
-/// post-MMU code that wants additional address spaces will allocate
-/// a fresh root frame, build the layout, then call `activate`.
+/// Carries the L0 frame used by [`Mmu::activate`] for `TTBR0_EL1`.
+/// Task address spaces use fresh roots from the loader. The high-half
+/// kernel mappings live separately in the shared `TTBR1_EL1` regime.
 #[derive(Copy, Clone, Debug)]
 pub struct QemuVirtAddressSpace {
     root: PhysFrame,
@@ -87,41 +78,39 @@ impl QemuVirtAddressSpace {
         self.root
     }
 
-    /// Construct a `QemuVirtAddressSpace` naming an already-live root
-    /// translation table.
+    /// Construct a `QemuVirtAddressSpace` naming a populated root with
+    /// live backing.
     ///
     /// Companion to [`Mmu::create_address_space`] for the bootstrap
     /// case (per [ADR-0028 §Simulation row 0][adr-0028]). `mmu_bootstrap`
     /// activates the L0/L1/L2 frames via `MSR TTBR0_EL1` before any
-    /// `AddressSpace<QemuVirtMmu>` value exists at the kernel layer;
-    /// this constructor lets `kernel_entry` wrap the already-live root
-    /// without going through the unsafe `create_address_space` trait
-    /// method (whose contract requires a *zero-filled* root — true for
-    /// post-PMM-alloc frames, false for the live bootstrap root).
+    /// `AddressSpace<QemuVirtMmu>` value exists at the kernel layer.
+    /// After retiring that regime, `kernel_main_high` uses this
+    /// constructor to preserve the populated bootstrap descriptors.
     ///
     /// # Safety
     ///
     /// The caller must guarantee that `root` is a valid, **populated**
     /// `VMSAv8` L0 translation table — i.e., a 4 KiB frame whose
     /// 512 × 8-byte entries are correctly-encoded `VMSAv8` table /
-    /// block / page descriptors, with at least the kernel-half
-    /// mappings populated. (The root need **not** be the *currently-installed*
-    /// `TTBR0`/`TTBR1` value — the wrap only stores the `PhysFrame` for later
-    /// `map`/`unmap`/`activate` to walk; post-T-022 the bootstrap root is a
-    /// populated-but-uninstalled table, see the caller note below.)
+    /// block / page descriptors. The retained bootstrap root still holds
+    /// its boot-created low identity mappings. The wrapper stores its
+    /// `PhysFrame` for later address-space operations and can wrap it
+    /// while it is uninstalled.
     /// Subsequent operations on the resulting
     /// `QemuVirtAddressSpace` (e.g., [`Mmu::map`] / [`Mmu::unmap`])
     /// perform `volatile` reads + writes through this root's descriptor
     /// chain; passing an arbitrary `PhysFrame` would dereference
     /// garbage bytes as descriptors and produce undefined behaviour at
-    /// the page-table walker level.
+    /// the page-table walker level. Keep every reached table page live
+    /// and kernel-owned in the QEMU RAM direct map. Leaves use the
+    /// supported v1 address widths and attributes.
     ///
     /// This contract is **distinct** from [`Mmu::create_address_space`]'s:
-    /// `create_address_space` requires the root to be *zero-filled*
-    /// (and the kernel-half mappings to be populated by the caller
-    /// post-construction); `from_existing_root` requires the root to
-    /// be *already populated and live*. Both are caller-side
-    /// preconditions the type system cannot enforce.
+    /// `create_address_space` requires a zero-filled root from the
+    /// caller. The loader adds task mappings after creating that root.
+    /// `from_existing_root` requires populated, live backing. Both
+    /// contracts rely on the caller to establish the memory invariants.
     ///
     /// v1's only caller is `bsp-qemu-virt/src/main.rs::kernel_main_high`,
     /// which derives `root` from the `__boot_pt_l0` linker symbol — the L0
@@ -141,13 +130,11 @@ impl QemuVirtAddressSpace {
     }
 }
 
-/// `Mmu` impl for QEMU `virt` (`VMSAv8` page-table format, 4 KiB granule,
-/// 48-bit VA, 4-level translation, kernel in `TTBR0_EL1`).
+/// QEMU virt 4 KiB `VMSAv8` mapper with four levels and 48-bit virtual addresses.
 ///
-/// Zero-sized: the per-`Mmu`-instance state is empty because every
-/// method's effect is on a global system-register / TLB resource that
-/// is per-core, not per-instance. v1 instantiates this once in
-/// `kernel_entry`; future multi-CPU work may need per-core instances.
+/// `kernel_main_high` constructs this stateless driver. Its operations
+/// use caller-supplied table backing and core-local MMU state.
+/// Task roots use TTBR0, while TTBR1 supplies the shared kernel half.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct QemuVirtMmu;
 
@@ -159,7 +146,13 @@ impl QemuVirtMmu {
     }
 }
 
-impl Mmu for QemuVirtMmu {
+/// Uses the live root and its hardware-format leaves to identify mappings.
+// SAFETY: map commits the leaf last, unmap returns the frame read from the
+// removed leaf, and translate decodes only the actual present leaf. Tokens
+// retain the live root and VA. Local TLBI completes with DSB and ISB. An
+// alignment check cannot verify any of those effects.
+// Audit: UNSAFE-2026-0025 + UNSAFE-2026-0024.
+unsafe impl Mmu for QemuVirtMmu {
     type AddressSpace = QemuVirtAddressSpace;
 
     /// # Safety
@@ -167,9 +160,9 @@ impl Mmu for QemuVirtMmu {
     /// Inherits the [`Mmu::create_address_space`] trait-declaration
     /// contract: `root` must be a [`PAGE_SIZE`]-sized physical frame that
     /// is exclusively owned by the caller for the lifetime of the
-    /// resulting address space, and zero-initialised. (For the *already-
-    /// live* bootstrap root, use [`QemuVirtAddressSpace::from_existing_root`]
-    /// instead — its contract is the inverse: a populated, non-zero root.)
+    /// resulting address space, zero-initialised and backed by directly
+    /// mapped QEMU RAM. [`QemuVirtAddressSpace::from_existing_root`]
+    /// preserves the populated bootstrap root and has its own contract.
     unsafe fn create_address_space(&self, root: PhysFrame) -> QemuVirtAddressSpace {
         // SAFETY: this body performs NO unsafe operation — it stores the
         // `PhysFrame` value (an aligned address) without dereferencing it.
@@ -190,8 +183,8 @@ impl Mmu for QemuVirtMmu {
     }
 
     fn activate(&self, as_: &Self::AddressSpace) {
-        // Build the TTBR0_EL1 value: ASID (bits 63:48) = 0 (v1 uses a
-        // single global address space) + base address (bits 47:0). The
+        // Build the TTBR0_EL1 value: ASID (bits 63:48) = 0 (shared
+        // by all v1 roots) + base address (bits 47:0). The
         // root frame's base PA is already 4 KiB-aligned by the
         // PhysFrame invariant, so no masking is required.
         let ttbr0 = as_.root.as_usize() as u64;
@@ -207,7 +200,7 @@ impl Mmu for QemuVirtMmu {
         // **clear `TCR_EL1.EPD0`** (re-enable `TTBR0_EL1` translation-table
         // walks) + `ISB` (the TTBR0/TCR writes now staged) + `DSB ISHST`
         // (ensure any prior page-table descriptor stores are globally
-        // observable inner-shareable before the TLBI broadcast — see
+        // observable inner-shareable before the local TLBI — see
         // 2026-05-09 review-round Finding 4 / ADR-0027 §"Why DSB ISH"
         // forward-compat) + `TLBI VMALLE1` + `DSB ISH` (drain invalidate
         // completion) + `ISB` (drain pipeline so the next instruction-fetch
@@ -255,6 +248,9 @@ impl Mmu for QemuVirtMmu {
         if !va.0.is_multiple_of(PAGE_SIZE) {
             return Err(MmuError::MisalignedAddress);
         }
+        if !ttbr0_contains(va) || !output_address_fits(pa.addr()) {
+            return Err(MmuError::AddressOutOfRange);
+        }
 
         // Reject unrepresentable flag combinations up-front instead of
         // letting `flags_to_descriptor_bits` silently coerce them.
@@ -293,7 +289,7 @@ impl Mmu for QemuVirtMmu {
         unsafe {
             walk_and_install_leaf(as_.root, va, pa, flags, frames, /* unmap */ false)
         }
-        .map(|_| MapperFlush::new(va))
+        .map(|_| MapperFlush::new(va, as_.root))
     }
 
     fn unmap(
@@ -303,6 +299,9 @@ impl Mmu for QemuVirtMmu {
     ) -> Result<(MapperFlush, PhysFrame), MmuError> {
         if !va.0.is_multiple_of(PAGE_SIZE) {
             return Err(MmuError::MisalignedAddress);
+        }
+        if !ttbr0_contains(va) {
+            return Err(MmuError::AddressOutOfRange);
         }
         // SAFETY: same argument as `map`, but on the unmap path: walk
         // to the L3 leaf, capture the frame the descriptor pointed at,
@@ -325,7 +324,7 @@ impl Mmu for QemuVirtMmu {
                 /* unmap */ true,
             )
         }?;
-        Ok((MapperFlush::new(va), pa))
+        Ok((MapperFlush::new(va, as_.root), pa))
     }
 
     fn translate(
@@ -333,6 +332,9 @@ impl Mmu for QemuVirtMmu {
         as_: &Self::AddressSpace,
         va: VirtAddr,
     ) -> Result<(PhysFrame, MappingFlags), MmuError> {
+        if !ttbr0_contains(va) {
+            return Err(MmuError::AddressOutOfRange);
+        }
         let l0_idx = va_index(va, VA_L0_SHIFT);
         let l1_idx = va_index(va, VA_L1_SHIFT);
         let l2_idx = va_index(va, VA_L2_SHIFT);
@@ -362,7 +364,7 @@ impl Mmu for QemuVirtMmu {
         };
 
         // Read the L3 leaf descriptor through the high-half direct map.
-        let l3_ptr = phys_to_kernel_va(l3_table.as_usize()) as *const u64;
+        let l3_ptr = phys_to_kernel_va(l3_table.addr()).0 as *const u64;
         // SAFETY: `l3_table` is a 4 KiB frame; `l3_idx < ENTRIES_PER_TABLE`;
         // read-only, in-bounds, through the high-half direct map. Audit:
         // UNSAFE-2026-0025.
@@ -393,27 +395,18 @@ impl Mmu for QemuVirtMmu {
     }
 
     fn invalidate_tlb_address(&self, va: VirtAddr) {
-        // ARM ARM §D11.2.4: TLBI VAE1 takes a register operand whose
-        // top 16 bits are the ASID and bottom 48 bits are the VA >>
-        // PAGE_SHIFT (12). v1 uses ASID=0 globally, so the top 16
-        // bits stay 0; the encoded operand is `(va >> 12) & 0x0000_FFFF_FFFF_FFFF`.
-        let arg = ((va.0 as u64) >> 12) & 0x0000_FFFF_FFFF_FFFF;
+        // The existing VAE1 operand encodes the page number and ASID 0.
+        // Tokens verify the live root before calling this local primitive.
+        let arg = tlbi_vae1_operand(va);
 
         // SAFETY: TLBI VAE1 invalidates a per-VA TLB entry. The
         // operand encoding is per ARM ARM §D11.2.4. Sequence (per
         // ARM ARM canonical pattern + Linux `arch/arm64/include/asm/
         // tlbflush.h`):
-        //   - DSB ISHST  ensures any preceding page-table descriptor
-        //                store is globally observable inner-shareable
-        //                BEFORE the TLBI broadcast. Without this, on
-        //                SMP a peer core could receive the TLBI, walk
-        //                the still-stale descriptor on a TLB miss,
-        //                and re-cache it. (2026-05-09 review-round
-        //                Finding 4 / ADR-0027 §"Why DSB ISH"
-        //                forward-compat.)
+        //   - DSB ISHST  makes preceding descriptor stores visible before
+        //                the local invalidation.
         //   - TLBI VAE1  per-VA invalidate.
-        //   - DSB ISH    ensures the invalidate completes within the
-        //                inner-shareable domain.
+        //   - DSB ISH    waits for the local invalidation to complete.
         //   - ISB        drains the pipeline so a subsequent
         //                instruction-fetch sees the post-invalidate
         //                state.
@@ -434,12 +427,9 @@ impl Mmu for QemuVirtMmu {
     }
 
     fn invalidate_tlb_all(&self) {
-        // SAFETY: TLBI VMALLE1 invalidates every stage-1 EL1 TLB
-        // entry on the current core (and within the inner-shareable
-        // domain after the DSB ISH). DSB ISHST before TLBI ensures
-        // prior descriptor stores are globally observable BEFORE the
-        // broadcast; DSB ISH + ISB after sequence as above per ARM
-        // ARM canonical pattern. (2026-05-09 review-round Finding 4.)
+        // SAFETY: TLBI VMALLE1 invalidates stage-1 EL1 translations on
+        // the current core. DSB ISHST orders preceding descriptor stores
+        // before it. DSB ISH and ISB complete and synchronize the sequence.
         // Audit: UNSAFE-2026-0024.
         unsafe {
             asm!(
@@ -459,7 +449,10 @@ impl Mmu for QemuVirtMmu {
 /// walks an existing path and never allocates intermediate frames.
 struct NullFrameProvider;
 
-impl FrameProvider for NullFrameProvider {
+/// This provider transfers no frames.
+// SAFETY: alloc_frame always returns None. Non-allocating walks cannot
+// accidentally consume an intermediate frame. Audit: UNSAFE-2026-0025.
+unsafe impl FrameProvider for NullFrameProvider {
     fn alloc_frame(&mut self) -> Option<PhysFrame> {
         None
     }
@@ -522,7 +515,7 @@ unsafe fn walk_and_install_leaf(
     // L3 leaf write or clear. The page-table frame is reached through the
     // high-half direct map (ADR-0033 / T-022) — `phys_to_kernel_va(pa)` — not
     // identity, since the kernel runs high post-migration.
-    let l3_ptr = phys_to_kernel_va(l3_table.as_usize()) as *mut u64;
+    let l3_ptr = phys_to_kernel_va(l3_table.addr()).0 as *mut u64;
 
     // SAFETY: `l3_table` is a 4 KiB frame; `l3_idx < 512`; the offset
     // stays within the frame. Volatile access prevents the compiler
@@ -535,17 +528,19 @@ unsafe fn walk_and_install_leaf(
         // SAFETY: `leaf_slot` is in-bounds; the read returns the
         // current descriptor. Audit: UNSAFE-2026-0025.
         let existing = unsafe { core::ptr::read_volatile(leaf_slot) };
-        if (existing & DESC_VALID_BIT) == 0 {
+        if (existing & (DESC_VALID_BIT | DESC_TABLE_OR_PAGE_BIT))
+            != (DESC_VALID_BIT | DESC_TABLE_OR_PAGE_BIT)
+        {
             return Err(MmuError::NotMapped);
         }
         let leaf_pa = existing & PAGE_OA_MASK_L3;
+        let leaf_frame = PhysFrame::from_aligned(PhysAddr(leaf_pa as usize))
+            .ok_or(MmuError::MisalignedAddress)?;
         // SAFETY: clearing the descriptor invalidates it (bit 0 = 0);
         // a subsequent translation walk through this VA will fault.
         // The caller is responsible for the per-VA TLB invalidate
         // via the returned `MapperFlush`. Audit: UNSAFE-2026-0025.
         unsafe { core::ptr::write_volatile(leaf_slot, 0) };
-        let leaf_frame = PhysFrame::from_aligned(PhysAddr(leaf_pa as usize))
-            .ok_or(MmuError::MisalignedAddress)?;
         Ok(leaf_frame)
     } else {
         // SAFETY: `leaf_slot` is in-bounds; the read returns the
@@ -569,14 +564,16 @@ unsafe fn walk_and_install_leaf(
 /// that frame. Otherwise:
 ///   - if `unmap`: return `MmuError::NotMapped` (no point traversing
 ///     into an empty branch);
-///   - else: allocate a fresh frame from `frames`, zero it, install a
+///   - else: obtain a fresh zeroed frame from `frames`, install a
 ///     table descriptor at `parent_table[idx]`, and return the new
 ///     frame.
 ///
 /// # Safety
 ///
 /// `parent_table` must be a valid table frame and `idx` must be less
-/// than [`ENTRIES_PER_TABLE`]. Audit: UNSAFE-2026-0025.
+/// than [`ENTRIES_PER_TABLE`]. Any frame returned by `frames` must
+/// satisfy the [`FrameProvider`] contract and be accessible via the
+/// kernel direct map. Audit: UNSAFE-2026-0025.
 unsafe fn walk_or_alloc_table(
     parent_table: PhysFrame,
     idx: usize,
@@ -587,7 +584,7 @@ unsafe fn walk_or_alloc_table(
 
     // Reached through the high-half direct map (ADR-0033 / T-022), not
     // identity — the kernel runs high post-migration.
-    let parent_ptr = phys_to_kernel_va(parent_table.as_usize()) as *mut u64;
+    let parent_ptr = phys_to_kernel_va(parent_table.addr()).0 as *mut u64;
     // SAFETY: `parent_table` is a 4 KiB frame; `idx < 512`. Audit:
     // UNSAFE-2026-0025.
     let slot_ptr = unsafe { parent_ptr.add(idx) };
@@ -627,12 +624,12 @@ unsafe fn walk_or_alloc_table(
     // Allocate a fresh table.
     let new_table = frames.alloc_frame().ok_or(MmuError::OutOfFrames)?;
 
-    // SAFETY: caller's `FrameProvider` contract guarantees the frame
-    // is zero-initialised when we receive it; we install the table
-    // descriptor pointing at it via the host-tested `table_descriptor`
-    // encoder from `tyrne_hal::mmu::vmsav8`. Audit: UNSAFE-2026-0025.
     let descriptor = table_descriptor(new_table.as_usize() as u64);
-    // SAFETY: in-bounds write. Audit: UNSAFE-2026-0025.
+    // SAFETY: slot_ptr is an in-bounds parent descriptor slot. The
+    // unsafe FrameProvider implementation transfers this initialized,
+    // aligned, exclusive page to the address space. Scanning it for
+    // zeros first would already require these guarantees.
+    // Audit: UNSAFE-2026-0025.
     unsafe { core::ptr::write_volatile(slot_ptr, descriptor) };
 
     Ok(new_table)

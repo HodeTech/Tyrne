@@ -169,9 +169,8 @@ These gate Milestone E1: a driver's `MemoryRegionCap` for its device's MMIO is b
   - **Location:** `kernel/src/mm/address_space.rs:408-441` (`resolve_address_space_cap` doc + body).
   - **Action:** Add an entry to the security model document's Open Questions recording that `AddressSpaceCap` authority is currently kind-gated rather than rights-gated, and that this must close before `cap_map`/`cap_unmap` become syscall-reachable — at which point a holder of any narrowed/derived AS cap (e.g. one meant only to `activate`) could `unmap` arbitrary pages in that AS. Companion documentation fix to the finding directly above; do not merge one without the other.
 
-- ⚪ **LOW** — `cap_map`/`cap_unmap` discharge `MapperFlush` tokens without documenting reliance on `activate`'s full-TLB-flush as the compensating control for non-active address spaces.
-  - **Location:** `kernel/src/mm/address_space.rs:741-744` (`cap_map`'s `token.flush(mmu)`) and `:785-788` (`cap_unmap`'s `token.flush(mmu)`); cross-referenced against `hal/src/mmu/mod.rs:376-386`.
-  - **Action:** Add a short doc note at `cap_map`/`cap_unmap` cross-referencing `hal::MapperFlush`'s future-soundness-cliff paragraph, stating explicitly that correctness for non-active-AS mutation currently depends on `Mmu::activate`'s unconditional full flush — so a future change to `activate`'s flush policy (e.g. when ASIDs land) must revisit both call sites in lockstep.
+- ⚪ **LOW** — Revisit mapping invalidation when activation or ASID assignment changes. [T-040](../../analysis/tasks/phase-b2/T-040-mapperflush-asid-discriminant.md) binds each token to its live root. V1 uses local invalidation with ASID 0 across all roots. Activation sweeps the local TLB when it switches roots under that shared ASID. The [Phase C shootdown decision](phase-c.md#adr-c5-tlb-shootdown) must account for token lifetime, inactive address spaces and completion before frame reuse.
+
 
 ### Epic 2 — Object lifecycle & reclaim
 

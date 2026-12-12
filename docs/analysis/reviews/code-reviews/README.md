@@ -63,6 +63,18 @@ The ADR-0040 approval follow-up in this index is explicitly an independent appro
 | 2026-10-13 | T-054 stable planned ADR identities; both fresh paired rounds Approve, one unique R1 Low fixed and verified, zero new R2 or unresolved findings | [2026-10-13-t054-planned-adr-identities.md](2026-10-13-t054-planned-adr-identities.md) |
 | 2026-10-13 | T-047 roadmap live/archive/B6/Phase-C reconciliation — both fresh paired rounds; zero source findings | [2026-10-13-t047-roadmap-state-reconciliation.md](2026-10-13-t047-roadmap-state-reconciliation.md) |
 | 2026-10-13 | T-056 Step 11 bounded parser; both fresh rounds and explicitly attributed replacement R2 fix verification Approve at830de9d; all verified findings closed, full task/CI/hosted delivery pending | [2026-10-13-t056-parser.md](2026-10-13-t056-parser.md) |
+| 2026-12-12 | B.2 Step 1: T-038, T-041, T-042 and T-044; independent review and committed corrections | [2026-12-12-phase-b2-step1.md](2026-12-12-phase-b2-step1.md) |
+| 2026-12-12 | B.2 Step 2: T-039 and T-043, console bounds and user-copy hardening | [2026-12-12-phase-b2-step2.md](2026-12-12-phase-b2-step2.md) |
+| 2026-12-12 | B.2 Step 3: T-040, translation root identity for flush tokens | [2026-12-12-phase-b2-step3.md](2026-12-12-phase-b2-step3.md) |
+| 2026-12-12 | B.2 Step 4: typed addresses, boot link guards and trap-frame layout | [2026-12-12-phase-b2-step4.md](2026-12-12-phase-b2-step4.md) |
+| 2026-12-12 | B.2 Step 5: T-058 capability arena rebase | [2026-12-12-phase-b2-step5.md](2026-12-12-phase-b2-step5.md) |
+| 2026-12-12 | B.2 Step 7 — copy walk, shared HAL operations and memory contracts | [2026-12-12-phase-b2-step7.md](2026-12-12-phase-b2-step7.md) |
+| 2026-12-12 | B.2 Step 8 — userspace API and console feature | [2026-12-12-phase-b2-step8.md](2026-12-12-phase-b2-step8.md) |
+| 2026-12-12 | B.2 Step 9 — EL0 checks and measured console probe reuse | [2026-12-12-phase-b2-step9.md](2026-12-12-phase-b2-step9.md) |
+| 2026-12-12 | B.2 Step 10 — kernel regressions and source documentation | [2026-12-12-phase-b2-step10.md](2026-12-12-phase-b2-step10.md) |
+| 2026-12-12 | B.2 Step 11 — Phase C readiness and v1 BSP annotations | [2026-12-12-phase-b2-step11.md](2026-12-12-phase-b2-step11.md) |
+| 2026-12-12 | B.2 Step 12 — integration and synchronous FP/SIMD repair | [2026-12-12-phase-b2-step12.md](2026-12-12-phase-b2-step12.md) |
+| 2026-12-12 | B.2 Step 6: capability resolution, syscall status and binding checks | [2026-12-12-phase-b2-step6.md](2026-12-12-phase-b2-step6.md) |
 
 ## Companion plans
 

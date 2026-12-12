@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fast synthetic harness metadata/report/failure controls, without a guest."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -16,13 +17,22 @@ class HarnessTests(unittest.TestCase):
         (self.root / "tools").mkdir()
         (self.root / "bin").mkdir()
         (self.root / "docs/analysis/reports").mkdir(parents=True)
-        elf = self.root / "target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt"
-        elf.parent.mkdir(parents=True)
-        elf.write_text("synthetic fixture, never executed")
+        target = self.root / "fixture target"
+        for profile in ("debug", "release"):
+            elf = target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt"
+            elf.parent.mkdir(parents=True)
+            elf.write_text(f"synthetic {profile} fixture, never executed")
         shutil.copy2(Path(__file__).with_name("perf-harness.sh"), self.root / "tools/perf-harness.sh")
         scripts = {
             "tools/run-qemu.sh": '''#!/usr/bin/env bash
 set -euo pipefail
+profile=debug
+if [[ "${1:-}" == --release ]]; then
+    profile=release
+    shift
+fi
+input="$PERF_FIXTURE_TARGET/aarch64-unknown-none/$profile/tyrne-bsp-qemu-virt"
+[[ "$#" -eq 1 && "$1" != "$input" && "$(cat "$1")" == "synthetic $profile fixture, never executed" ]]
 count=0
 [[ ! -f "$PERF_COUNTER" ]] || count=$(cat "$PERF_COUNTER")
 count=$((count + 1))
@@ -30,8 +40,15 @@ echo "$count" > "$PERF_COUNTER"
 case "$PERF_SAMPLES" in
  zero) exit 1 ;;
  partial) [[ "$count" -ne 1 ]] || exit 1 ;;
+ replace) printf 'replacement ELF' > "$input" ;;
+esac
+case "$PERF_GREETING" in
+ on) printf 'hello from userspace\r\n' ;;
+ mixed) if [[ "$count" -eq 1 ]]; then echo 'hello from userspace'; fi ;;
+ double) printf 'hello from userspace\nhello from userspace\n' ;;
 esac
 echo "tyrne: boot-to-end elapsed = $((count * 1000000)) ns"
+if [[ "$PERF_GREETING" == late ]]; then echo 'hello from userspace'; fi
 ''',
             "bin/qemu-system-aarch64": "#!/usr/bin/env bash\necho 'QEMU fixture version'\n",
             "bin/rustc": "#!/usr/bin/env bash\necho 'rustc fixture compiler'\n",
@@ -52,12 +69,14 @@ esac
             path.write_text(source)
             path.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.root / "bin") + os.pathsep + os.environ["PATH"],
+                        CARGO_TARGET_DIR=target.name, PERF_FIXTURE_TARGET=str(target),
                         PERF_COUNTER=str(self.root / "counter"), PERF_STATE="clean", PERF_SAMPLES="all",
+                        PERF_GREETING="off",
                         PERF_PRIVATE_PATH=str(self.root / "private checkout"))
 
-    def run_harness(self, iterations=3):
+    def run_harness(self, iterations=3, *args):
         return subprocess.run(["/bin/bash", str(self.root / "tools/perf-harness.sh"),
-                               f"--iterations={iterations}", "--report=fixture"], env=self.env,
+                               f"--iterations={iterations}", "--report=fixture", *args], env=self.env,
                               text=True, capture_output=True, timeout=15)
 
     def report(self):
@@ -129,6 +148,49 @@ esac
         report = self.report().read_text()
         self.assertIn("| Iterations valid | 2 |", report)
         self.assertIn("| Iterations failed | 1 |", report)
+
+    def test_release_boots_the_selected_target_elf(self):
+        run = self.run_harness(1, "--release")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("/release/tyrne-bsp-qemu-virt", self.report().read_text())
+
+    def test_console_series_and_absolute_elf_identity(self):
+        self.env["CARGO_TARGET_DIR"] = self.env["PERF_FIXTURE_TARGET"]
+        self.env["PERF_GREETING"] = "on"
+        elf_path = "aarch64-unknown-none/debug/tyrne-bsp-qemu-virt"
+        digest = hashlib.sha256((Path(self.env["CARGO_TARGET_DIR"]) / elf_path).read_bytes()).hexdigest()
+        run = self.run_harness(2, "--debug-console")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = self.report().read_text()
+        self.assertIn("| Debug-console workload | greeting present |", report)
+        self.assertIn(f"| Kernel ELF | `$TARGET_DIR/{elf_path}` |", report)
+        self.assertIn(f"| Kernel ELF SHA-256 | `{digest}` |", report)
+        self.assertNotIn(self.env["CARGO_TARGET_DIR"], report + run.stderr)
+
+    def test_requires_greeting_for_console_series(self):
+        run = self.run_harness(1, "--debug-console")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("unexpected hello greeting count (0)", run.stderr)
+
+    def test_mixed_and_duplicate_greetings_are_rejected(self):
+        for greeting, diagnostic in (("mixed", "console workload changed"),
+                                     ("double", "unexpected hello greeting count (2)"),
+                                     ("late", "hello greeting followed the timing marker")):
+            with self.subTest(greeting=greeting):
+                self.env["PERF_GREETING"] = greeting
+                run = self.run_harness(2)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn(diagnostic, run.stderr)
+
+    def test_replaced_cargo_output_does_not_change_the_measured_snapshot(self):
+        original = Path(self.env["PERF_FIXTURE_TARGET"]) / "aarch64-unknown-none/debug/tyrne-bsp-qemu-virt"
+        digest = hashlib.sha256(original.read_bytes()).hexdigest()
+        self.env["PERF_SAMPLES"] = "replace"
+        run = self.run_harness(2)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(original.read_text(), "replacement ELF")
+        self.assertIn("| Iterations valid | 2 |", self.report().read_text())
+        self.assertIn(f"| Kernel ELF SHA-256 | `{digest}` |", self.report().read_text())
 
     def test_failed_measurement_stays_failed_through_explicit_bash_tee(self):
         self.env["PERF_SAMPLES"] = "zero"

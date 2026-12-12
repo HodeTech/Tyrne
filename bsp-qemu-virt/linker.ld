@@ -33,13 +33,11 @@
  * pre-zeros them before `mmu_bootstrap` / `build_high_half_tables` run.
  */
 
-/* tyrne_hal::KERNEL_HIGH_HALF_OFFSET — kept in sync by a compile-time assert
- * in bsp-qemu-virt/src/main.rs. Forward limit: this offset (and the migration
- * mask in main.rs) bound the direct map to the low 4 GiB of PA; a BSP with
- * > 4 GiB RAM / high peripherals (e.g. Pi 4) needs a different offset. */
-KERNEL_HH_OFFSET       = 0xFFFFFFFF00000000;
-KERNEL_IMAGE_PHYS_BASE = 0x40080000;
-KBASE                  = KERNEL_HH_OFFSET + KERNEL_IMAGE_PHYS_BASE;
+/* build.rs supplies the BSP memory values from src/memory_layout.rs.
+ * Rust checks the link offset against the HAL's direct-map offset. */
+KBASE = KERNEL_HH_OFFSET + KERNEL_IMAGE_PHYS_BASE;
+
+OUTPUT_ARCH(aarch64)
 
 /* ELF entry: the LOW physical address of `_start` (MMU is off at reset). */
 ENTRY(_start_phys)
@@ -65,6 +63,11 @@ SECTIONS {
     .data : AT(ADDR(.data) - KERNEL_HH_OFFSET) ALIGN(8) {
         *(.data .data.*)
     }
+
+    .got : AT(ADDR(.got) - KERNEL_HH_OFFSET) {
+        KEEP(*(.got .got.plt))
+    }
+    ASSERT(SIZEOF(.got) == 0, "kernel: .got must be empty (kernel image must be non-PIC)")
 
     .bss : AT(ADDR(.bss) - KERNEL_HH_OFFSET) ALIGN(8) {
         __bss_start = .;
@@ -106,11 +109,51 @@ SECTIONS {
     }
 
     . = ALIGN(16);
+    __stack_bottom = .;
     . = . + 64K;
     __stack_top = .;
 
     /* Low physical address of `_start`, used as the forced-low ELF entry. */
     _start_phys = _start - KERNEL_HH_OFFSET;
+    ASSERT(_start_phys == KERNEL_IMAGE_PHYS_BASE,
+        "kernel: physical entry must match the configured image base")
+    ASSERT(LOADADDR(.text) + (_start - ADDR(.text)) == KERNEL_IMAGE_PHYS_BASE,
+        "kernel: physical load address of entry must match the configured image base")
+    ASSERT(SIZEOF(.rodata) == 0 || LOADADDR(.rodata) == ADDR(.rodata) - KERNEL_HH_OFFSET,
+        "kernel: .rodata load address must match the high-half offset")
+    ASSERT(SIZEOF(.data) == 0 || LOADADDR(.data) == ADDR(.data) - KERNEL_HH_OFFSET,
+        "kernel: .data load address must match the high-half offset")
+    ASSERT(LOADADDR(.bss) == ADDR(.bss) - KERNEL_HH_OFFSET,
+        "kernel: .bss load address must match the high-half offset")
+    ASSERT(KERNEL_IMAGE_PHYS_BASE >= PMM_EXTENT_START,
+        "kernel: image starts below the PMM RAM window")
+    /* The kernel sections must fit in the physical reservation before the stack. */
+    KERNEL_IMAGE_PHYS_LIMIT = __stack_bottom - KERNEL_HH_OFFSET;
+    BOOT_STACK_PHYS_END = __stack_top - KERNEL_HH_OFFSET;
+    ASSERT(KERNEL_IMAGE_PHYS_LIMIT >= KERNEL_IMAGE_PHYS_BASE &&
+        BOOT_STACK_PHYS_END >= KERNEL_IMAGE_PHYS_LIMIT,
+        "kernel: boot stack must follow the reserved image")
+    ASSERT(LOADADDR(.text) == KERNEL_IMAGE_PHYS_BASE &&
+        LOADADDR(.text) <= KERNEL_IMAGE_PHYS_LIMIT &&
+        SIZEOF(.text) <= KERNEL_IMAGE_PHYS_LIMIT - LOADADDR(.text),
+        "kernel: .text must fit in the reserved image before the boot stack")
+    ASSERT(SIZEOF(.rodata) == 0 ||
+        (LOADADDR(.rodata) >= KERNEL_IMAGE_PHYS_BASE &&
+         LOADADDR(.rodata) <= KERNEL_IMAGE_PHYS_LIMIT &&
+         SIZEOF(.rodata) <= KERNEL_IMAGE_PHYS_LIMIT - LOADADDR(.rodata)),
+        "kernel: .rodata must fit in the reserved image before the boot stack")
+    ASSERT(SIZEOF(.data) == 0 ||
+        (LOADADDR(.data) >= KERNEL_IMAGE_PHYS_BASE &&
+         LOADADDR(.data) <= KERNEL_IMAGE_PHYS_LIMIT &&
+         SIZEOF(.data) <= KERNEL_IMAGE_PHYS_LIMIT - LOADADDR(.data)),
+        "kernel: .data must fit in the reserved image before the boot stack")
+    ASSERT(LOADADDR(.bss) >= KERNEL_IMAGE_PHYS_BASE &&
+        LOADADDR(.bss) <= KERNEL_IMAGE_PHYS_LIMIT &&
+        SIZEOF(.bss) <= KERNEL_IMAGE_PHYS_LIMIT - LOADADDR(.bss),
+        "kernel: .bss must fit in the reserved image before the boot stack")
+    ASSERT(BOOT_STACK_PHYS_END <= PMM_EXTENT_END &&
+        ALIGN(BOOT_STACK_PHYS_END, 4096) <= PMM_EXTENT_END,
+        "kernel: image and page-rounded boot stack exceed the PMM RAM window")
 
     /DISCARD/ : {
         *(.comment)

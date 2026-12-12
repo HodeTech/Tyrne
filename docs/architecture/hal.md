@@ -2,7 +2,7 @@
 
 The HAL separates portable kernel mechanisms from privileged CPU and board operations. The kernel calls Rust traits; the QEMU virt Board Support Package (BSP) implements them. This chapter describes the current interfaces, the live EL0 entry mechanism and the limits a new BSP must respect. Userspace drivers are the architectural direction; today's boot console, interrupt controller and timer implementations run in the privileged BSP.
 
-> **Last verified against:** 2026-10-13; source da18ed5c2a2d8b3d61f82337a9da021d05d73451; owner [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -57,7 +57,7 @@ These are implemented interfaces, not provisional Phase-A sketches. Their exact 
 |-----------|----------|
 | `context_switch(current, next)` | Save current callee-saved state and restore an initialized next context while IRQs are masked. The saving call returns when that original task is later resumed. |
 | `init_context(ctx, entry, stack_top)` | Seed a non-returning EL1 entry on a live, aligned stack. |
-| `init_user_context(ctx, user_entry, user_sp, kernel_stack_top)` | Seed first entry to EL0; caller supplies valid user mappings and an adequate live kernel trap stack, and activates the task AS before dispatch. |
+| `init_user_context(ctx, user_entry, user_sp, kernel_stack_top)` | Seed first entry to EL0 from three `VirtAddr` values. The caller supplies valid user mappings and an adequate live kernel trap stack, and activates the task AS before dispatch. |
 
 The QEMU context saves `x19`–`x28`, FP/LR/SP and `d8`–`d15` (lower 64 bits of `v8`–`v15`), as required by the cooperative ABI. This is not full asynchronous FP/SIMD preservation.
 
@@ -67,9 +67,9 @@ The EL0 path is live: [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.
 
 [`Mmu`](../../hal/src/mmu/mod.rs) follows [ADR-0009](../decisions/0009-mmu-trait.md) and [ADR-0027](../decisions/0027-kernel-virtual-memory-layout.md). Its associated `AddressSpace: Send` has eight operations: unsafe `create_address_space(root)`, `address_space_root`, `activate`, `map`, `unmap`, `translate`, `invalidate_tlb_address` and `invalidate_tlb_all`. `map`/`unmap`/`translate` report `MmuError`; there is no shared `HalError`.
 
-`map` accepts a kernel-provided `FrameProvider` for intermediate tables. Thus HAL mapping can request physical frames through a callback; it does not depend on a global heap. The current format is 4 KiB VMSAv8 with lazy intermediate tables; map does not split an existing block mapping. Pure [descriptor encoders](../../hal/src/mmu/vmsav8.rs) implement permission bits and are host-tested.
+`map` accepts a kernel-provided `FrameProvider` for intermediate tables. Each implementation guarantees zeroed, aligned, exclusively owned frames with backing for the life of the allocation under [ADR-0047](../decisions/0047-frame-provider-ownership-contract.md). The unsafe `FrameProvider` implementation establishes that proof for the frame. The unsafe `Mmu` implementation guarantees mapping effects, accurate leaf identity and rights, root association and completed local invalidation. The current format is 4 KiB VMSAv8 with lazy intermediate tables; map does not split an existing block mapping. Pure [descriptor encoders](../../hal/src/mmu/vmsav8.rs) implement permission bits and are host-tested.
 
-`map` returns a `MapperFlush`; `unmap` returns a flush token and the removed frame. Callers explicitly flush the VA or document `ignore()` followed by a batched full invalidation. `#[must_use]` and the workspace lint catch accidental unused returns; explicit discarding can bypass that lint, so this is not a linear type proof. Current activation uses ASID 0 and invalidates translations; no per-ASID or generic cache-maintenance/granule-selection API exists. See [memory management](memory-management.md).
+`map` returns a `MapperFlush`. On success, `unmap` returns the token and removed frame. Callers pass the minting MMU and live target to `flush(mmu, target)`. A matching root invalidates the VA on the current core using ASID 0. A mismatch returns the pending token with no invalidation. Bulk callers explicitly defer with `ignore()` and finish with a full invalidation. Current activation shares ASID 0 across roots and invalidates local translations. See [memory management](memory-management.md).
 
 #### `IrqController`
 

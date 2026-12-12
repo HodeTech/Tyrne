@@ -151,3 +151,13 @@ T-025 lands step 4 (the mechanism + its full host-test proof — provable *witho
 - [phase-b.md §B6 — T-021 carry-forward gates](../roadmap/phases/phase-b.md#t-021-carry-forward-gates-must-close-before-a-real-el0-task-runs) — gate #1 threat + hard ordering precondition.
 - ARM *Architecture Reference Manual*, ARMv8-A — VMSAv8 stage-1 descriptor layout (AP[7:6], UXN/PXN, AttrIdx[4:2], nG) that `descriptor_bits_to_flags` decodes.
 - Linux `arch/arm64` `__arch_copy_from_user` + `access_ok` — prior art for translate-checked user copies; `flush`/exec zeroing rationale.
+
+## Revision notes
+
+### 2026-12-12 — Keep generic user copies on normal memory
+
+[T-043](../analysis/tasks/phase-b2/T-043-user-access-hardening.md) requires `USER` and rejects `DEVICE` with `FaultAddress` for the BSP's supported normal and device encodings, both in the full-range probe and in each copy-phase recheck. The write direction still requires `WRITE`. A zero-length probe succeeds without translation. Rejection during the full-range probe leaves both the source and destination untouched, including when only a later page has the device attribute. The existing single-core and no-interleaving prerequisites still apply.
+
+Generic copies do not implement typed or volatile device access. That interface is part of the [Phase E driver plan](../roadmap/phases/phase-e.md). T-043 verifies both copy directions against ordinary backing memory labeled with device flags in the host fake and retains the top-page boundary checks.
+
+- **2026-12-12 — Make backing and lifetime explicit at copy boundaries (Accepted; [ADR-0047](0047-frame-provider-ownership-contract.md)).** An accurate translation provides the frame identity and flags. The copying caller also guarantees live, initialized backing, compatible borrows, stable mappings and no competing access for the duration of the copy. The checked range, USER / WRITE rules and DEVICE rejection remain. The selected bound syscall caller establishes this proof for dispatch.

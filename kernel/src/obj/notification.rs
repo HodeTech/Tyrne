@@ -1,15 +1,15 @@
-//! `Notification` kernel object — v1 skeleton for asynchronous signals.
+//! `Notification` kernel object for asynchronous signals.
 //!
 //! Per [ADR-0016][adr-0016], v1 stores notifications in a per-type
 //! [`Arena`][super::arena::Arena] with a typed [`NotificationHandle`].
-//! The v1 state is the single saturating 64-bit word that Milestone A4's
-//! `notify` / `wait` operations will OR bits into and read back; the
-//! waiter list arrives in A4.
+//! [`ipc_notify`][crate::ipc::ipc_notify] ORs bits into the object's
+//! 64-bit word. The object can consume and clear the accumulated bits.
+//! Blocking notification wait remains planned.
 //!
 //! [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
 
-use super::arena::{Arena, SlotId};
-use super::{ObjError, NOTIFICATION_ARENA_CAPACITY};
+use super::arena::typed_object_arena;
+use super::NOTIFICATION_ARENA_CAPACITY;
 
 /// The v1 `Notification` kernel object — a 64-bit saturating signal word.
 #[derive(Debug)]
@@ -45,67 +45,23 @@ impl Notification {
     }
 }
 
+typed_object_arena! {
+object: Notification, capacity: NOTIFICATION_ARENA_CAPACITY,
 /// Typed handle referring to a notification in a [`NotificationArena`].
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct NotificationHandle(SlotId);
-
-impl NotificationHandle {
-    pub(crate) const fn from_slot(slot: SlotId) -> Self {
-        Self(slot)
-    }
-
-    pub(crate) const fn slot(self) -> SlotId {
-        self.0
-    }
-
-    /// Construct a handle from raw parts for unit-test scaffolding in
-    /// callers that need distinct notification references without
-    /// allocating.
-    #[cfg(test)]
-    #[allow(dead_code, reason = "symmetric with TaskHandle::test_handle")]
-    #[must_use]
-    pub(crate) const fn test_handle(index: u16, generation: u32) -> Self {
-        Self(SlotId::from_parts(index, generation))
-    }
-}
-
+handle: NotificationHandle,
+/// Construct a handle from raw parts for unit-test scaffolding in
+/// callers that need distinct notification references without
+/// allocating.
+test_handle,
 /// The concrete arena type for notifications.
-pub type NotificationArena = Arena<Notification, NOTIFICATION_ARENA_CAPACITY>;
-
+arena: NotificationArena,
 /// Allocate a notification in `arena`.
-///
-/// # Errors
-///
-/// [`ObjError::ArenaFull`] when every slot is in use.
-pub fn create_notification(
-    arena: &mut NotificationArena,
-    notification: Notification,
-) -> Result<NotificationHandle, ObjError> {
-    arena
-        .allocate(notification)
-        .map(NotificationHandle::from_slot)
-        .ok_or(ObjError::ArenaFull)
-}
-
+create: create_notification,
 /// Free the notification at `handle`.
 ///
-/// # Errors
-///
-/// [`ObjError::InvalidHandle`] when `handle` is stale or already freed.
-pub fn destroy_notification(
-    arena: &mut NotificationArena,
-    handle: NotificationHandle,
-) -> Result<Notification, ObjError> {
-    arena.free(handle.slot()).ok_or(ObjError::InvalidHandle)
-}
-
+destroy: destroy_notification,
 /// Return a reference to the notification at `handle`.
-#[must_use]
-pub fn get_notification(
-    arena: &NotificationArena,
-    handle: NotificationHandle,
-) -> Option<&Notification> {
-    arena.get(handle.slot())
+get: get_notification,
 }
 
 #[cfg(test)]

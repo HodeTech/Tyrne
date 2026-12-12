@@ -4,7 +4,7 @@ Build and boot Tyrne on QEMU's `virt` AArch64 machine. This guide is for contrib
 
 ## Goal
 
-Boot the single-core debug kernel, observe the userspace greeting, task exit and scheduler completion, then return to the shell.
+Boot the single-core diagnostic kernel, observe the userspace greeting, task exit and scheduler completion, then return to the shell.
 
 ## Prerequisites
 
@@ -42,7 +42,7 @@ Boot the single-core debug kernel, observe the userspace greeting, task exit and
 
    ```sh
    tools/build-userland.sh
-   cargo kernel-build
+   cargo kernel-build-debug
    ```
 
    The ELF is `target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt`.
@@ -54,7 +54,7 @@ Boot the single-core debug kernel, observe the userspace greeting, task exit and
    ```
 
    ```sh
-   cargo kernel-run
+   cargo kernel-run --features debug-console
    ```
 
    Both default to one core. The equivalent manual command keeps that supported default:
@@ -82,12 +82,17 @@ cargo kernel-build-release
 cargo kernel-run-release
 ```
 
+The repository scripts use `CARGO_TARGET_DIR`, then
+`CARGO_BUILD_TARGET_DIR`, then the checkout's `target/` directory. Smoke
+builds and boots from that same location. For an ELF built with a custom
+Cargo configuration, pass its path to either runner.
+
 The release ELF is `target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt`. Restore the debug userland with `tools/build-userland.sh` before returning to a debug kernel or perf-bench build.
 
 For a bounded run that builds both images first, captures the trace and checks the debug EL0 markers and fault classes:
 
 ```sh
-tools/smoke.sh --int --timeout 5
+tools/smoke.sh --debug-console --int --timeout 5
 ```
 
 The command prints its trace path and exits after the budget; a timeout after successful completion is expected. An explicit ELF path skips both builds. Increase the budget on a slower host.
@@ -100,7 +105,7 @@ cargo kernel-build --release
 tools/run-qemu.sh --release
 ```
 
-The current release syscall gate rejects the debug console call, so the release trace has no userspace greeting; it still has task exit and completion. Rebuild debug userland before returning to a debug kernel build.
+Both ordinary profiles disable syscall 5 by default and reach task exit and completion without the greeting. `--debug-console` enables and verifies the console independently of `--release`. Pass the matching flags when giving smoke a prebuilt ELF. Rebuild debug userland before returning to the debug profile.
 
 ### Core count
 
@@ -137,7 +142,7 @@ tyrne: userspace task exited
 tyrne: all tasks complete
 ```
 
-The real EL0 task makes two expected SVC exceptions (console and exit); these are not CPU faults. No panic, translation/permission fault, data/prefetch abort or unallocated instruction should appear. The smoke script requires all three exact debug marker lines and rejects panic/fault patterns. Release requires exit/completion and forbids the greeting; an explicit release ELF needs `--release` to select that contract. The `QEMU debug + release smoke (nightly)` CI job runs both profiles with `--int` and uploads traces, including failures; see [CI guide](ci.md#guest-smoke-and-diagnostic-artifacts). It does not assert an exact SVC count or exit code.
+The real EL0 task makes two expected SVC exceptions (console and exit); these are not CPU faults. No panic, translation/permission fault, data/prefetch abort or unallocated instruction should appear. The smoke script checks exact exit and completion markers and rejects panic or fault patterns. Pass `--debug-console` for an ELF built with the feature. The `--release` flag selects the profile independently. The `QEMU debug + release smoke (nightly)` CI job runs both profiles with `--int` and uploads traces, including failures; see [CI guide](ci.md#guest-smoke-and-diagnostic-artifacts). It does not assert an exact SVC count or exit code.
 
 Run the argument regression checks without QEMU or a build:
 

@@ -21,10 +21,10 @@
 //! and [`FakeContextSwitch`] (ADR-0020).
 //!
 //! Two failure-injecting [`tyrne_hal::Mmu`] decorators wrap [`FakeMmu`]
-//! so kernel rollback tests can exercise the two error variants the flat
-//! `FakeMmu` cannot itself produce: [`OutOfFramesMmu`]
-//! ([`tyrne_hal::MmuError::OutOfFrames`]) and [`BlockMappedMmu`]
-//! ([`tyrne_hal::MmuError::BlockMapped`]).
+//! so kernel rollback tests can exercise failures tied to page-table structure.
+//! [`OutOfFramesMmu`] produces [`tyrne_hal::MmuError::OutOfFrames`].
+//! [`BlockMappedMmu`] produces [`tyrne_hal::MmuError::AlreadyMapped`] on
+//! map and [`tyrne_hal::MmuError::BlockMapped`] on unmap and translate.
 
 mod console;
 mod context_switch;
@@ -39,5 +39,6 @@ pub use cpu::FakeCpu;
 pub use irq_controller::FakeIrqController;
 pub use mmu::{
     BlockMappedMmu, FakeAddressSpace, FakeMmu, FakeUserMem, OutOfFramesMmu, VecFrameProvider,
+    ZeroedFrameBacking,
 };
 pub use timer::FakeTimer;

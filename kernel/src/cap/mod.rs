@@ -212,12 +212,14 @@ impl Capability {
 
     /// Return the capability's rights.
     #[must_use]
+    #[inline]
     pub const fn rights(&self) -> CapRights {
         self.rights
     }
 
     /// Return the capability's typed object reference.
     #[must_use]
+    #[inline]
     pub const fn object(&self) -> CapObject {
         self.object
     }

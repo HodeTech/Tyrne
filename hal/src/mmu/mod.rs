@@ -13,8 +13,6 @@
 
 pub mod vmsav8;
 
-use core::ops::{BitAnd, BitOr, BitOrAssign};
-
 /// Page size used by the MMU.
 ///
 /// Fixed at 4 KiB in v1. Huge-page support is deferred to a later ADR.
@@ -48,9 +46,9 @@ pub const PAGE_SIZE: usize = 4096;
 /// value; the BSP carries a compile-time `assert!` pinning the two in sync.
 ///
 /// **Forward limit (Pi 4 / large images).** This offset bounds the direct map
-/// to the **low 4 GiB** of PA — `phys_to_kernel_va(pa)` for `pa ≥ 4 GiB` wraps
-/// — and the `kernel_entry` migration mask (`OFFSET | (addr & 0xFFFF_FFFF)`)
-/// assumes the kernel image PA is below 4 GiB. A future BSP with > 4 GiB RAM
+/// to the **low 4 GiB** of PA. `phys_to_kernel_va(pa)` rejects addresses
+/// outside that window, and the `kernel_entry` migration mask
+/// (`OFFSET | (addr & 0xFFFF_FFFF)`) assumes the kernel image PA is below 4 GiB. A future BSP with > 4 GiB RAM
 /// or peripherals above 4 GiB (e.g. the Raspberry Pi 4) needs a different
 /// offset **and** a revisited mask before this pattern is carried over.
 ///
@@ -101,7 +99,7 @@ pub const KERNEL_HIGH_HALF_OFFSET: usize = 0;
 /// [ADR-0033]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0033-kernel-high-half-migration.md
 #[must_use]
 #[inline]
-pub const fn phys_to_kernel_va(pa: usize) -> usize {
+pub const fn phys_to_kernel_va(pa: PhysAddr) -> VirtAddr {
     // On the kernel build (OFFSET != 0) the direct map covers only the low
     // 4 GiB of PA; catch an out-of-window PA early. On host builds (OFFSET == 0,
     // identity) the check short-circuits — any host address is valid. Hard
@@ -110,10 +108,10 @@ pub const fn phys_to_kernel_va(pa: usize) -> usize {
     // the check is a single predictable branch on a value that cannot occur in
     // v1, and also rejects an out-of-window arg at const-eval time).
     assert!(
-        KERNEL_HIGH_HALF_OFFSET == 0 || pa < 0x1_0000_0000,
+        KERNEL_HIGH_HALF_OFFSET == 0 || pa.0 < 0x1_0000_0000,
         "phys_to_kernel_va: PA outside the low-4 GiB high-half direct map",
     );
-    KERNEL_HIGH_HALF_OFFSET.wrapping_add(pa)
+    VirtAddr(KERNEL_HIGH_HALF_OFFSET.wrapping_add(pa.0))
 }
 
 /// Translate a kernel high-half direct-map virtual address back to its
@@ -139,7 +137,7 @@ pub const fn phys_to_kernel_va(pa: usize) -> usize {
 /// [ADR-0033]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0033-kernel-high-half-migration.md
 #[must_use]
 #[inline]
-pub const fn kernel_va_to_phys(va: usize) -> usize {
+pub const fn kernel_va_to_phys(va: VirtAddr) -> PhysAddr {
     // On the kernel build (OFFSET != 0) `va` must be a high-half direct-map VA
     // whose recovered PA lands in the low 4 GiB; the `wrapping_sub` catches both
     // a below-window VA (wraps high) and an above-window VA. On host builds
@@ -148,11 +146,12 @@ pub const fn kernel_va_to_phys(va: usize) -> usize {
     // OFFSET is 0 on host.) Hard `assert!` (fires in release too) so a wrapped
     // out-of-window VA fail-stops rather than becoming a wild pointer (CLAUDE.md
     // #1; mirrors `phys_to_kernel_va`).
+    let pa = va.0.wrapping_sub(KERNEL_HIGH_HALF_OFFSET);
     assert!(
-        KERNEL_HIGH_HALF_OFFSET == 0 || va.wrapping_sub(KERNEL_HIGH_HALF_OFFSET) < 0x1_0000_0000,
+        KERNEL_HIGH_HALF_OFFSET == 0 || pa < 0x1_0000_0000,
         "kernel_va_to_phys: VA outside the high-half direct-map window",
     );
-    va.wrapping_sub(KERNEL_HIGH_HALF_OFFSET)
+    PhysAddr(pa)
 }
 
 /// A virtual address.
@@ -163,9 +162,96 @@ pub const fn kernel_va_to_phys(va: usize) -> usize {
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct VirtAddr(pub usize);
 
+impl VirtAddr {
+    /// Add a byte offset, returning `None` on address overflow.
+    #[must_use]
+    #[inline]
+    pub const fn checked_add(self, bytes: usize) -> Option<Self> {
+        match self.0.checked_add(bytes) {
+            Some(addr) => Some(Self(addr)),
+            None => None,
+        }
+    }
+
+    /// Add a byte offset modulo the address width.
+    #[must_use]
+    #[inline]
+    pub const fn wrapping_add(self, bytes: usize) -> Self {
+        Self(self.0.wrapping_add(bytes))
+    }
+
+    /// Round up to the next aligned address, keeping an aligned address intact.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `alignment` is zero or not a power of two, or if the
+    /// rounded address exceeds `usize::MAX`.
+    #[must_use]
+    #[inline]
+    pub const fn align_up(self, alignment: usize) -> Self {
+        Self(align_address_up(self.0, alignment))
+    }
+
+    /// Check alignment. Zero and non-power-of-two alignments return false.
+    #[must_use]
+    #[inline]
+    pub const fn is_aligned_to(self, alignment: usize) -> bool {
+        alignment.is_power_of_two() && self.0.is_multiple_of(alignment)
+    }
+}
+
 /// A physical address.
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct PhysAddr(pub usize);
+
+impl PhysAddr {
+    /// Add a byte offset, returning `None` on address overflow.
+    #[must_use]
+    #[inline]
+    pub const fn checked_add(self, bytes: usize) -> Option<Self> {
+        match self.0.checked_add(bytes) {
+            Some(addr) => Some(Self(addr)),
+            None => None,
+        }
+    }
+
+    /// Add a byte offset modulo the address width.
+    #[must_use]
+    #[inline]
+    pub const fn wrapping_add(self, bytes: usize) -> Self {
+        Self(self.0.wrapping_add(bytes))
+    }
+
+    /// Round up to the next aligned address, keeping an aligned address intact.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `alignment` is zero or not a power of two, or if the
+    /// rounded address exceeds `usize::MAX`.
+    #[must_use]
+    #[inline]
+    pub const fn align_up(self, alignment: usize) -> Self {
+        Self(align_address_up(self.0, alignment))
+    }
+
+    /// Check alignment. Zero and non-power-of-two alignments return false.
+    #[must_use]
+    #[inline]
+    pub const fn is_aligned_to(self, alignment: usize) -> bool {
+        alignment.is_power_of_two() && self.0.is_multiple_of(alignment)
+    }
+}
+
+const fn align_address_up(addr: usize, alignment: usize) -> usize {
+    assert!(
+        alignment.is_power_of_two(),
+        "alignment must be a nonzero power of two"
+    );
+    let mask = alignment.wrapping_sub(1);
+    let upper = addr.wrapping_add(mask);
+    assert!(upper >= addr, "aligned address exceeds usize::MAX");
+    upper & !mask
+}
 
 /// A [`PAGE_SIZE`]-aligned physical address.
 ///
@@ -211,9 +297,10 @@ impl PhysFrame {
 /// shareability domains, software-available bits) are deferred to a later
 /// ADR.
 ///
-/// `MappingFlags` is a hand-rolled bitfield rather than a `bitflags!` macro
-/// to avoid taking an external dependency at this stage; that tradeoff is
-/// revisited in ADR-0009's open questions.
+/// Its bitwise operations are shared with the kernel rights type through
+/// a local macro. See [ADR-0009 revision notes][mmu-flags-decision].
+///
+/// [mmu-flags-decision]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0009-mmu-trait.md#revision-notes
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct MappingFlags(u32);
 
@@ -230,12 +317,6 @@ impl MappingFlags {
     pub const DEVICE: Self = Self(1 << 3);
     /// The mapping is global (not scoped to the current ASID).
     pub const GLOBAL: Self = Self(1 << 4);
-
-    /// Construct an empty flag set.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self::EMPTY
-    }
 
     /// Construct a flag set from raw bits.
     ///
@@ -256,63 +337,9 @@ impl MappingFlags {
     pub const fn from_raw(bits: u32) -> Self {
         Self(bits)
     }
-
-    /// Return the raw bit pattern.
-    #[must_use]
-    pub const fn raw(self) -> u32 {
-        self.0
-    }
-
-    /// Return `true` if every flag in `other` is set in `self`.
-    #[must_use]
-    pub const fn contains(self, other: Self) -> bool {
-        (self.0 & other.0) == other.0
-    }
-
-    /// Return the bitwise union of two flag sets.
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Return the bitwise intersection of two flag sets.
-    #[must_use]
-    pub const fn intersection(self, other: Self) -> Self {
-        Self(self.0 & other.0)
-    }
-
-    /// Return `self` with every flag in `other` cleared.
-    #[must_use]
-    pub const fn difference(self, other: Self) -> Self {
-        Self(self.0 & !other.0)
-    }
-
-    /// Return `true` if no flags are set.
-    #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
 }
 
-impl BitOr for MappingFlags {
-    type Output = Self;
-    fn bitor(self, rhs: Self) -> Self {
-        self.union(rhs)
-    }
-}
-
-impl BitAnd for MappingFlags {
-    type Output = Self;
-    fn bitand(self, rhs: Self) -> Self {
-        self.intersection(rhs)
-    }
-}
-
-impl BitOrAssign for MappingFlags {
-    fn bitor_assign(&mut self, rhs: Self) {
-        *self = *self | rhs;
-    }
-}
+crate::u32_flag_operations!(MappingFlags);
 
 /// Error returned by [`Mmu`] operations.
 #[non_exhaustive]
@@ -338,6 +365,8 @@ pub enum MmuError {
     /// [`AlreadyMapped`]: MmuError::AlreadyMapped
     /// [`BlockMapped`]: MmuError::BlockMapped
     BlockMapped,
+    /// The virtual or physical address exceeds the implementation's configured range.
+    AddressOutOfRange,
 }
 
 /// Callback by which [`Mmu::map`] obtains frames for intermediate translation
@@ -346,7 +375,23 @@ pub enum MmuError {
 /// The kernel owns physical-frame allocation. The MMU never calls out to a
 /// global allocator; it only pulls frames from the provider the caller
 /// hands it.
-pub trait FrameProvider {
+///
+/// # Safety
+///
+/// Each successful allocation transfers exclusive ownership of one
+/// page-aligned, fully zero-initialized frame. It must have valid backing
+/// accessible to the consuming MMU for as long as the allocation is live.
+///
+/// A frame installed as an intermediate table belongs to the receiving
+/// address space until destruction. The provider must neither access
+/// transferred frames nor issue an outstanding allocation a second time.
+/// `None` transfers no ownership. See [ADR-0047][adr-0047].
+///
+/// [adr-0047]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0047-frame-provider-ownership-contract.md
+// SAFETY: the implementation guarantees ownership and initialization for
+// every returned frame. Arithmetic checks or inspecting a numeric frame
+// cannot prove the validity of its backing. Audit: UNSAFE-2026-0025.
+pub unsafe trait FrameProvider {
     /// Allocate a zero-initialized [`PhysFrame`].
     ///
     /// Returns `None` if no frame is available. The MMU will propagate this
@@ -354,92 +399,77 @@ pub trait FrameProvider {
     fn alloc_frame(&mut self) -> Option<PhysFrame>;
 }
 
-/// Typed flush token returned by [`Mmu::map`] and [`Mmu::unmap`].
+/// Pending local TLB invalidation returned by [`Mmu::map`] and [`Mmu::unmap`].
 ///
-/// `MapperFlush` carries the just-mutated [`VirtAddr`] and is decorated
-/// `#[must_use]` so a caller that drops it without explicitly handling it
-/// triggers a `unused_must_use` lint failure (denied workspace-wide). Two
-/// methods discharge the token:
+/// The token carries the changed VA and the root frame of the live target
+/// address space, or requires full local invalidation. Use [`Self::flush`]
+/// with the minting MMU and that target before releasing or reusing its
+/// root. Root equality identifies a live
+/// translation context within one MMU instance. The check relies on the caller
+/// keeping that instance and context alive.
 ///
-/// - [`MapperFlush::flush`] executes [`Mmu::invalidate_tlb_address`] for
-///   the held address. Use this at single-mutation call sites.
-/// - [`MapperFlush::ignore`] is a documented no-op; use it after a bulk
-///   sequence of mutations that will be followed by a single
-///   [`Mmu::invalidate_tlb_all`].
+/// The kernel uses ASID 0 for all roots in v1. The root check guards the
+/// software association, and the hardware invalidation operates on the
+/// current core in the shared ASID. See [ADR-0009][adr-0009].
 ///
-/// Forgetting both is a compile-time error. Mirrors the
-/// `x86_64::structures::paging::MapperFlush` Rust ecosystem precedent;
-/// see [ADR-0027 §Decision outcome (c)][adr-0027] and
-/// [`docs/architecture/memory-management.md` §"The MapperFlush flush-token
-/// discipline"][mm-doc] for the full rationale.
+/// `#[must_use]` catches accidental unused results. Explicit deferral via
+/// [`Self::ignore`] requires a subsequent full invalidation.
 ///
-/// The token does not bind the minting [`Mmu`] instance **or the address
-/// space it was minted for** — `flush` accepts any `Mmu` impl and the
-/// token carries only a [`VirtAddr`]. v1 has a single `Mmu` instance and a
-/// single address space, so the absence of an instance/AS-identity check
-/// is harmless. This is a future-soundness cliff, not just a style note:
-/// once more than one address space exists, flushing a token minted for
-/// AS-A against AS-B would invalidate the wrong TLB entry, and nothing in
-/// the type system prevents it. The multi-AS step (flagged in ADR-0027)
-/// must add an AS/ASID discriminant to `MapperFlush` (e.g. a
-/// `PhantomData` AS-id or a stored ASID) and make `flush` reject a
-/// mismatch.
-///
-/// [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
-/// [mm-doc]: https://github.com/HodeTech/Tyrne/blob/main/docs/architecture/memory-management.md
-#[must_use = "MapperFlush carries a TLB-invalidation responsibility — \
-              call .flush(mmu) to invalidate the per-address TLB entry, \
-              or .ignore() if a bulk invalidate_tlb_all() will follow"]
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct MapperFlush(VirtAddr);
+/// [adr-0009]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0009-mmu-trait.md
+#[must_use = "flush with the live target or include this mutation in a full invalidation"]
+#[derive(Debug, Eq, PartialEq)]
+pub struct MapperFlush {
+    va: VirtAddr,
+    root: PhysAddr,
+}
 
 impl MapperFlush {
-    /// Mint a flush token for `va`.
+    // An aligned PhysFrame, including physical zero, cannot match this.
+    const UNBOUND_ROOT: PhysAddr = PhysAddr(1);
+
+    /// Mint a token after a successful mapping change at `va` in `root`.
     ///
-    /// **Visibility note.** This constructor is `pub` (not `pub(crate)`)
-    /// because BSP `Mmu` implementations (e.g.,
-    /// `bsp-qemu-virt::QemuVirtMmu`) live in separate crates and must
-    /// be able to mint tokens at every `Mmu::map` / `Mmu::unmap`
-    /// return. The discipline that "kernel code never constructs
-    /// tokens directly" is enforced **by convention**, not by
-    /// visibility: kernel code receives tokens from `Mmu` calls and
-    /// discharges them via [`Self::flush`] / [`Self::ignore`];
-    /// constructing a `MapperFlush` directly outside an `Mmu`
-    /// implementation is a code-smell that reviewers should reject.
-    ///
-    /// Soundness analysis: a misbehaving caller could mint extra
-    /// tokens or never mint them, but cannot cause memory unsoundness
-    /// — the token's only "power" is to call
-    /// [`Mmu::invalidate_tlb_address`], which is a TLB hint, not a
-    /// memory-safety operation. The 2026-05-09 PR #23 review-round
-    /// Finding 5 + ADR-0027 §Decision outcome (c)'s "escape hatches
-    /// are deliberate, documented, and rare" paragraph record this
-    /// trade-off.
-    pub const fn new(va: VirtAddr) -> Self {
-        Self(va)
+    /// Public so BSP implementations in other crates can mint tokens.
+    pub const fn new(va: VirtAddr, root: PhysFrame) -> Self {
+        Self {
+            va,
+            root: root.addr(),
+        }
+    }
+
+    /// Mint a token that must be discharged by a full local invalidation.
+    pub const fn requiring_full_invalidation(va: VirtAddr) -> Self {
+        Self {
+            va,
+            root: Self::UNBOUND_ROOT,
+        }
     }
 
     /// Return the virtual address this token covers.
     #[must_use]
-    pub const fn virt_addr(self) -> VirtAddr {
-        self.0
+    pub const fn virt_addr(&self) -> VirtAddr {
+        self.va
     }
 
-    /// Discharge the token by invalidating the per-address TLB entry on
-    /// `mmu`.
+    /// Invalidate the recorded VA on the current core if the target matches.
     ///
-    /// Equivalent to `mmu.invalidate_tlb_address(self.virt_addr())`.
-    pub fn flush<M: Mmu + ?Sized>(self, mmu: &M) {
-        mmu.invalidate_tlb_address(self.0);
+    /// # Errors
+    ///
+    /// If the root differs or the token requires full invalidation, return
+    /// it without issuing an invalidation. A root-bound token can be retried
+    /// with the original target.
+    pub fn flush<M: Mmu + ?Sized>(self, mmu: &M, target: &M::AddressSpace) -> Result<(), Self> {
+        if self.root != mmu.address_space_root(target).addr() {
+            return Err(self);
+        }
+        mmu.invalidate_tlb_address(self.va);
+        Ok(())
     }
 
-    /// Discharge the token without issuing a per-address invalidate.
+    /// Discharge the token without issuing a per-address invalidation.
     ///
-    /// Documented no-op for callers performing a bulk sequence of
-    /// mutations followed by a single [`Mmu::invalidate_tlb_all`].
-    /// The asymmetry between [`Self::flush`] and `ignore` is the
-    /// discipline: forgetting both is a compile error; choosing `ignore`
-    /// records the intent that a sweeping invalidate covers the work.
+    /// The caller must cover the recorded mutation with
+    /// [`Mmu::invalidate_tlb_all`] before relying on updated translations.
     #[inline(always)]
     #[allow(
         clippy::unused_self,
@@ -466,15 +496,34 @@ impl MapperFlush {
 /// the concrete type.
 ///
 /// `map` and `unmap` return a typed [`MapperFlush`] token that the caller
-/// must discharge via `.flush(mmu)` or `.ignore()` — see
+/// must discharge via `.flush(mmu, target)` or `.ignore()` — see
 /// [ADR-0027 §Decision outcome (c)][adr-0027] for the rationale and
 /// [ADR-0009 §Revision notes][adr-0009-rev] for the additive-extension
 /// record.
 ///
+/// # Safety
+///
+/// Implementations must preserve the identity of each live root and faithfully
+/// report a leaf's frame and supported flags. A successful map installs the given leaf
+/// and a failed map leaves the old leaf and caller's ownership intact.
+/// Unmap success removes the matching leaf and returns its actual frame.
+/// Each returned token identifies the changed VA and the live target root,
+/// or requires a full local invalidation. Invalidation must complete for the
+/// documented local scope before return.
+///
+/// Numeric frame values describe mappings. Callers that dereference a frame
+/// separately prove the backing and access are valid. Host fakes may model
+/// identities, leaf changes and invalidation without accessing backing memory
+/// or hardware. See [ADR-0047][adr-0047].
+///
+/// [adr-0047]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0047-frame-provider-ownership-contract.md
 /// [ADR-0009]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0009-mmu-trait.md
 /// [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
 /// [adr-0009-rev]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0009-mmu-trait.md#revision-notes
-pub trait Mmu: Send + Sync {
+// SAFETY: generic consumers rely on the implementer's leaf and invalidation
+// guarantees when reclaiming physical pages. Neither root comparison nor
+// alignment checks can establish those effects. Audit: UNSAFE-2026-0025.
+pub unsafe trait Mmu: Send + Sync {
     /// Per-BSP address-space structure.
     type AddressSpace: Send;
 
@@ -484,7 +533,9 @@ pub trait Mmu: Send + Sync {
     ///
     /// `root` must be a [`PAGE_SIZE`]-sized physical frame that is
     /// exclusively owned by the caller for the lifetime of the resulting
-    /// address space, and zero-initialized.
+    /// address space, and zero-initialized. For a software implementation
+    /// that explicitly supports opaque roots and never accesses them as
+    /// memory, the caller may use a distinct synthetic root identity.
     unsafe fn create_address_space(&self, root: PhysFrame) -> Self::AddressSpace;
 
     /// Return the root translation-table frame of the given address space.
@@ -499,21 +550,21 @@ pub trait Mmu: Send + Sync {
     /// from `frames`.
     ///
     /// On success, returns a [`MapperFlush`] token that the caller must
-    /// discharge via `.flush(self)` (executes [`Self::invalidate_tlb_address`]
-    /// for `va`) or `.ignore()` (documented no-op for bulk operations
-    /// followed by a single [`Self::invalidate_tlb_all`]).
+    /// discharge via [`MapperFlush::flush`] against this address space or
+    /// [`MapperFlush::ignore`] followed by [`Self::invalidate_tlb_all`].
     ///
     /// # Failure semantics (load-bearing contract for `unsafe`-free callers)
     ///
     /// On every `Err` return, the implementation **must** guarantee:
     ///
-    /// 1. **No mapping at `va`.** The translation walk for `va` returns
-    ///    the *same* result as it would have before the call (either
-    ///    unmapped or, for [`MmuError::AlreadyMapped`] /
-    ///    [`MmuError::BlockMapped`], the *pre-existing* mapping).
+    /// 1. **No mapping change at `va`.** The translation walk for `va`
+    ///    returns the same result as before the call. This includes an
+    ///    unmapped VA, an existing page mapping or a block descriptor.
+    ///    If the walk finds an occupied VA, `map` returns
+    ///    [`MmuError::AlreadyMapped`].
     /// 2. **`pa` is not consumed.** The caller retains ownership of
-    ///    `pa` and may safely return it to its [`FrameProvider`] or
-    ///    install it at a different `va` without risk of double-use.
+    ///    `pa` and may return it to its allocator under that allocator's
+    ///    reclamation contract, or install it at a different `va`.
     ///    BSP implementations achieve this by performing the leaf
     ///    descriptor write *after* every fallible step (intermediate
     ///    table allocation, descriptor decoding, alignment checks)
@@ -528,7 +579,7 @@ pub trait Mmu: Send + Sync {
     ///    AS-internal (the BSP walker may legitimately keep partial
     ///    state for retry).
     ///
-    /// Safe kernel callers (e.g.
+    /// Kernel callers (e.g.
     /// [`crate::Mmu::map`][Self::map]-routing wrappers in
     /// `tyrne-kernel`'s `task_loader::load_image` rollback path) rely
     /// on **(2)** to free the failing iteration's leaf frame without
@@ -536,9 +587,7 @@ pub trait Mmu: Send + Sync {
     /// writing the leaf descriptor before checking flag validity —
     /// would create undefined behaviour through safe code (the
     /// rollback path `pmm.free_frame(pa)` would alias a still-mapped
-    /// frame). Per the [`Mmu`] trait's `unsafe`-free safety
-    /// contract, satisfying (2) is the impl's responsibility, not the
-    /// caller's.
+    /// frame). The implementation must satisfy (2).
     ///
     /// # Errors
     ///
@@ -551,6 +600,8 @@ pub trait Mmu: Send + Sync {
     ///   block case as `BlockMapped`; the asymmetry is deliberate.)
     /// - [`MmuError::MisalignedAddress`] if `va` is not
     ///   [`PAGE_SIZE`]-aligned.
+    /// - [`MmuError::AddressOutOfRange`] if `va` or `pa` exceeds the
+    ///   address width configured by the implementation.
     /// - [`MmuError::OutOfFrames`] if an intermediate table needed a frame
     ///   and `frames` returned `None`. Per (3) above, intermediate
     ///   frames already pulled from `frames` may have been installed
@@ -573,16 +624,18 @@ pub trait Mmu: Send + Sync {
 
     /// Remove the mapping at `va` and return the physical frame it covered
     /// paired with a [`MapperFlush`] token covering the just-removed
-    /// virtual address.
+    /// virtual address and root.
     ///
-    /// The caller must discharge the token via `.flush(self)` or
-    /// `.ignore()` per the same discipline as [`Self::map`].
+    /// The caller must discharge the token per the same discipline as
+    /// [`Self::map`] before reusing the returned frame.
     ///
     /// # Errors
     ///
     /// - [`MmuError::NotMapped`] if `va` has no mapping.
     /// - [`MmuError::MisalignedAddress`] if `va` is not
     ///   [`PAGE_SIZE`]-aligned.
+    /// - [`MmuError::AddressOutOfRange`] if `va` exceeds the
+    ///   virtual address range of the implementation.
     /// - [`MmuError::BlockMapped`] if `va` falls inside a large-block
     ///   descriptor (e.g. a 2 MiB block at L1/L2 on `AArch64`).
     ///   Block-splitting is deferred to B3+; until then `unmap` cannot
@@ -614,6 +667,8 @@ pub trait Mmu: Send + Sync {
     /// # Errors
     ///
     /// - [`MmuError::NotMapped`] if no valid leaf descriptor covers `va`.
+    /// - [`MmuError::AddressOutOfRange`] if `va` exceeds the
+    ///   virtual address range of the implementation.
     /// - [`MmuError::BlockMapped`] if `va` resolves through a large-block
     ///   descriptor: v1 `translate` serves only 4 KiB page leaves
     ///   (block-mapped regions — e.g. the bootstrap kernel map — are never
@@ -633,4 +688,101 @@ pub trait Mmu: Send + Sync {
 
     /// Invalidate every TLB entry on the current core.
     fn invalidate_tlb_all(&self);
+}
+
+#[cfg(test)]
+mod address_tests {
+    extern crate std;
+
+    use super::{kernel_va_to_phys, phys_to_kernel_va, PhysAddr, VirtAddr, PAGE_SIZE};
+
+    #[test]
+    fn address_addition_checks_or_wraps_at_width_boundary() {
+        assert_eq!(
+            PhysAddr(0).checked_add(PAGE_SIZE - 1),
+            Some(PhysAddr(PAGE_SIZE - 1))
+        );
+        assert_eq!(
+            VirtAddr(0).checked_add(PAGE_SIZE - 1),
+            Some(VirtAddr(PAGE_SIZE - 1))
+        );
+        assert_eq!(
+            PhysAddr(usize::MAX).checked_add(0),
+            Some(PhysAddr(usize::MAX))
+        );
+        assert_eq!(
+            VirtAddr(usize::MAX).checked_add(0),
+            Some(VirtAddr(usize::MAX))
+        );
+        assert_eq!(PhysAddr(usize::MAX).checked_add(1), None);
+        assert_eq!(VirtAddr(usize::MAX).checked_add(1), None);
+        assert_eq!(PhysAddr(usize::MAX).wrapping_add(1), PhysAddr(0));
+        assert_eq!(VirtAddr(usize::MAX).wrapping_add(1), VirtAddr(0));
+    }
+
+    #[test]
+    fn alignment_handles_zero_last_bytes_and_unit_alignment() {
+        for (value, alignment, expected) in [
+            (0, PAGE_SIZE, 0),
+            (PAGE_SIZE - 1, PAGE_SIZE, PAGE_SIZE),
+            (PAGE_SIZE, PAGE_SIZE, PAGE_SIZE),
+            (usize::MAX, 1, usize::MAX),
+            (
+                usize::MAX & !(PAGE_SIZE - 1),
+                PAGE_SIZE,
+                usize::MAX & !(PAGE_SIZE - 1),
+            ),
+        ] {
+            assert_eq!(PhysAddr(value).align_up(alignment), PhysAddr(expected));
+            assert_eq!(VirtAddr(value).align_up(alignment), VirtAddr(expected));
+            assert_eq!(PhysAddr(value).is_aligned_to(alignment), value == expected);
+            assert_eq!(VirtAddr(value).is_aligned_to(alignment), value == expected);
+        }
+        for invalid in [0, 3] {
+            assert!(!PhysAddr(0).is_aligned_to(invalid));
+            assert!(!VirtAddr(0).is_aligned_to(invalid));
+            assert!(std::panic::catch_unwind(|| PhysAddr(0).align_up(invalid)).is_err());
+            assert!(std::panic::catch_unwind(|| VirtAddr(0).align_up(invalid)).is_err());
+        }
+        assert!(std::panic::catch_unwind(|| PhysAddr(usize::MAX).align_up(PAGE_SIZE)).is_err());
+        assert!(std::panic::catch_unwind(|| VirtAddr(usize::MAX).align_up(PAGE_SIZE)).is_err());
+    }
+
+    #[test]
+    fn typed_direct_map_round_trips_host_addresses() {
+        for value in [0, PAGE_SIZE - 1, usize::MAX] {
+            let va: VirtAddr = phys_to_kernel_va(PhysAddr(value));
+            assert_eq!(va, VirtAddr(value));
+            assert_eq!(kernel_va_to_phys(va), PhysAddr(value));
+        }
+    }
+}
+
+#[cfg(test)]
+mod mapping_flags_tests {
+    use super::MappingFlags;
+
+    #[test]
+    fn mapping_flags_operations_preserve_known_and_unknown_bits() {
+        let unknown = MappingFlags::from_raw(1 << 31);
+        let user = MappingFlags::USER;
+        let write = MappingFlags::WRITE;
+        let all = user.union(write).union(unknown);
+
+        assert_eq!(all, user | write | unknown);
+        assert_eq!(all.intersection(user), user);
+        assert_eq!(all & unknown, unknown);
+        assert_eq!(all.difference(user), write | unknown);
+        assert!(all.contains(user | write | unknown));
+        assert!(!user.contains(write));
+        assert!(user.contains(MappingFlags::empty()));
+        assert!(!unknown.is_empty());
+        assert!(MappingFlags::default().is_empty());
+        assert!(MappingFlags::EMPTY.is_empty());
+
+        let mut combined = user;
+        combined |= unknown;
+        assert_eq!(combined.raw(), user.raw() | (1 << 31));
+        assert_eq!(MappingFlags::from_raw(combined.raw()), combined);
+    }
 }

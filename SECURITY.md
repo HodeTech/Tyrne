@@ -16,9 +16,9 @@ The v1 ABI defines five calls ([ADR-0030](docs/decisions/0030-syscall-abi.md), [
 | 2 | `ipc_recv` | Endpoint capability with `RECV`. |
 | 3 | `task_yield` | Acts on the current caller's own task; no capability argument. |
 | 4 | `task_exit` | Terminates scheduling of the current caller; does not return; no capability argument. |
-| 5 | `console_write` | `DebugConsole` capability with `CONSOLE_WRITE`; available only when `debug_assertions` is enabled. |
+| 5 | `console_write` | `DebugConsole` capability with `CONSOLE_WRITE`; requires the default-off `debug-console` Cargo feature. |
 
-In a normal release build, only calls 1–4 are recognized. For number 5, [`SyscallNumber::decode`](kernel/src/syscall/abi.rs) returns `None` and the [dispatcher](kernel/src/syscall/dispatch.rs) returns `BadSyscallNumber` before capability lookup or console output, even if the caller holds a debug-console capability. In debug builds the console capability is checked before buffer access/output; the buffer's range and user-accessible page mappings are validated before output.
+The default build recognizes calls 1–4. With the feature disabled the dispatcher returns `BadSyscallNumber` for number 5 before capability lookup, regardless of optimization or debug assertions. Enabling the feature still requires the caller's live console capability and right. The dispatcher then validates the complete buffer and its user mappings before reading or submitting bytes. [Syscall decoding](kernel/src/syscall/abi.rs), [dispatch](kernel/src/syscall/dispatch.rs).
 
 Kernel APIs for capability management, notifications and address spaces exist, but **none is exposed as an EL0 syscall in v1**. The ABI is not a claim that every kernel service is available to userspace.
 

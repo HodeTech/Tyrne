@@ -141,6 +141,12 @@ unsafe fn context_switch_asm_broken(…) {
 This rule is documented in `docs/standards/bsp-boot-checklist.md` §6 with
 the diagnostic procedure.
 
+### 5b. Layouts shared with assembly
+
+A `#[repr(C)]` layout used at fixed offsets by hand-written assembly or `naked_asm!` requires a compile-time `size_of` assertion and an `offset_of!` assertion for each field. Copy the expected offsets from the documented assembly layout. When assembly supplies storage, check that its guaranteed alignment is a multiple of the Rust type's `align_of`. Review the actual loads, stores, initialization and access invariants separately. [ADR-0046](../decisions/0046-compile-time-assembly-layout-checks.md).
+
+The [context switch](../../bsp-qemu-virt/src/cpu.rs) demonstrates the size and offset checks. The [IRQ frame](../../bsp-qemu-virt/src/exceptions.rs) and [syscall frame](../../bsp-qemu-virt/src/syscall.rs) also check the alignment of assembly-provided storage.
+
 ### 6. Where `unsafe` is not permitted
 
 - **Ergonomic shortcuts.** Bypassing a borrow check because it is inconvenient.

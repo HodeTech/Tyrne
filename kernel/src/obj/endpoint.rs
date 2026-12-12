@@ -1,20 +1,19 @@
-//! `Endpoint` kernel object — v1 skeleton for synchronous-rendezvous IPC.
+//! `Endpoint` kernel object for synchronous-rendezvous IPC.
 //!
 //! Per [ADR-0016][adr-0016], v1 stores endpoints in a per-type
-//! [`Arena`][super::arena::Arena] with a typed [`EndpointHandle`]. The
-//! IPC wait/wake queues are reserved here as zero-sized placeholders;
-//! Milestone A4 populates them with real waiter lists when `send` /
-//! `recv` / `reply_recv` arrive.
+//! [`Arena`][super::arena::Arena] with a typed [`EndpointHandle`].
+//! [`IpcQueues`][crate::ipc::IpcQueues] keeps the wait and message state
+//! for each endpoint alongside the arena.
 //!
 //! [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
 
-use super::arena::{Arena, SlotId};
-use super::{ObjError, ENDPOINT_ARENA_CAPACITY};
+use super::arena::typed_object_arena;
+use super::ENDPOINT_ARENA_CAPACITY;
 
 /// The v1 `Endpoint` kernel object — an IPC rendezvous point.
 ///
-/// The waiter queues are added in A4. v1 carries only an identifier so
-/// tests can distinguish endpoints during creation / destruction flows.
+/// Stores the endpoint identifier. [`IpcQueues`][crate::ipc::IpcQueues]
+/// tracks pending sends and waiting receivers.
 #[derive(Debug)]
 pub struct Endpoint {
     id: u32,
@@ -34,47 +33,17 @@ impl Endpoint {
     }
 }
 
+typed_object_arena! {
+object: Endpoint, capacity: ENDPOINT_ARENA_CAPACITY,
 /// Typed handle referring to an endpoint in an [`EndpointArena`].
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct EndpointHandle(SlotId);
-
-impl EndpointHandle {
-    pub(crate) const fn from_slot(slot: SlotId) -> Self {
-        Self(slot)
-    }
-
-    pub(crate) const fn slot(self) -> SlotId {
-        self.0
-    }
-
-    /// Construct a handle from raw parts for unit-test scaffolding in
-    /// callers that need distinct endpoint references without allocating.
-    #[cfg(test)]
-    #[allow(dead_code, reason = "symmetric with TaskHandle::test_handle")]
-    #[must_use]
-    pub(crate) const fn test_handle(index: u16, generation: u32) -> Self {
-        Self(SlotId::from_parts(index, generation))
-    }
-}
-
+handle: EndpointHandle,
+/// Construct a handle from raw parts for unit-test scaffolding in
+/// callers that need distinct endpoint references without allocating.
+test_handle,
 /// The concrete arena type for endpoints.
-pub type EndpointArena = Arena<Endpoint, ENDPOINT_ARENA_CAPACITY>;
-
+arena: EndpointArena,
 /// Allocate an endpoint in `arena`.
-///
-/// # Errors
-///
-/// [`ObjError::ArenaFull`] when every slot is in use.
-pub fn create_endpoint(
-    arena: &mut EndpointArena,
-    endpoint: Endpoint,
-) -> Result<EndpointHandle, ObjError> {
-    arena
-        .allocate(endpoint)
-        .map(EndpointHandle::from_slot)
-        .ok_or(ObjError::ArenaFull)
-}
-
+create: create_endpoint,
 /// Free the endpoint at `handle`.
 ///
 /// # In-flight capability hazard (C3-001 — deliberate v1 deferral)
@@ -101,22 +70,11 @@ pub fn create_endpoint(
 /// debug-only assert into a release-safe refusal. Until that ADR lands, a
 /// caller that frees a cap-bearing endpoint is the one path to the leak.
 ///
-/// # Errors
-///
-/// [`ObjError::InvalidHandle`] when `handle` is stale or already freed.
 ///
 /// [ADR-0032]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0032-endpoint-rollback-and-cancel-recv.md
-pub fn destroy_endpoint(
-    arena: &mut EndpointArena,
-    handle: EndpointHandle,
-) -> Result<Endpoint, ObjError> {
-    arena.free(handle.slot()).ok_or(ObjError::InvalidHandle)
-}
-
+destroy: destroy_endpoint,
 /// Return a reference to the endpoint at `handle`.
-#[must_use]
-pub fn get_endpoint(arena: &EndpointArena, handle: EndpointHandle) -> Option<&Endpoint> {
-    arena.get(handle.slot())
+get: get_endpoint,
 }
 
 #[cfg(test)]

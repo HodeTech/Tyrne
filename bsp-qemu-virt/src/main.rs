@@ -63,18 +63,25 @@ use tyrne_kernel::sched::{
     ipc_recv_and_yield, ipc_send_and_yield, register_idle, start, yield_now, Scheduler,
 };
 
+use memory_layout::{KERNEL_IMAGE_START, PMM_EXTENT_END, PMM_EXTENT_START};
+
 mod console;
 mod cpu;
 mod exceptions;
 mod gic;
+mod memory_layout;
 mod mmu;
 mod mmu_bootstrap;
+#[cfg(feature = "mmu-range-test")]
+mod mmu_range_test;
 mod syscall;
 
 /// Feature-gated perf micro-bench (T-029). Compiled in only under `perf-bench`,
 /// which turns the BSP into a measurement build (see [`perf_bench`]).
 #[cfg(feature = "perf-bench")]
 mod perf_bench;
+#[cfg(all(feature = "perf-bench", feature = "debug-console"))]
+mod perf_user_copy;
 
 use console::Pl011Uart;
 use cpu::QemuVirtCpu;
@@ -96,15 +103,6 @@ use gic::{QemuVirtGic, QEMU_VIRT_GIC_CPU_INTERFACE_BASE, QEMU_VIRT_GIC_DISTRIBUT
 // runtime caller.
 //
 // [ADR-0012]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0012-boot-flow-qemu-virt.md
-
-/// PMM-managed extent base PA. Matches `linker.ld` `MEMORY` `RAM`
-/// `ORIGIN` for QEMU virt.
-const PMM_EXTENT_START: usize = 0x4000_0000;
-/// PMM-managed extent end PA (exclusive). 128 MiB above the start.
-const PMM_EXTENT_END: usize = 0x4800_0000;
-/// Kernel image load address (per linker.ld `.text.boot` placement and
-/// QEMU virt's `-kernel` discipline).
-const KERNEL_IMAGE_START: usize = 0x4008_0000;
 
 /// PMM bitmap byte count: 32 768 frames / 8 bits = 4 096 bytes.
 /// Sized at compile time per the BSP's static RAM extent; if the
@@ -136,18 +134,17 @@ type BspPmm = Pmm<PMM_BITMAP_BYTES, PMM_RESERVED_RANGES>;
 /// [adr-0012]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0012-boot-flow-qemu-virt.md
 const PL011_UART_BASE: usize = 0x0900_0000;
 
-// Pin the HAL high-half offset to the literal the linker script (`KBASE =
-// KERNEL_HH_OFFSET + KERNEL_IMAGE_PHYS_BASE`) and the migration path assume.
-// A drift between the linker's hardcoded value and `tyrne_hal` would silently
-// corrupt every high-half VA↔PA computation (ADR-0033 / T-022); fail the build
-// instead.
-//
-// Gated on the kernel build: `KERNEL_HIGH_HALF_OFFSET` is `0` on any non
-// `target_os = "none"` build (host/IDE analysis, incl. an aarch64 host), where
-// this assert is irrelevant — without the guard it would fire a spurious
-// failure under rust-analyzer / a hosted `cargo check` on Apple Silicon.
+// The same BSP offset is passed to the linker. Match it against the
+// bare-metal HAL offset that the direct map and migration use.
 #[cfg(all(target_arch = "aarch64", target_os = "none"))]
-const _: () = assert!(KERNEL_HIGH_HALF_OFFSET == 0xFFFF_FFFF_0000_0000);
+const _: () = assert!(KERNEL_HIGH_HALF_OFFSET as u64 == memory_layout::KERNEL_LINK_OFFSET);
+
+// Cargo can enable dependency features directly. Keep decoding and boot's
+// capability grant in agreement with the declared BSP build intent.
+const _: () = assert!(
+    tyrne_kernel::syscall::SyscallNumber::decode(5).is_some() == cfg!(feature = "debug-console"),
+    "BSP and kernel debug-console features must match; use the BSP debug-console feature"
+);
 
 // ─── StaticCell ───────────────────────────────────────────────────────────────
 //
@@ -265,9 +262,9 @@ static TASK_B_STACK: TaskStack = TaskStack::new();
 static TASK_IDLE_STACK: TaskStack = TaskStack::new();
 /// Kernel stack (`SP_EL1`) for the first EL0 userspace task (T-028). The EL0
 /// task's `console_write`/`task_exit` SVCs trap to EL1 and run the syscall
-/// handler on this stack (the trap frame + the gate-#1 dispatch call tree); a
-/// uniform 4 KiB `TaskStack` is ample (≫ the ~272-byte frame + walk depth) and
-/// satisfies `add_user_task`'s ≥1-page / 16-byte-aligned `SP_EL1` contract.
+/// handler on this stack. The 4 KiB region backs the 800 bytes of SVC frames
+/// and the handler, and satisfies `add_user_task`'s 16-byte-aligned `SP_EL1`
+/// contract.
 /// Reused as the EL0 bench task's `SP_EL1` under `perf-bench` (T-029 Phase 2).
 static USER_TASK_STACK: TaskStack = TaskStack::new();
 
@@ -320,20 +317,10 @@ static MMU: StaticCell<mmu::QemuVirtMmu> = StaticCell::new();
 static AS_ARENA: StaticCell<tyrne_kernel::mm::AddressSpaceArena<mmu::QemuVirtMmu>> =
     StaticCell::new();
 
-/// A BSP-local copy of the bootstrap [`QemuVirtAddressSpace`][mmu::QemuVirtAddressSpace]
-/// for [`syscall_entry`][crate::syscall::syscall_entry] to pass as the
-/// `SyscallContext`'s `task_as` (the translation regime gate #1's per-page
-/// `Mmu::translate` resolves user pointers through, [ADR-0038]). `QemuVirtAddressSpace`
-/// is `Copy` (it carries only the root `PhysFrame`), so this is a copy of the
-/// same root the kernel arena's bootstrap AS wraps — the kernel's
-/// `AddressSpace<M>::inner` is `pub(crate)`, so the BSP keeps its own handle
-/// rather than reach through the wrapper. **B5/dormant only:** the EL1 stub
-/// runs in this bootstrap AS, whose low-identity table maps no `USER` page —
-/// so a stub `console_write` of a kernel VA is correctly rejected by gate #1
-/// (the demonstration in [`syscall_boundary_smoke`]). B6 (gate #3 / T-026)
-/// sources the *running EL0 task's* AS from the scheduler instead.
+/// Bootstrap translation context supplied to the typed syscall fallback.
 ///
-/// [ADR-0038]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0038-mmu-translate-and-user-access.md
+/// The fallback has an empty user-access window. Only a complete running
+/// task's context supplies translations for a user-memory access.
 static BOOTSTRAP_AS: StaticCell<mmu::QemuVirtAddressSpace> = StaticCell::new();
 
 /// The bootstrap "AS authority" cap. Kernel-init's parent cap for any
@@ -455,9 +442,9 @@ static EP_CAP_B: StaticCell<CapHandle> = StaticCell::new();
 // ─── Syscall-boundary fail-closed fallback table (T-026 / gate #3) ────────────
 
 /// The **empty** capability table the syscall dispatcher resolves against when
-/// [`syscall::syscall_entry`] cannot resolve a running EL0 task from the
-/// scheduler (its `current_user_table()` returns `None`) — the **fail-closed**
-/// default for gate #3 (T-026). Every cap lookup against it returns
+/// [`syscall::syscall_entry`] cannot resolve all three running-task bindings
+/// from the scheduler and arena. Initialized before both ordinary and
+/// benchmark EL0 dispatch (T-026 / T-066). Every cap lookup against it returns
 /// `CapError::InvalidHandle`, so a syscall issued with no running task names no
 /// capability — never an ambient table (the [ADR-0014] per-subject
 /// unforgeability holds). It is **never minted into**: a real EL0 task brings
@@ -465,12 +452,11 @@ static EP_CAP_B: StaticCell<CapHandle> = StaticCell::new();
 /// by `syscall_entry`. Distinct from `TABLE_A` / `TABLE_B` (the IPC-demo tables).
 ///
 /// [ADR-0014]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0014-capability-representation.md
-static FAILCLOSED_TABLE: StaticCell<CapabilityTable> = StaticCell::new();
+static FAILCLOSED_TABLE: StaticCell<tyrne_kernel::syscall::FailClosedTable> = StaticCell::new();
 
-/// The first EL0 userspace task's **own** capability table (T-028). Seeded with
-/// a single `DebugConsole` capability at the root slot (index 0, generation 0 —
-/// the handle `tyrne_user::HELLO_CONSOLE_CAP = 0` the `hello` program names),
-/// bound to the task via `add_user_task` so `syscall_entry` resolves the task's
+/// The first EL0 userspace task's own capability table (T-028). An enabled
+/// `debug-console` feature seeds the hello capability at slot 0, generation 0.
+/// `add_user_task` binds this table so `syscall_entry` resolves the task's
 /// `console_write` against **its own** caps (gate #3 / T-026). BSP-owned; the
 /// scheduler only records the `*mut` per [ADR-0021]. Distinct from the
 /// kernel-side `BOOTSTRAP_AS_TABLE` (which holds the AS + Task management caps).
@@ -689,7 +675,8 @@ fn task_a() -> ! {
 
     // Send to Task B. Because the scheduler adds B before A, B has already
     // called ipc_recv_and_yield and is in RecvWaiting state. The send delivers
-    // immediately (Delivered) and ipc_send_and_yield yields to B.
+    // immediately and makes B ready. The first EL0 task is ahead of B in the
+    // FIFO, so it runs and exits before B collects the message.
     //
     // SAFETY: per ADR-0021 — same raw-pointer discipline as task_b.
     // Audit: UNSAFE-2026-0014.
@@ -788,12 +775,10 @@ extern "C" {
 
     /// L0 root translation-table frame, reserved in `linker.ld`'s
     /// `.bss` section by T-016. `mmu_bootstrap()` populates it with
-    /// the bootstrap kernel mappings + writes its address to
-    /// `TTBR0_EL1`. T-018 commit 5 reads its PA here to wrap the
-    /// already-live topology in an [`AddressSpace<QemuVirtMmu>`]
-    /// kernel object — per ADR-0028 §Simulation row 0, the wrap
-    /// must NOT call `Mmu::create_address_space` (which would
-    /// re-zero the L0 frame).
+    /// the bootstrap kernel mappings and installs it in `TTBR0_EL1`.
+    /// High-half boot wraps the populated, reserved frame after retiring
+    /// that translation regime. The existing-root wrapper preserves the
+    /// descriptors required by ADR-0028 §Simulation row 0.
     static __boot_pt_l0: [u64; 512];
 }
 
@@ -1036,20 +1021,21 @@ extern "C" fn kernel_main_high() -> ! {
     //
     // SAFETY: the PL011 UART reached via its high-half alias is the same
     // device, exclusively owned in v1. Audit: UNSAFE-2026-0001.
-    let console = unsafe { Pl011Uart::new(tyrne_hal::phys_to_kernel_va(PL011_UART_BASE)) };
+    let console =
+        unsafe { Pl011Uart::new(tyrne_hal::phys_to_kernel_va(PhysAddr(PL011_UART_BASE)).0) };
     // SAFETY: constructed exactly once; single-core v1; we are at EL1 (the EL
     // drop completed in boot.s). See QemuVirtCpu::new # Safety. Audit: UNSAFE-2026-0006.
     let cpu = unsafe { QemuVirtCpu::new() };
 
     // SAFETY: single-core; no concurrent writer exists before `start()`.
-    // Audit: UNSAFE-2026-0001.
+    // Audit: UNSAFE-2026-0010.
     unsafe {
         (*CONSOLE.0.get()).write(console);
         (*CPU.0.get()).write(cpu);
     }
-    // SAFETY: CONSOLE / CPU written just above. Audit: UNSAFE-2026-0001.
+    // SAFETY: CONSOLE / CPU written just above. Audit: UNSAFE-2026-0010.
     let console = unsafe { (*CONSOLE.0.get()).assume_init_ref() };
-    // SAFETY: as above. Audit: UNSAFE-2026-0001.
+    // SAFETY: as above. Audit: UNSAFE-2026-0010.
     let cpu = unsafe { (*CPU.0.get()).assume_init_ref() };
 
     console.write_bytes(b"tyrne: high-half active\n");
@@ -1066,39 +1052,20 @@ extern "C" fn kernel_main_high() -> ! {
     // against the ~ms boot-to-end total; the perf review records the shift.
     let boot_ns = cpu.now_ns();
     // SAFETY: single-core; no concurrent writer exists before `start()`.
-    // Audit: UNSAFE-2026-0001.
+    // Audit: UNSAFE-2026-0010.
     unsafe {
         (*BOOT_NS.0.get()).write(boot_ns);
     }
 
     // ── PMM init — T-017 / ADR-0035 ──────────────────────────────────────────
     //
-    // Activates the Physical Memory Manager over the 128 MiB QEMU virt
-    // RAM extent with two reserved ranges (firmware region + kernel
-    // image / .bss / .boot_pt / boot stack). After this call returns
-    // any future Mmu::map call (none in v1's cooperative demo; first
-    // caller is B3+ AddressSpace bring-up via T-018) can pull frames
-    // by passing `&mut PMM` as `&mut dyn FrameProvider`. The PMM stays
-    // unused at runtime in v1; init is verified end-to-end by the
-    // smoke trace's `tyrne: pmm initialized (...)` line and the
-    // host-test coverage of `Pmm::new` + `Pmm::stats`.
-    //
-    // `__stack_top` is 16-byte-aligned per linker.ld (post-`ALIGN(16); . = . + 64K`).
-    // Round up to 4 KiB so `PhysFrameRange::is_aligned` passes; the
-    // few-byte slack at the tail falls into the kernel-reserved range
-    // (already off-limits for the PMM) so the round-up cannot collide
-    // with a valid runtime allocation.
-    //
-    // SAFETY: `addr_of!(__stack_top)` reads the linker symbol's
-    // address without dereferencing the (zero-byte) extern static;
-    // single-core boot-time, no concurrent observer. Same discipline
-    // as the pre-existing `addr_of!(tyrne_vectors)` site.
-    // Audit: UNSAFE-2026-0001 (StaticCell pattern for `PMM`).
-    // `addr_of!` resolves HIGH here (kernel_main_high runs in the high half),
-    // so convert the symbol's high-half VA back to its PA for the PMM's
-    // physical-frame reservation (ADR-0033 §Negative — addr_of!-as-PA fix).
-    let stack_top_addr = tyrne_hal::kernel_va_to_phys(core::ptr::addr_of!(__stack_top) as usize);
-    let stack_top_aligned_up = stack_top_addr.saturating_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    // The high-half direct map covers the full PMM extent. The linker
+    // places `__stack_top` after the loaded image, boot tables and stack.
+    // Convert its high-half address to the physical end of the reserved
+    // region, then round up so the final partial page stays reserved.
+    let stack_top_addr =
+        tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__stack_top) as usize));
+    let stack_top_aligned_up = stack_top_addr.0.saturating_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
     let pmm_extent = PhysFrameRange::new(PhysAddr(PMM_EXTENT_START), PhysAddr(PMM_EXTENT_END));
     let pmm_reserved = [
         // (1) QEMU firmware-reserved region: PMM extent start
@@ -1108,18 +1075,29 @@ extern "C" fn kernel_main_high() -> ! {
         // (which contains .boot_pt) + boot-stack region.
         PhysFrameRange::new(PhysAddr(KERNEL_IMAGE_START), PhysAddr(stack_top_aligned_up)),
     ];
-    let pmm_value = BspPmm::new(pmm_extent, &pmm_reserved)
+    // SAFETY: the QEMU RAM extent is writable through the high-half direct
+    // map. The two reservations exclude firmware and the image through the
+    // boot stack. This boot path gives the remaining frames to the only PMM
+    // before any runtime allocation. Bounds checks alone cannot prove this
+    // RAM ownership. Audit: UNSAFE-2026-0026.
+    let pmm_value = unsafe { BspPmm::new(pmm_extent, &pmm_reserved) }
         .expect("Pmm::new — BSP-static config; reservation list is well-formed by construction");
+    #[cfg(feature = "mmu-range-test")]
+    let pmm_value = {
+        let mut pmm = pmm_value;
+        mmu_range_test::run(&mut pmm, console);
+        pmm
+    };
 
     // SAFETY: single-core; no concurrent writer exists before `start()`.
-    // Audit: UNSAFE-2026-0001.
+    // Audit: UNSAFE-2026-0010.
     unsafe {
         (*PMM.0.get()).write(pmm_value);
     }
 
     // Banner with stats. SAFETY: PMM was just written above; the
     // `&` reference does not outlive the `writeln!` borrow.
-    // Audit: UNSAFE-2026-0001.
+    // Audit: UNSAFE-2026-0010.
     let pmm_stats = unsafe { (*PMM.0.get()).assume_init_ref().stats() };
     {
         let mut w = FmtWriter(console);
@@ -1132,15 +1110,11 @@ extern "C" fn kernel_main_high() -> ! {
 
     // ── Address-space arena init — T-018 / ADR-0028 ───────────────────────────
     //
-    // Materialise the BSP-specific `Mmu` instance, then wrap the
-    // already-active L0 root frame (written into `TTBR0_EL1` by
-    // `mmu_bootstrap` above) into a kernel-side `AddressSpace<QemuVirtMmu>`
-    // and publish it as arena slot 0 (the bootstrap AS). Mint the
-    // bootstrap AS authority cap in `BOOTSTRAP_AS_TABLE`. Order
-    // (per ADR-0028 §Simulation row 0): wrap_existing_root → wrap_bootstrap
-    // → arena.alloc → cap mint → banner. **No** `Mmu::create_address_space`
-    // call on the bootstrap root — that would re-zero the live L0 frame
-    // and break the running translation tables.
+    // Materialise the BSP-specific `Mmu` instance, then wrap the populated
+    // bootstrap L0 frame after retiring its TTBR0_EL1 regime. Publish it
+    // as arena slot 0 and mint its authority in BOOTSTRAP_AS_TABLE. The
+    // existing-root wrapper preserves the descriptors for the retained
+    // kernel-init address space.
 
     // SAFETY: MMU is a zero-sized type; writing through the StaticCell
     // is bookkeeping only. Audit: UNSAFE-2026-0010.
@@ -1154,18 +1128,17 @@ extern "C" fn kernel_main_high() -> ! {
         (*AS_ARENA.0.get()).write(tyrne_kernel::mm::AddressSpaceArena::<mmu::QemuVirtMmu>::new());
     }
 
-    // Compute the L0 root PA. The `__boot_pt_l0` linker symbol resolves
-    // to the PA of the bootstrap L0 frame (identity-mapped post-MMU per
-    // ADR-0027), already populated by `mmu_bootstrap` and written into
-    // TTBR0_EL1.
+    // Recover the retained L0 frame's physical address from its high-half
+    // linker symbol. mmu_bootstrap populated this frame before switching
+    // to the high-half regime.
     //
     // SAFETY: `addr_of!` of an `extern "C"` static is itself safe — no
     // load happens here, only the symbol's address is taken.
     let l0_root = {
         // `addr_of!` resolves HIGH (high-half execution); the L0 root is named
         // by its PA, so convert back (ADR-0033 §Negative — addr_of!-as-PA fix).
-        let pa = tyrne_hal::kernel_va_to_phys(core::ptr::addr_of!(__boot_pt_l0) as usize);
-        tyrne_hal::PhysFrame::from_aligned(PhysAddr(pa))
+        let pa = tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__boot_pt_l0) as usize));
+        tyrne_hal::PhysFrame::from_aligned(pa)
             .expect("L0 root must be 4 KiB-aligned per linker.ld `.boot_pt` reservation")
     };
 
@@ -1209,14 +1182,26 @@ extern "C" fn kernel_main_high() -> ! {
             .expect("bootstrap AS allocation in empty arena cannot fail")
     };
 
+    debug_assert_eq!(
+        bootstrap_as_handle,
+        tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+        "bootstrap AS allocation invariant violated: first_slot() assumption broken"
+    );
+
     // Mint the bootstrap AS authority cap. The kernel-init holds full
     // rights over the bootstrap AS; future per-AS caps land via
     // cap_create_address_space with narrowed rights.
     //
-    // SAFETY: BOOTSTRAP_AS_TABLE in `.bss`; write installs the
-    // default-constructed table. Audit: UNSAFE-2026-0010.
+    // SAFETY: Raw writes through UnsafeCell initialize both StaticCells
+    // before references to their contents can exist. Bootstrap is the
+    // only writer and has exclusive access before either task dispatch
+    // path starts. In-place static initialization avoids building a full
+    // capability table on the trap stack when falling back. Audit: UNSAFE-2026-0010.
     unsafe {
         (*BOOTSTRAP_AS_TABLE.0.get()).write(CapabilityTable::new());
+        // Both boot paths can enter syscall_entry. Publish the empty
+        // fallback while static storage is still exclusive.
+        (*FAILCLOSED_TABLE.0.get()).write(tyrne_kernel::syscall::FailClosedTable::default());
     }
     // SAFETY: BOOTSTRAP_AS_TABLE just written; momentary &mut for the
     // insert_root call drops at scope end. Audit: UNSAFE-2026-0014.
@@ -1252,7 +1237,7 @@ extern "C" fn kernel_main_high() -> ! {
     // demo + EL0 task below is compiled out (the `#[cfg(not(...))]` block), so
     // the production kernel (feature off) is byte-identical to before T-029.
     #[cfg(feature = "perf-bench")]
-    perf_bench::run(cpu, console);
+    perf_bench::run(cpu, console, bootstrap_as_handle);
 
     #[cfg(not(feature = "perf-bench"))]
     {
@@ -1379,12 +1364,12 @@ extern "C" fn kernel_main_high() -> ! {
         // Audit: UNSAFE-2026-0019.
         let gic = unsafe {
             QemuVirtGic::new(
-                tyrne_hal::phys_to_kernel_va(QEMU_VIRT_GIC_DISTRIBUTOR_BASE),
-                tyrne_hal::phys_to_kernel_va(QEMU_VIRT_GIC_CPU_INTERFACE_BASE),
+                tyrne_hal::phys_to_kernel_va(PhysAddr(QEMU_VIRT_GIC_DISTRIBUTOR_BASE)).0,
+                tyrne_hal::phys_to_kernel_va(PhysAddr(QEMU_VIRT_GIC_CPU_INTERFACE_BASE)).0,
             )
         };
         // SAFETY: single-core; no concurrent writer to GIC static yet.
-        // Audit: UNSAFE-2026-0001 (StaticCell pattern) + UNSAFE-2026-0019.
+        // Audit: UNSAFE-2026-0010 (StaticCell pattern) + UNSAFE-2026-0019.
         unsafe { (*GIC.0.get()).write(gic) };
 
         // SAFETY: GIC was just published. `init` performs the boot-time
@@ -1434,7 +1419,7 @@ extern "C" fn kernel_main_high() -> ! {
         // Publish the Task arena before any `create_task` call — subsequent
         // access is via raw pointer per the ADR-0021 discipline, even though
         // the arena sees no post-setup use in the v1 demo.
-        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0001.
+        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
         unsafe {
             (*TASK_ARENA.0.get()).write(TaskArena::default());
         }
@@ -1443,21 +1428,12 @@ extern "C" fn kernel_main_high() -> ! {
         // runs. Audit: UNSAFE-2026-0014.
         let (handle_a, handle_b, handle_idle, user_task_handle, user_as_handle) = unsafe {
             let arena = &mut *TASK_ARENA.as_mut_ptr();
-            let ha = create_task(
-                arena,
-                Task::new(0, tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE),
-            )
-            .expect("create_task A failed");
-            let hb = create_task(
-                arena,
-                Task::new(1, tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE),
-            )
-            .expect("create_task B failed");
-            let hi = create_task(
-                arena,
-                Task::new(2, tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE),
-            )
-            .expect("create_task idle failed");
+            let ha = create_task(arena, Task::new(0, bootstrap_as_handle))
+                .expect("create_task A failed");
+            let hb = create_task(arena, Task::new(1, bootstrap_as_handle))
+                .expect("create_task B failed");
+            let hi = create_task(arena, Task::new(2, bootstrap_as_handle))
+                .expect("create_task idle failed");
 
             // ── First EL0 userspace task (T-028) ──────────────────────────────
             // Turn the `loaded` `hello` image (from `load_image` above) into a
@@ -1465,8 +1441,8 @@ extern "C" fn kernel_main_high() -> ! {
             // `task_create_from_image` bridge (create_task + a root Task cap), then
             // resolve that Task cap back to the `TaskHandle` `add_user_task` needs.
             // The AS + Task caps live in `BOOTSTRAP_AS_TABLE` (kernel-side object
-            // management); the EL0 task's OWN caps (the debug console) are seeded
-            // into `USER_TASK_TABLE` (in the scheduler block below).
+            // management). The scheduler block below publishes the EL0 task's own
+            // table, optionally seeded by the debug-console feature.
             //
             // SAFETY: `BOOTSTRAP_AS_TABLE` was written in the bootstrap-AS block
             // far above; v1 is single-core + the scheduler is not yet started, so
@@ -1529,42 +1505,31 @@ extern "C" fn kernel_main_high() -> ! {
             .insert_root(cap_b)
             .expect("table B: insert_root failed");
 
-        // The EL0 task's OWN capability table (T-028): a single `DebugConsole` cap
-        // at the root slot, so the `hello` program's `console_write` resolves
-        // against its own caps (gate #3). A fresh table's first `insert_root` yields
-        // index 0 / generation 0 — the handle `tyrne_user::HELLO_CONSOLE_CAP` (= 0)
-        // that `hello` passes in `x0`.
-        let mut user_task_table = CapabilityTable::new();
-        let console_cap = user_task_table
-            .insert_root(Capability::new(
-                CapRights::CONSOLE_WRITE,
-                CapObject::DebugConsole,
-            ))
-            .expect("EL0 task: console cap insert_root failed");
-        // The T-027 <-> T-028 interface: `hello` hard-codes HELLO_CONSOLE_CAP = 0, so
-        // the seeded cap MUST resolve to (index 0, generation 0). Guaranteed by the
-        // fresh table, but asserted so a future change to `insert_root`'s allocation
-        // can't drift the contract silently (a mismatch would make the EL0
-        // `console_write` fail closed with InvalidHandle).
-        assert!(
-            console_cap.index() == 0 && console_cap.generation() == 0,
-            "EL0 task: DebugConsole cap must resolve to HELLO_CONSOLE_CAP (index 0, generation 0)"
-        );
+        // Hello has a dedicated table in every build. The diagnostic build
+        // also gives it the least-privilege console capability at the ABI
+        // handle `tyrne_user::HELLO_CONSOLE_CAP`.
+        let user_task_table = CapabilityTable::new();
+        #[cfg(feature = "debug-console")]
+        let user_task_table = {
+            let mut table = user_task_table;
+            let console_cap = table
+                .insert_root(Capability::new(
+                    CapRights::CONSOLE_WRITE,
+                    CapObject::DebugConsole,
+                ))
+                .expect("EL0 task: console cap insert_root failed");
+            assert!(
+                console_cap.index() == 0 && console_cap.generation() == 0,
+                "EL0 task: DebugConsole cap must resolve to HELLO_CONSOLE_CAP (index 0, generation 0)"
+            );
+            table
+        };
 
         // Publish IPC state before the scheduler starts.
-        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0001.
+        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
         unsafe {
             (*EP_ARENA.0.get()).write(ep_arena);
             (*IPC_QUEUES.0.get()).write(IpcQueues::new());
-            // The empty fail-closed fallback table `syscall_entry` resolves against
-            // when no EL0 task is current (gate #3 / T-026). Initialised here in core
-            // setup — alongside the other syscall statics — so the security fallback
-            // is always live and never coupled to whether the diagnostic smoke runs.
-            // INVARIANT: this write must precede `start()` (and the syscall smoke's
-            // first `SVC`), so every `syscall_entry` None-path reads an initialised
-            // table; it does, since both happen later in `kernel_main_high`. Never
-            // minted into.
-            (*FAILCLOSED_TABLE.0.get()).write(CapabilityTable::new());
             (*TABLE_A.0.get()).write(table_a);
             (*TABLE_B.0.get()).write(table_b);
             (*EP_CAP_A.0.get()).write(ep_cap_a);
@@ -1600,7 +1565,7 @@ extern "C" fn kernel_main_high() -> ! {
                 .add_task(
                     cpu,
                     handle_b,
-                    tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                    bootstrap_as_handle,
                     task_b,
                     TASK_B_STACK.top(),
                 )
@@ -1609,7 +1574,7 @@ extern "C" fn kernel_main_high() -> ! {
                 .add_task(
                     cpu,
                     handle_a,
-                    tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                    bootstrap_as_handle,
                     task_a,
                     TASK_A_STACK.top(),
                 )
@@ -1625,7 +1590,7 @@ extern "C" fn kernel_main_high() -> ! {
             // SAFETY: `init_user_context` (via `add_user_task`) seeds the `enter_el0`
             // trampoline; `user_sp` (loader page-aligned stack top) + `kernel_stack_top`
             // (`TaskStack` repr) are 16-byte aligned + non-null (`add_user_task`
-            // debug-asserts both); `USER_TASK_TABLE` is published above + lives for
+            // checks both before registration); `USER_TASK_TABLE` is published above + lives for
             // the program, and the recorded `*mut CapabilityTable` follows the
             // [ADR-0021] no-`&mut`-across-switch discipline. Audit: UNSAFE-2026-0014
             // (the cap-table-pointer record) + UNSAFE-2026-0032 (`enter_el0`) +
@@ -1645,14 +1610,14 @@ extern "C" fn kernel_main_high() -> ! {
                 core::ptr::from_mut(&mut sched),
                 cpu,
                 handle_idle,
-                tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                bootstrap_as_handle,
                 idle_entry,
                 TASK_IDLE_STACK.top(),
             );
         }
 
         // Publish the scheduler before transferring control.
-        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0001.
+        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
         unsafe {
             (*SCHED.0.get()).write(sched);
         }
@@ -1705,7 +1670,7 @@ fn panic(info: &PanicInfo) -> ! {
         core::arch::asm!("mov {}, sp", out(reg) sp, options(nostack, nomem, preserves_flags));
     }
     let uart_base = if sp >= KERNEL_HIGH_HALF_OFFSET {
-        tyrne_hal::phys_to_kernel_va(PL011_UART_BASE)
+        tyrne_hal::phys_to_kernel_va(PhysAddr(PL011_UART_BASE)).0
     } else {
         PL011_UART_BASE
     };

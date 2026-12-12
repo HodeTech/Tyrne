@@ -45,6 +45,8 @@ For code and security reviews specifically, the execution skills [`perform-code-
 
 [The evidence catalog](../reports/2026-10-16-pr49-evidence-catalog.md) and [recovery guide](../../guides/review-evidence.md) restore original execution SHA/source and raw payloads from the verified immutable PR49 archive. Canonical reports remain readable in Git; original verdicts and limitations are preserved. Original SHA literals identify historical executions, including when a later bounded storage migration changes commit identities.
 
+The [Phase B.2 pre-merge verification packet](../reports/2026-12-12-phase-b2-verification.md) links the per-step independent reviews, the candidate retrospective, and the integrated security and performance evidence. It records the exact executable revision and the local raw archive digest.
+
 ## See also
 
 - [ADR-0013 — Roadmap and planning process](../../decisions/0013-roadmap-and-planning.md).

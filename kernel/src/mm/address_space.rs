@@ -33,27 +33,21 @@ use crate::cap::{
     CapError, CapHandle, CapKind, CapObject, CapRights, CapabilityTable, MAX_DERIVATION_DEPTH,
 };
 use crate::obj::arena::{Arena, SlotId};
-use tyrne_hal::{FrameProvider, MappingFlags, Mmu, MmuError, PhysFrame, VirtAddr};
+use tyrne_hal::{FrameProvider, MapperFlush, MappingFlags, Mmu, MmuError, PhysFrame, VirtAddr};
 
 /// Compile-time bound on the number of live `AddressSpace` kernel
 /// objects. v1's QEMU virt BSP has the bootstrap AS + headroom for
 /// T-018's two-AS isolation tests; later BSPs may grow this.
 pub const ADDRESS_SPACE_ARENA_CAPACITY: usize = 8;
 
-/// The canonical [`AddressSpaceHandle`] for the bootstrap address space.
+/// The expected [`AddressSpaceHandle`] for the initial bootstrap allocation.
 ///
 /// The bootstrap AS lives in arena slot 0 (kernel-init allocates it
-/// first per [ADR-0028 §Simulation row 0][adr-0028]). Code that needs
-/// to name the bootstrap AS **before** the arena allocation runs uses
-/// this constant — most notably the BSP-side `Task` constructors in
-/// `kernel_entry` (commit 4 lands the field on `Task`; commit 5's BSP
-/// wiring then ensures arena slot 0 holds the bootstrap AS that this
-/// handle names).
-///
-/// Calling discipline: the BSP MUST allocate the bootstrap AS first
-/// (before any other AS or any cap-table operation that consumes a
-/// slot) so this handle's `(index=0, generation=0)` deterministically
-/// matches the live arena slot.
+/// first per [ADR-0028 §Simulation row 0][adr-0028]). The QEMU BSP
+/// checks the allocation order in debug builds and passes the returned
+/// handle to task creation and scheduler registration in every build.
+/// This constant also identifies the first allocation in controlled test
+/// arenas. It does not replace a handle returned by a live arena.
 ///
 /// [adr-0028]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md
 pub const BOOTSTRAP_ADDRESS_SPACE_HANDLE: AddressSpaceHandle =
@@ -68,10 +62,8 @@ pub const BOOTSTRAP_ADDRESS_SPACE_HANDLE: AddressSpaceHandle =
 /// value (`inner`). The per-AS generation tag lives in the arena slot
 /// per [ADR-0016][adr-0016] (mirrors [`crate::obj::endpoint::Endpoint`] /
 /// [`crate::obj::notification::Notification`] / [`crate::obj::task::Task`]).
-/// Per [ADR-0028 §Decision outcome][adr-0028]'s forward-compat note,
-/// fields like `asid: Option<Asid>` and per-AS reverse-mapping pointers
-/// land here additively when ADR-0033 (high-half migration) opens —
-/// not added today (CLAUDE.md non-negotiable #6, no speculative design).
+/// [ADR-0028 §Decision outcome][adr-0028] reserves space in the design
+/// for future per-address-space metadata such as ASIDs and reverse mappings.
 ///
 /// [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
 /// [adr-0028]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md
@@ -80,17 +72,12 @@ pub struct AddressSpace<M: Mmu> {
 }
 
 impl<M: Mmu> AddressSpace<M> {
-    /// Wrap an already-active [`Mmu::AddressSpace`] value as a
-    /// kernel-object.
+    /// Wrap the BSP's populated bootstrap address space as a kernel object.
     ///
-    /// Per [ADR-0028 §Simulation row 0][adr-0028]. The BSP first
-    /// materialises the inner value via a BSP-side
-    /// `Mmu::wrap_existing_root(root)` companion (does not allocate,
-    /// does not zero-fill, does not modify any page-table state —
-    /// just names the already-live root); this constructor then wraps
-    /// it with kernel-side metadata. **Does not** call
-    /// [`Mmu::create_address_space`] — that would re-zero the live L0
-    /// frame and break the running translation tables.
+    /// In the QEMU BSP, `QemuVirtAddressSpace::from_existing_root` first
+    /// names the populated reserved root after TTBR0 retirement. This
+    /// wrapper stores the BSP value as a kernel object and leaves those
+    /// descriptors intact, as required by [ADR-0028 §Simulation row 0][adr-0028].
     ///
     /// Used exactly once at boot, in BSP wiring (T-018 commit 5), for
     /// the bootstrap AS. All subsequent address spaces are constructed
@@ -112,7 +99,7 @@ impl<M: Mmu> AddressSpace<M> {
     /// identical to [`AddressSpace::wrap_bootstrap`] — both wrap an
     /// `M::AddressSpace` with kernel-side metadata — but the name
     /// documents the caller's intent: `wrap_bootstrap` for the
-    /// already-live bootstrap topology (commit 5 BSP path);
+    /// retained bootstrap topology (BSP boot path);
     /// `from_mmu_address_space` for the post-`Mmu::create_address_space`
     /// path (commit 3 cap-gated wrapper).
     #[must_use]
@@ -431,25 +418,26 @@ fn resolve_address_space_cap(
     table: &CapabilityTable,
     cap_handle: CapHandle,
 ) -> Result<AddressSpaceHandle, AddressSpaceError> {
-    let cap = table
-        .lookup(cap_handle)
-        .map_err(AddressSpaceError::CapError)?;
-    match cap.object() {
-        CapObject::AddressSpace(h) => Ok(h),
-        _ => Err(AddressSpaceError::CapError(CapError::WrongKind)),
-    }
+    table
+        .resolve_typed(
+            cap_handle,
+            |object| match object {
+                CapObject::AddressSpace(handle) => Some(handle),
+                _ => None,
+            },
+            CapRights::empty(),
+        )
+        .map_err(AddressSpaceError::CapError)
 }
 
 /// Capability-gated address-space creation.
 ///
 /// Per [ADR-0028 §Simulation row 1][adr-0028]. The wrapper:
 ///
-/// 1. Resolves `parent_cap_handle` via [`resolve_address_space_cap`];
-///    in v1 the kernel-init holds an "ambient" AS cap on slot 0
-///    (the bootstrap AS) that grants creation authority. Future
-///    B4+ work introduces an `Untyped`-style frame ownership
-///    discipline; v1 adopts the simplest "any AS cap grants AS
-///    creation" shape.
+/// 1. Looks up `parent_cap_handle` in the capability table and checks its
+///    kind. The kernel-init's bootstrap address-space capability is
+///    the initial parent. An address-space parent with DERIVE authorizes
+///    creation within its rights and derivation-depth limits.
 /// 2. Rights + depth checks (preflight, no state change):
 ///    (2a) parent must hold [`CapRights::DERIVE`] to mint any child
 ///    cap (mirrors [`CapabilityTable::cap_derive`]'s discipline;
@@ -608,44 +596,12 @@ pub fn cap_create_address_space<M: Mmu>(
     // frame is no longer at risk of leaking.
     let root = pmm.alloc_frame().ok_or(AddressSpaceError::OutOfFrames)?;
 
-    // Step 4: materialise the BSP-specific inner value.
-    //
-    // SAFETY:
-    // **Why unsafe is needed.** [`Mmu::create_address_space`] is
-    // declared `unsafe fn` at the HAL trait surface per [ADR-0009] —
-    // the trait method's contract requires the caller to guarantee
-    // `root` is page-aligned, zero-filled, and exclusively owned at
-    // the call site. The unsafety lives at the trait declaration;
-    // for the [`bsp-qemu-virt::mmu::QemuVirtMmu`] impl the body is
-    // a trivial struct wrap (`QemuVirtAddressSpace { root }`) with
-    // no MMIO, no system-register write, no memory write — so the
-    // call site does not extend any existing audit-log entry's
-    // operation field. Future BSP impls that perform real work in
-    // their `create_address_space` body (e.g., pre-populating
-    // kernel-half mappings) would introduce their own audit entry
-    // covering that work.
-    //
-    // **Invariants upheld.** (1) Page-alignment: the [`PhysFrame`]
-    // type encodes alignment statically; `pmm.alloc_frame()` returns
-    // `Option<PhysFrame>` where the `Some` case is page-aligned by
-    // construction. (2) Zero-fill: PMM's `alloc_frame` zero-fills
-    // the returned frame per [UNSAFE-2026-0026]'s contract; the
-    // 4 KiB region is all zeros when this wrapper observes it.
-    // (3) Exclusive ownership: the `PhysFrame` value is owned by
-    // this stack frame at the call site; no other code path has
-    // (or will have) a reference to it until `arena.allocate`
-    // moves it into the arena slot at step 6.
-    //
-    // **Why safer alternatives were rejected.** The unsafe is on
-    // [`Mmu::create_address_space`]'s trait declaration; the wrapper
-    // cannot replace it with a safe alternative without changing the
-    // HAL trait (rejected per ADR-0028 §Decision outcome's HAL
-    // stability driver). The trait-level unsafe is the project's
-    // way of forcing every caller (not just BSPs with side-effecting
-    // bodies) through an audit-disciplined site.
-    //
-    // [ADR-0009]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0009-mmu-trait.md
-    // [UNSAFE-2026-0026]: https://github.com/HodeTech/Tyrne/blob/main/docs/audits/unsafe-log.md
+    // Step 5: materialise the BSP's address-space value.
+    // SAFETY: FrameProvider transferred an initialized, page-aligned root
+    // with exclusive backing for this address space's lifetime. No reference
+    // to its memory was made before ownership passed to the arena. Numeric
+    // alignment alone would not justify constructing a live hardware root.
+    // Audit: UNSAFE-2026-0025 + UNSAFE-2026-0026.
     let inner = unsafe { mmu.create_address_space(root) };
 
     // Step 6: arena slot. Preflight at step 3 guarantees `arena`
@@ -684,24 +640,25 @@ pub fn cap_create_address_space<M: Mmu>(
     }
 }
 
+fn flush_after_mutation<M: Mmu>(mmu: &M, target: &M::AddressSpace, token: MapperFlush) {
+    if let Err(pending) = token.flush(mmu, target) {
+        // The mapping change already committed. Reporting a mutation error
+        // here could let the caller free a frame still mapped by the MMU.
+        // The single-core v1 regime permits a conservative local full sweep.
+        pending.ignore();
+        mmu.invalidate_tlb_all();
+    }
+}
+
 /// Capability-gated mapping installation.
 ///
 /// Per [ADR-0028 §Simulation row 2][adr-0028]. The wrapper resolves
-/// the cap, gets a `&mut AddressSpace<M>` from the arena, calls
-/// [`Mmu::map`] with the underlying BSP value, and discharges the
-/// returned [`MapperFlush`][tyrne_hal::MapperFlush] token via
-/// `flush(mmu)` which invokes [`Mmu::invalidate_tlb_address`] per
-/// ADR-0027's flush-token discipline.
+/// the cap and calls [`Mmu::map`] on the live target from the arena.
+/// It then discharges the returned [`MapperFlush`] against that target.
+/// If the HAL returns a mismatched token after committing the change,
+/// the wrapper fully invalidates the local TLB before returning success.
 ///
-/// **Will be** the first post-bootstrap runtime exerciser of
-/// [UNSAFE-2026-0025] (the `QemuVirtMmu::map` page-table-walker
-/// descriptor writes) when a real caller arms it. The v1
-/// cooperative IPC demo never invokes `cap_map` (all tasks share
-/// `BOOTSTRAP_ADDRESS_SPACE_HANDLE` and ride the bootstrap
-/// mappings); host tests + Miri pin the path. UNSAFE-2026-0025's
-/// `Pending QEMU smoke verification` note lifts via Amendment
-/// when the first B5+ userspace task with a per-task `AddressSpace`
-/// arms a real `cap_map` call.
+/// The task loader uses this path to install per-task EL0 mappings.
 ///
 /// # Errors
 ///
@@ -713,7 +670,6 @@ pub fn cap_create_address_space<M: Mmu>(
 ///   `MisalignedAddress`, `InvalidFlags`, ...).
 ///
 /// [adr-0028]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md
-/// [UNSAFE-2026-0025]: https://github.com/HodeTech/Tyrne/blob/main/docs/audits/unsafe-log.md
 /// [`CapError(_)`]: AddressSpaceError::CapError
 /// [`StaleHandle`]: AddressSpaceError::StaleHandle
 /// [`MmuMapError(MmuError)`]: AddressSpaceError::MmuMapError
@@ -741,7 +697,7 @@ pub fn cap_map<M: Mmu>(
     let token = mmu
         .map(address_space.inner_mut(), va, pa, flags, pmm)
         .map_err(AddressSpaceError::MmuMapError)?;
-    token.flush(mmu);
+    flush_after_mutation(mmu, address_space.inner(), token);
     Ok(())
 }
 
@@ -785,7 +741,7 @@ pub fn cap_unmap<M: Mmu>(
     let (token, pa) = mmu
         .unmap(address_space.inner_mut(), va)
         .map_err(AddressSpaceError::MmuUnmapError)?;
-    token.flush(mmu);
+    flush_after_mutation(mmu, address_space.inner(), token);
     Ok(pa)
 }
 
@@ -804,22 +760,18 @@ mod tests {
     };
     use crate::cap::{CapError, CapObject, CapRights, Capability, CapabilityTable};
     use tyrne_hal::{mmu::Mmu, MappingFlags, MmuError, PhysAddr, PhysFrame, VirtAddr};
-    use tyrne_test_hal::{BlockMappedMmu, FakeMmu, OutOfFramesMmu, VecFrameProvider};
+    use tyrne_test_hal::{
+        BlockMappedMmu, FakeMmu, OutOfFramesMmu, VecFrameProvider, ZeroedFrameBacking,
+    };
 
     fn frame(addr: usize) -> PhysFrame {
         PhysFrame::from_aligned(PhysAddr(addr)).expect("test addr must be page-aligned")
     }
 
-    /// Construct a `FakeAddressSpace` naming `root` via the `FakeMmu`'s
-    /// `create_address_space` (which is the `FakeMmu`'s "wrap existing
-    /// root" surrogate — it doesn't modify the input frame, just
-    /// records it). In production the bootstrap path uses
-    /// `Mmu::wrap_existing_root` instead, but `FakeMmu` doesn't have a
-    /// separate wrap surface — its `create_address_space` is already
-    /// pure (no zero-fill).
+    /// Construct an opaque fake address-space value for wrapping tests.
     fn fake_inner(mmu: &FakeMmu, root: PhysFrame) -> <FakeMmu as Mmu>::AddressSpace {
-        // SAFETY: FakeMmu::create_address_space is pure host-side code
-        // that constructs a HashMap-backed mock; no UB possible.
+        // SAFETY: the aligned frame is an opaque identity in this fake.
+        // FakeMmu neither dereferences it nor installs a hardware root.
         unsafe { mmu.create_address_space(root) }
     }
 
@@ -973,7 +925,7 @@ mod tests {
         let mut arena: AddressSpaceArena<FakeMmu> = AddressSpaceArena::new();
         let mut table = CapabilityTable::new();
 
-        // Bootstrap AS: wrap the already-active inner + alloc arena slot.
+        // Wrap the fake bootstrap address space and allocate its arena slot.
         let bootstrap_inner = fake_inner(&mmu, frame(0x4000_0000));
         let bootstrap_as = AddressSpace::wrap_bootstrap(bootstrap_inner);
         let as_handle = create_address_space(&mut arena, bootstrap_as).unwrap();
@@ -997,6 +949,19 @@ mod tests {
     }
 
     #[test]
+    fn resolve_address_space_cap_accepts_empty_v1_rights() {
+        let (mut table, _, handle, _, _) = bootstrap_setup();
+        let restricted = table
+            .insert_root(Capability::new(
+                CapRights::empty(),
+                CapObject::AddressSpace(handle),
+            ))
+            .unwrap();
+
+        assert_eq!(resolve_address_space_cap(&table, restricted), Ok(handle));
+    }
+
+    #[test]
     fn resolve_address_space_cap_returns_wrong_kind_on_endpoint_cap() {
         // Mint a non-AS cap (Endpoint) and try to resolve it as an AS cap.
         let mut table = CapabilityTable::new();
@@ -1013,10 +978,13 @@ mod tests {
 
     #[test]
     fn cap_create_address_space_consumes_one_pmm_frame_and_mints_cap() {
+        let mut backing = ZeroedFrameBacking::<2>::default();
         let (mut table, parent_cap, _bootstrap_as, mmu, mut arena) = bootstrap_setup();
         // PMM has exactly two frames available; we expect cap_create to
         // consume one of them.
-        let mut pmm = VecFrameProvider::new(vec![frame(0x5000_0000), frame(0x5000_1000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
         let pmm_before = pmm.remaining();
 
         let new_cap = cap_create_address_space(
@@ -1041,7 +1009,7 @@ mod tests {
     #[test]
     fn cap_create_address_space_returns_out_of_frames_on_pmm_exhaustion() {
         let (mut table, parent_cap, _, mmu, mut arena) = bootstrap_setup();
-        let mut pmm = VecFrameProvider::new(vec![]); // PMM pre-drained
+        let mut pmm = VecFrameProvider::default(); // PMM pre-drained
 
         let result = cap_create_address_space(
             &mut table,
@@ -1060,6 +1028,7 @@ mod tests {
 
     #[test]
     fn cap_create_address_space_rejects_wrong_parent_kind() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         // Parent cap is an Endpoint cap, not an AS cap.
         let mmu = FakeMmu::new();
         let mut arena: AddressSpaceArena<FakeMmu> = AddressSpaceArena::new();
@@ -1070,7 +1039,9 @@ mod tests {
             CapObject::Endpoint(ep_handle),
         );
         let ep_cap_handle = table.insert_root(ep_cap).unwrap();
-        let mut pmm = VecFrameProvider::new(vec![frame(0x5000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
 
         let result = cap_create_address_space(
             &mut table,
@@ -1091,6 +1062,7 @@ mod tests {
 
     #[test]
     fn cap_create_address_space_rejects_widened_rights() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         // Parent has DERIVE but not DUPLICATE; child cannot request
         // DUPLICATE (widening). Note: parent MUST have DERIVE to even
         // attempt the widen check — the DERIVE check fires first per
@@ -1107,7 +1079,9 @@ mod tests {
             CapObject::AddressSpace(as_handle),
         );
         let derive_only_cap_handle = table.insert_root(derive_only_cap).unwrap();
-        let mut pmm = VecFrameProvider::new(vec![frame(0x5000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
 
         let result = cap_create_address_space(
             &mut table,
@@ -1127,6 +1101,7 @@ mod tests {
 
     #[test]
     fn cap_create_address_space_rejects_missing_derive() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         // Parent has empty rights — no DERIVE authority. The wrapper
         // must reject with InsufficientRights before touching PMM.
         // Mirrors `CapabilityTable::cap_derive`'s discipline.
@@ -1138,7 +1113,9 @@ mod tests {
         let as_handle = create_address_space(&mut arena, bootstrap_as).unwrap();
         let no_derive_cap = Capability::new(CapRights::empty(), CapObject::AddressSpace(as_handle));
         let no_derive_cap_handle = table.insert_root(no_derive_cap).unwrap();
-        let mut pmm = VecFrameProvider::new(vec![frame(0x5000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
 
         let result = cap_create_address_space(
             &mut table,
@@ -1159,32 +1136,98 @@ mod tests {
 
     #[test]
     fn cap_map_installs_mapping_and_flushes_tlb() {
-        let (table, bootstrap_cap, _bootstrap_as, mmu, mut arena) = bootstrap_setup();
-        let mut pmm = VecFrameProvider::new(vec![frame(0x6000_0000)]);
-        let va = VirtAddr(0x0001_0000);
-        let pa = frame(0x7000_0000);
-
-        cap_map(
-            &table,
+        let mut backing = ZeroedFrameBacking::<1>::default();
+        let (mut table, bootstrap_cap, bootstrap_as, mmu, mut arena) = bootstrap_setup();
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
+        let task_cap = cap_create_address_space(
+            &mut table,
             bootstrap_cap,
+            CapRights::empty(),
             &mmu,
             &mut pmm,
             &mut arena,
-            va,
-            pa,
-            MappingFlags::WRITE,
         )
-        .expect("cap_map on bootstrap AS with healthy inputs must succeed");
+        .unwrap();
+        let task_as = super::resolve_address_space_cap(&table, task_cap).unwrap();
+        let va = VirtAddr(0x0001_0000);
+        let boot_frame = frame(0x7000_0000);
+        let task_frame = frame(0x7000_1000);
 
-        // The FakeMmu records flush calls via `tlb_address_invalidations`.
-        // The flush token's `flush(mmu)` invokes `invalidate_tlb_address(va)`.
-        assert_eq!(mmu.tlb_address_invalidations(), vec![va]);
+        for (cap, pa) in [(bootstrap_cap, boot_frame), (task_cap, task_frame)] {
+            cap_map(
+                &table,
+                cap,
+                &mmu,
+                &mut pmm,
+                &mut arena,
+                va,
+                pa,
+                MappingFlags::WRITE,
+            )
+            .unwrap();
+        }
+
+        for (handle, pa) in [(bootstrap_as, boot_frame), (task_as, task_frame)] {
+            let target = get_address_space(&arena, handle).unwrap();
+            assert_eq!(
+                mmu.translate(target.inner(), va),
+                Ok((pa, MappingFlags::WRITE))
+            );
+        }
+        assert_eq!(
+            cap_unmap(&table, task_cap, &mmu, &mut arena, va),
+            Ok(task_frame)
+        );
+        let bootstrap = get_address_space(&arena, bootstrap_as).unwrap();
+        assert_eq!(
+            mmu.translate(bootstrap.inner(), va),
+            Ok((boot_frame, MappingFlags::WRITE))
+        );
+        assert_eq!(mmu.tlb_address_invalidations(), vec![va, va, va]);
+        assert_eq!(mmu.tlb_all_count(), 0);
+    }
+
+    #[test]
+    fn cap_map_and_unmap_preserve_committed_results_when_full_invalidation_is_required() {
+        let (table, cap, handle, mmu, mut arena) = bootstrap_setup();
+        let mmu = mmu.with_full_invalidation();
+        let mut frames = VecFrameProvider::default();
+        let va = VirtAddr(0x0001_0000);
+        let pa = frame(0x7000_0000);
+
+        assert_eq!(
+            cap_map(
+                &table,
+                cap,
+                &mmu,
+                &mut frames,
+                &mut arena,
+                va,
+                pa,
+                MappingFlags::WRITE
+            ),
+            Ok(())
+        );
+        let target = get_address_space(&arena, handle).unwrap();
+        assert_eq!(
+            mmu.translate(target.inner(), va),
+            Ok((pa, MappingFlags::WRITE))
+        );
+        assert_eq!(mmu.tlb_all_count(), 1);
+
+        assert_eq!(cap_unmap(&table, cap, &mmu, &mut arena, va), Ok(pa));
+        let target = get_address_space(&arena, handle).unwrap();
+        assert_eq!(mmu.translate(target.inner(), va), Err(MmuError::NotMapped));
+        assert_eq!(mmu.tlb_all_count(), 2);
+        assert!(mmu.tlb_address_invalidations().is_empty());
     }
 
     #[test]
     fn cap_map_wraps_mmu_error_passthrough() {
         let (table, bootstrap_cap, _, mmu, mut arena) = bootstrap_setup();
-        let mut pmm = VecFrameProvider::new(vec![]);
+        let mut pmm = VecFrameProvider::default();
         // FakeMmu::map returns MisalignedAddress for non-page-aligned VAs.
         let bad_va = VirtAddr(0x0001_0001);
         let pa = frame(0x7000_0000);
@@ -1215,7 +1258,7 @@ mod tests {
         let ep_handle = crate::obj::EndpointHandle::test_handle(0, 0);
         let ep_cap = Capability::new(CapRights::empty(), CapObject::Endpoint(ep_handle));
         let ep_cap_handle = table.insert_root(ep_cap).unwrap();
-        let mut pmm = VecFrameProvider::new(vec![]);
+        let mut pmm = VecFrameProvider::default();
 
         let result = cap_map(
             &table,
@@ -1237,7 +1280,7 @@ mod tests {
     #[test]
     fn cap_unmap_returns_unmapped_frame() {
         let (table, bootstrap_cap, _, mmu, mut arena) = bootstrap_setup();
-        let mut pmm = VecFrameProvider::new(vec![]);
+        let mut pmm = VecFrameProvider::default();
         let va = VirtAddr(0x0001_0000);
         let pa = frame(0x7000_0000);
 
@@ -1279,9 +1322,9 @@ mod tests {
     // ── MR-018: pin the `Mmu::map` failure contract through `cap_map` ──────────
     //
     // `FakeMmu` has a flat-HashMap design with no intermediate page
-    // tables, so it can never return `MmuError::OutOfFrames` (mid-walk
-    // intermediate-table allocation failure) or `MmuError::BlockMapped`
-    // (walk hits a 2 MiB block descriptor) — the two clauses of the
+    // tables, so it cannot model `MmuError::OutOfFrames` during table
+    // allocation or `MmuError::AlreadyMapped` from a block descriptor.
+    // These are two clauses of the
     // `Mmu::map` failure contract that `cap_map` rides for unsafe-free
     // callers (C2-006). The sibling test-hal stream's `OutOfFramesMmu` /
     // `BlockMappedMmu` decorators inject exactly those failures *before*
@@ -1335,7 +1378,7 @@ mod tests {
         let (table, bootstrap_cap, mut arena) = bootstrap_setup_generic(&mmu);
 
         // Empty provider → the intermediate-frame alloc fails.
-        let mut empty = VecFrameProvider::new(vec![]);
+        let mut empty = VecFrameProvider::default();
         let va = VirtAddr(0x0001_0000);
         let pa = frame(0x7000_0000);
 
@@ -1382,9 +1425,10 @@ mod tests {
     }
 
     #[test]
-    fn cap_map_propagates_block_mapped_and_leaves_no_mapping() {
-        // C2-006: drive `cap_map` through the `Mmu::map` `BlockMapped`
-        // clause. `BlockMappedMmu` returns `BlockMapped` for a blocked
+    fn cap_map_propagates_already_mapped_for_a_block_descriptor() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
+        // C2-006: drive `cap_map` through the `Mmu::map` `AlreadyMapped`
+        // clause. `BlockMappedMmu` returns `AlreadyMapped` for a blocked
         // VA before any AS mutation and without consuming `pa`.
         let va = VirtAddr(0x0001_0000);
         let mmu = BlockMappedMmu::with_blocked([va]);
@@ -1392,8 +1436,10 @@ mod tests {
 
         // A populated provider proves the failure is the block descriptor,
         // not frame exhaustion: even with frames available, the blocked VA
-        // must short-circuit to BlockMapped.
-        let mut pmm = VecFrameProvider::new(vec![frame(0x6000_0000)]);
+        // must short-circuit to AlreadyMapped.
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
         let pa = frame(0x7000_0000);
         let pmm_before = pmm.remaining();
 
@@ -1411,9 +1457,9 @@ mod tests {
         assert!(
             matches!(
                 result,
-                Err(AddressSpaceError::MmuMapError(MmuError::BlockMapped))
+                Err(AddressSpaceError::MmuMapError(MmuError::AlreadyMapped))
             ),
-            "cap_map must propagate BlockMapped from Mmu::map"
+            "cap_map must propagate AlreadyMapped from Mmu::map"
         );
 
         // `pa` not consumed and no intermediate frame pulled: the block
@@ -1421,7 +1467,7 @@ mod tests {
         assert_eq!(
             pmm.remaining(),
             pmm_before,
-            "BlockMapped must fire before any frame is consumed"
+            "AlreadyMapped must fire before any frame is consumed"
         );
 
         // No mapping installed and no TLB flush issued.
@@ -1430,7 +1476,7 @@ mod tests {
         assert_eq!(
             as_ref.inner().mapping_count(),
             0,
-            "no mapping must be installed on the BlockMapped error path"
+            "no mapping must be installed on the blocked VA error path"
         );
         assert!(
             mmu.inner().tlb_address_invalidations().is_empty(),
@@ -1457,13 +1503,16 @@ mod tests {
 
     #[test]
     fn cap_create_uses_cap_derive_so_revoke_parent_invalidates_child() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         // Pin ADR-0014 revocation semantics: a cap produced by
         // cap_create_address_space must be a *child* of the parent cap
         // in the derivation tree so that revoking the parent also
         // destroys the child.  If cap_create were using insert_root the
         // child would be a tree root and survive the parent's revocation.
         let (mut table, parent_cap, _bootstrap_as, mmu, mut arena) = bootstrap_setup();
-        let mut pmm = VecFrameProvider::new(vec![frame(0x5000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
 
         let child_cap = cap_create_address_space(
             &mut table,
@@ -1506,6 +1555,7 @@ mod tests {
         // the load-bearing leak signature.
         use crate::cap::MAX_DERIVATION_DEPTH;
 
+        let mut backing = ZeroedFrameBacking::<1>::default();
         let mmu = FakeMmu::new();
         let mut arena: AddressSpaceArena<FakeMmu> = AddressSpaceArena::new();
         let mut table = CapabilityTable::new();
@@ -1536,7 +1586,9 @@ mod tests {
         // Seed PMM with one frame: if the preflight is missing,
         // step 4 will consume it before cap_derive trips
         // DerivationTooDeep at step 7 — the frame is leaked.
-        let mut pmm = VecFrameProvider::new(vec![frame(0x6000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
 
         let result = cap_create_address_space(
             &mut table,

@@ -312,53 +312,40 @@ unsafe impl Send for QemuVirtGic {}
 // SAFETY: same reasoning as `Send`.
 unsafe impl Sync for QemuVirtGic {}
 
-impl IrqController for QemuVirtGic {
-    fn enable(&self, irq: IrqNumber) {
+impl QemuVirtGic {
+    fn set_bit_register(&self, base: usize, irq: IrqNumber) {
         assert!(
             irq.0 < GIC_MAX_IRQ,
-            "QemuVirtGic::enable: irq.0 = {} exceeds GICv2 architectural max {}",
+            "QemuVirtGic::{}: irq.0 = {} exceeds GICv2 architectural max {}",
+            if base == GICD_ISENABLER_BASE {
+                "enable"
+            } else {
+                "disable"
+            },
             irq.0,
             GIC_MAX_IRQ,
         );
         let n = irq.0 as usize;
-        let reg_offset = GICD_ISENABLER_BASE.saturating_add((n / 32).saturating_mul(4));
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "n % 32 is in 0..32; fits trivially in u32"
-        )]
-        let bit = 1u32 << ((n % 32) as u32);
-        // SAFETY: `irq.0 < GIC_MAX_IRQ` (1020) is enforced by the
-        // assertion above; therefore `n / 32 < 32` and
-        // `reg_offset = 0x100 + 4 * (n / 32)` lies in `[0x100, 0x180)`
-        // — well within the distributor window. Writing a 1 bit to
-        // ISENABLER is a per-bit *set* operation (writing 0 to other
-        // bits has no effect), so the call is idempotent against
-        // already-enabled lines. Rejected alternative: read-modify-
-        // write — unnecessary because the semantics of ISENABLER are
-        // write-only-bit-set. Audit: UNSAFE-2026-0019.
+        let reg_offset = base.saturating_add((n / 32).saturating_mul(4));
+        let bit = 1u32 << (n % 32);
+        // SAFETY: the two private call sites supply the set-enable (0x100)
+        // and clear-enable (0x180) bank bases. The IRQ guard gives n / 32 < 32,
+        // so the aligned offset lies in [0x100, 0x180) or [0x180, 0x200)
+        // within the distributor window. The one-bit write sets or clears
+        // just this line. A read-modify-write could affect unrelated lines
+        // because the register treats every written 1 as an operation.
+        // Audit: UNSAFE-2026-0019.
         unsafe { self.write_distributor(reg_offset, bit) };
+    }
+}
+
+impl IrqController for QemuVirtGic {
+    fn enable(&self, irq: IrqNumber) {
+        self.set_bit_register(GICD_ISENABLER_BASE, irq);
     }
 
     fn disable(&self, irq: IrqNumber) {
-        assert!(
-            irq.0 < GIC_MAX_IRQ,
-            "QemuVirtGic::disable: irq.0 = {} exceeds GICv2 architectural max {}",
-            irq.0,
-            GIC_MAX_IRQ,
-        );
-        let n = irq.0 as usize;
-        let reg_offset = GICD_ICENABLER_BASE.saturating_add((n / 32).saturating_mul(4));
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "n % 32 is in 0..32; fits trivially in u32"
-        )]
-        let bit = 1u32 << ((n % 32) as u32);
-        // SAFETY: range invariant established by the assertion above,
-        // same as `enable`. `reg_offset` lies in `[0x180, 0x200)` —
-        // within the distributor window. Writing a 1 bit to
-        // ICENABLER is a per-bit *clear* operation; idempotent
-        // against already-disabled lines. Audit: UNSAFE-2026-0019.
-        unsafe { self.write_distributor(reg_offset, bit) };
+        self.set_bit_register(GICD_ICENABLER_BASE, irq);
     }
 
     fn acknowledge(&self) -> Option<IrqNumber> {

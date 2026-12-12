@@ -31,6 +31,7 @@ A security review is a **separate pass** from the code review — it is performe
 
 | Date | Scope | Verdict | File |
 |------|-------|---------|------|
+| 2026-12-12 | Phase C planning preflight, sequential advisory security pass | Changes requested for planning; no runtime approval | [2026-12-12-phase-c-preflight.md](2026-12-12-phase-c-preflight.md) |
 | 2026-10-15 | B.2-2 integrated Step13 ab847ee..7d1eca0; both fresh rounds, one Low fixed/verified, zero new R2 or unresolved findings; final-tip/human gates separate | Approve | [2026-10-15-phase-b2-track2-integration.md](2026-10-15-phase-b2-track2-integration.md) |
 | 2026-10-15 | T056 integration91a64b5..4044b79, both fresh rounds and committed-fix reconciliations; nine groups closed, Step13/final-tip/maintainer gates pending | Approve | [2026-10-15-t056-integration.md](2026-10-15-t056-integration.md) |
 | 2026-04-21 | Tyrne project → Phase A exit (Phase 1–4c bootstrap + A1–A6 kernel core) | Changes requested (3 Phase-B blockers; no Phase-A exit blocker) | [2026-04-21-tyrne-to-phase-a.md](2026-04-21-tyrne-to-phase-a.md) |
@@ -60,3 +61,16 @@ A security review is a **separate pass** from the code review — it is performe
 | 2026-10-13 | T-054 stable planned ADR identities, f8c9b7f..a93926b; both fresh eight-axis passes/33 prompts | Both scoped Approve; one unique R1 Low fixed, zero new R2 or unresolved findings; HIGH T-038 remains open | [2026-10-13-t054-planned-adr-identities.md](2026-10-13-t054-planned-adr-identities.md) |
 | 2026-10-13 | T-047 roadmap live/archive/B6/Phase-C reconciliation — both fresh paired rounds; zero source findings | Approve | [2026-10-13-t047-roadmap-state-reconciliation.md](2026-10-13-t047-roadmap-state-reconciliation.md) |
 | 2026-10-13 | T-056 Step 11 host-input/navigation integrity and availability; both rounds plus replacement R2 committed-fix verification, all eight axes/33 prompts | Scoped Approve at830de9d; no unresolved verified finding, remaining T-056/hosted/maintainer gates pending | [2026-10-13-t056-parser.md](2026-10-13-t056-parser.md) |
+| 2026-12-12 | B.2 Step 1: syscall clobber, MMU fake, PMM validation and bootstrap AS | Independent review and committed corrections | [2026-12-12-phase-b2-step1.md](2026-12-12-phase-b2-step1.md) |
+| 2026-12-12 | B.2 Step 2: bounded console and normal-memory-only user copies | Independent review and committed corrections | [2026-12-12-phase-b2-step2.md](2026-12-12-phase-b2-step2.md) |
+| 2026-12-12 | B.2 Step 3: root-bound flush tokens and committed mutation recovery | Independent code and security review | [2026-12-12-phase-b2-step3.md](2026-12-12-phase-b2-step3.md) |
+| 2026-12-12 | B.2 Step 4: address and trap-frame contracts | Independent code and security review | [2026-12-12-phase-b2-step4.md](2026-12-12-phase-b2-step4.md) |
+| 2026-12-12 | B.2 Step 5: capability slot identity and derivation tree | Independent code and security review | [2026-12-12-phase-b2-step5.md](2026-12-12-phase-b2-step5.md) |
+| 2026-12-12 | B.2 Step 7 — memory ownership, user copy, scheduler and GIC | Independent code and security review | [2026-12-12-phase-b2-step7.md](2026-12-12-phase-b2-step7.md) |
+| 2026-12-12 | B.2 Step 8 — diagnostic console and ABI authority | Independent code and security review | [2026-12-12-phase-b2-step8.md](2026-12-12-phase-b2-step8.md) |
+| 2026-12-12 | B.2 Step 9 — EL0 trust boundary and measurement isolation | Both rounds complete with committed corrections | [2026-12-12-phase-b2-step9.md](2026-12-12-phase-b2-step9.md) |
+| 2026-12-12 | B.2 Step 10 — scheduler, IPC and unsafe audit | Both rounds complete with committed corrections | [2026-12-12-phase-b2-step10.md](2026-12-12-phase-b2-step10.md) |
+| 2026-12-12 | B.2 Step 11 — SMP entry requirements and v1 BSP audit | Both rounds complete with committed corrections | [2026-12-12-phase-b2-step11.md](2026-12-12-phase-b2-step11.md) |
+| 2026-12-12 | B.2 Step 12 — integration and synchronous FP/SIMD repair | Independent code and security review | [2026-12-12-phase-b2-step12.md](2026-12-12-phase-b2-step12.md) |
+| 2026-12-12 | B.2 Step 6: caller isolation and ABI error ordering | Independent code and security review | [2026-12-12-phase-b2-step6.md](2026-12-12-phase-b2-step6.md) |
+| 2026-12-12 | Phase B.2 integrated candidate, whole-bridge security evidence | Approve for maintainer integration review | [2026-12-12-phase-b2-candidate.md](2026-12-12-phase-b2-candidate.md) |

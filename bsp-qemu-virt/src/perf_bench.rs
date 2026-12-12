@@ -21,14 +21,16 @@
 //!   ns/cycle = elapsed / N (and note the composition, since the context-switch
 //!   leg is measured independently above).
 //!
-//! ## Why this needs no new `unsafe`
+//! ## Timing and safety contracts
 //!
 //! The timestamp is [`QemuVirtCpu`]'s safe [`Timer::now_ns`] (the `CNTVCT_EL0`
-//! `MRS` it wraps is already audited as **UNSAFE-2026-0015**). The only
-//! `unsafe` here is *calling* the already-audited scheduler/IPC bridge entry
+//! `MRS` it wraps is already audited as **UNSAFE-2026-0015**). The
+//! common bench uses the existing audited scheduler/IPC bridge entry
 //! points (`yield_now` / `ipc_*_and_yield` / `start` / `add_task`), under the
 //! exact [ADR-0021] no-`&mut`-across-switch discipline the demo tasks use
 //! (**UNSAFE-2026-0014** + the `StaticCell` mechanics UNSAFE-2026-0010/0013).
+//! The console measurement reads published boot state and uses the checked
+//! copy boundary under UNSAFE-2026-0010 and UNSAFE-2026-0030.
 //! No new register access and no exposure of `CNTVCT_EL0` to EL0 (T-029 AC#4 /
 //! the timing-side-channel constraint) — these are kernel-mode (EL1) reads.
 //!
@@ -51,7 +53,7 @@ use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use tyrne_hal::{Cpu, FmtWriter, Timer, VirtAddr};
 use tyrne_kernel::cap::{CapHandle, CapObject, CapRights, Capability, CapabilityTable};
 use tyrne_kernel::ipc::{IpcQueues, Message};
-use tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE;
+use tyrne_kernel::mm::AddressSpaceHandle;
 use tyrne_kernel::obj::endpoint::{create_endpoint, Endpoint, EndpointArena};
 use tyrne_kernel::obj::task::{create_task, Task, TaskArena};
 use tyrne_kernel::obj::task_loader::{load_image, task_create_from_image};
@@ -117,7 +119,7 @@ const _: () = assert!(
 ///
 /// Number 0 decodes to `BadSyscallNumber` **before** any capability is touched
 /// (no cap lookup, no yield, no log), so each `svc` is the *pure* fixed
-/// round-trip overhead (trap + 272-byte frame save + decode + return) with no
+/// round-trip overhead (trap, 800 bytes of saved state, decode and return) with no
 /// side effect — and the task never switches away, so `syscall_entry` sees
 /// back-to-back entries until the kernel forces termination after N.
 #[rustfmt::skip]
@@ -149,7 +151,7 @@ static EL0_ACCUM_NS: AtomicU64 = AtomicU64::new(0);
     clippy::panic,
     reason = "one-shot measurement-build setup aborts if trusted static image, capacity, or object invariants fail"
 )]
-pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
+pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressSpaceHandle) -> ! {
     {
         let mut w = FmtWriter(console);
         let _ = writeln!(
@@ -160,7 +162,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
 
     // Task arena.
     // SAFETY: `.bss`-resident StaticCell; single-core and the scheduler is not
-    // started, so this write-once publish is unaliased. Audit: UNSAFE-2026-0001.
+    // started, so this write-once publish is unaliased. Audit: UNSAFE-2026-0010.
     unsafe {
         (*crate::TASK_ARENA.0.get()).write(TaskArena::default());
     }
@@ -200,14 +202,17 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
     // `TaskHandle`).
     // SAFETY: `TASK_ARENA` + `BOOTSTRAP_AS_TABLE` are written above; the momentary
     // `&mut`s are scoped to this block and drop before any task runs (no
-    // cross-switch borrow per [ADR-0021]). Audit: UNSAFE-2026-0010 + UNSAFE-2026-0014.
+    // cross-switch borrow per [ADR-0021]). The paired console build also
+    // measures its dedicated, initialized image/stack pages before tasks
+    // can change the tables. Audit: UNSAFE-2026-0010 + UNSAFE-2026-0014 +
+    // UNSAFE-2026-0030.
     let (driver_h, partner_h, idle_h, el0_task_h, el0_as_h) = unsafe {
         let arena = &mut *crate::TASK_ARENA.as_mut_ptr();
-        let d = create_task(arena, Task::new(0, BOOTSTRAP_ADDRESS_SPACE_HANDLE))
+        let d = create_task(arena, Task::new(0, bootstrap_as_handle))
             .expect("perf-bench: create driver task failed");
-        let p = create_task(arena, Task::new(1, BOOTSTRAP_ADDRESS_SPACE_HANDLE))
+        let p = create_task(arena, Task::new(1, bootstrap_as_handle))
             .expect("perf-bench: create partner task failed");
-        let i = create_task(arena, Task::new(2, BOOTSTRAP_ADDRESS_SPACE_HANDLE))
+        let i = create_task(arena, Task::new(2, bootstrap_as_handle))
             .expect("perf-bench: create idle task failed");
 
         let bootstrap_table = (*crate::BOOTSTRAP_AS_TABLE.0.get()).assume_init_mut();
@@ -237,6 +242,17 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
                 _ => panic!("perf-bench: task_create_from_image returned a non-Task cap"),
             }
         };
+        #[cfg(feature = "debug-console")]
+        {
+            // Both boot statics are published above. The newly loaded task
+            // owns the mapped image and stack. No task is running or can
+            // change the mappings. Audit: UNSAFE-2026-0010 + UNSAFE-2026-0030.
+            let mmu = *(*crate::MMU.0.get()).assume_init_ref();
+            let as_arena = (*crate::AS_ARENA.0.get()).assume_init_ref();
+            let space = tyrne_kernel::mm::get_address_space(as_arena, el0_as_h)
+                .expect("perf user copy: loaded address space must be live");
+            crate::perf_user_copy::run(cpu, console, mmu, space, &loaded);
+        }
         (d, p, i, el0_task_h, el0_as_h)
     };
 
@@ -262,7 +278,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
     );
 
     // Publish the IPC state + the two tables + the EL0 task's own (empty) table.
-    // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0001.
+    // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
     unsafe {
         (*crate::EP_ARENA.0.get()).write(ep_arena);
         (*crate::IPC_QUEUES.0.get()).write(IpcQueues::new());
@@ -283,7 +299,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
     // `init_user_context` / `init_context`; each stack top is 16-byte aligned
     // (TaskStack repr) and outlives the run; kernel entries are `fn() -> !`; the
     // EL0 task's `user_sp` (loader page-aligned) + `kernel_stack_top` are
-    // 16-byte-aligned + non-null (debug-asserted by `add_user_task`). No `&mut
+    // 16-byte-aligned + non-null (checked by `add_user_task`). No `&mut
     // Scheduler` crosses a switch ([ADR-0021]). Audit: UNSAFE-2026-0009 +
     // UNSAFE-2026-0011 (`top()`) + UNSAFE-2026-0014 + UNSAFE-2026-0032 (`enter_el0`).
     unsafe {
@@ -302,7 +318,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
             .add_task(
                 cpu,
                 driver_h,
-                BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                bootstrap_as_handle,
                 bench_driver,
                 crate::TASK_A_STACK.top(),
             )
@@ -311,7 +327,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
             .add_task(
                 cpu,
                 partner_h,
-                BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                bootstrap_as_handle,
                 bench_partner,
                 crate::TASK_B_STACK.top(),
             )
@@ -320,12 +336,12 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
             core::ptr::from_mut(&mut sched),
             cpu,
             idle_h,
-            BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+            bootstrap_as_handle,
             crate::idle_entry,
             crate::TASK_IDLE_STACK.top(),
         );
     }
-    // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0001.
+    // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
     unsafe {
         (*crate::SCHED.0.get()).write(sched);
     }
@@ -519,10 +535,13 @@ fn partner_recv(cpu: &QemuVirtCpu) {
 /// [`SyscallEffect::Terminate`] — which ends the EL0 bench (`task_exit_current`)
 /// and hands off to the driver/partner ctx+IPC benches. Otherwise returns
 /// `effect` unchanged (the rejected `svc`'s `Resume`), so the EL0 task loops.
+/// The first entry checks that the BSP selected the task's binding, before
+/// the warm-up ends and timed samples start.
 ///
 /// `Relaxed` atomics: single-core and `syscall_entry` runs with IRQs masked, so
 /// entries are strictly serial — there is no concurrent access to order.
-pub fn el0_roundtrip_tick(effect: SyscallEffect) -> SyscallEffect {
+#[inline]
+pub fn el0_roundtrip_tick(effect: SyscallEffect, is_bound: bool) -> SyscallEffect {
     // SAFETY: `CPU` / `CONSOLE` are initialised before `start()`; single-core
     // cooperative, IRQs masked in the SVC handler. Audit: UNSAFE-2026-0010.
     let cpu = unsafe { (*crate::CPU.0.get()).assume_init_ref() };
@@ -533,7 +552,11 @@ pub fn el0_roundtrip_tick(effect: SyscallEffect) -> SyscallEffect {
     // n == 0: first entry — no previous timestamp, so no delta yet.
     // 1..=EL0_WARMUP: warm-up deltas (skipped).
     // EL0_WARMUP+1 ..= EL0_WARMUP+N: the N timed deltas.
-    if n == 0 || n <= EL0_WARMUP {
+    if n <= EL0_WARMUP {
+        assert!(
+            n != 0 || is_bound,
+            "perf-bench: the initial EL0 entry must select the benchmark task's complete binding"
+        );
         return effect;
     }
     EL0_ACCUM_NS.fetch_add(now.saturating_sub(prev), Ordering::Relaxed);

@@ -14,7 +14,10 @@ cat > "$PROBE_DIR/bin/qemu-system-aarch64" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$@" > "$QEMU_TEST_ARGS"
-printf '%s\n' 'hello from userspace' 'tyrne: userspace task exited' 'tyrne: all tasks complete'
+if [[ "${QEMU_TEST_GREETING:-0}" == 1 ]]; then
+    printf '%s\n' 'hello from userspace'
+fi
+printf '%s\n' 'tyrne: userspace task exited' 'tyrne: all tasks complete'
 STUB
 chmod +x "$PROBE_DIR/bin/qemu-system-aarch64"
 export PATH="$PROBE_DIR/bin:$PATH"
@@ -87,5 +90,14 @@ for invalid in 0 abc -1 1.5 '' --int; do
     grep -q -- '--timeout' "$PROBE_DIR/output"
 done
 check_smp 1 tools/smoke.sh --timeout 1 --int "$ELF"
+check_smp 1 env QEMU_TEST_GREETING=1 tools/smoke.sh --release --debug-console "$ELF"
 check_smp 1 tools/run-qemu.sh --release --int-log "$ELF"
+ALT_TARGET="$PROBE_DIR/target with spaces"
+ALT_ELF="$ALT_TARGET/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt"
+mkdir -p "$(dirname "$ALT_ELF")"
+touch "$ALT_ELF"
+check_run 0 env CARGO_TARGET_DIR="$ALT_TARGET" tools/run-qemu.sh
+[[ "$(tail -n 1 "$QEMU_TEST_ARGS")" == "$ALT_ELF" ]]
+check_run 0 env -u CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR="$ALT_TARGET" tools/run-qemu.sh
+[[ "$(tail -n 1 "$QEMU_TEST_ARGS")" == "$ALT_ELF" ]]
 printf 'PASS: %s QEMU tooling argument cases (stubbed QEMU; no SMP claim)\n' "$CASES"

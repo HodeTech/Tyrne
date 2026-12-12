@@ -2,11 +2,11 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
-- **Status:** Ready
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
-- **Informs:** none
+- **Informs:** [T-076](T-076-v1-boot-audit-and-irq-comments.md)
 - **ADRs required:** none
 
 ---
@@ -23,12 +23,12 @@ The log is append-only ([`unsafe-policy.md`](../../../standards/unsafe-policy.md
 
 ## Acceptance criteria
 
-- [ ] UNSAFE-2026-0028 gains an appended Amendment stating that its sole call site is the bootstrap-AS wrap block in `kernel_main_high` (`bsp-qemu-virt/src/main.rs:1176`, `from_existing_root`) and that the `kernel_entry` wording in its Location (log line 636), Operation (637), Invariants (640) and Status (649) is historical. No existing line of the entry is edited.
-- [ ] UNSAFE-2026-0001 gains an Amendment covering the persistent Console built in `kernel_main_high`, `Pl011Uart::new(tyrne_hal::phys_to_kernel_va(PL011_UART_BASE))` (`main.rs:1013-1015`): new function, new address expression (the high-half alias of the same PL011), the three original invariants restated for it, and a sentence that the `kernel_entry` early console (`main.rs:841`) stays covered by the original body.
-- [ ] UNSAFE-2026-0030: the title question (log line 676) is decided and recorded in the review history (Open decisions). Default: the `###` heading is left unchanged and an Amendment states that it names the original primitive while both `unsafe` blocks use `core::ptr::copy` (`user_access.rs:245,313`). If the maintainer instead rules for a rename, every inbound `#unsafe-2026-0030--…` anchor (7 occurrences in 6 files, listed in Design notes) is repointed in the same commit.
-- [ ] UNSAFE-2026-0008 and UNSAFE-2026-0014 each gain an Amendment stating the precondition their distinct-task-index invariant silently depends on: no live `TaskHandle` in `current`/`ready`/`idle` names a slot whose Arena generation has since advanced (no task-slot reuse). Each says why it holds in v1 (evidence in Design notes) and that the future task/slot-reclamation lifecycle ADR must carry it as an acceptance criterion.
-- [ ] Policy compliance for every Amendment added: the exact `**Amendment (YYYY-MM-DD, commit SHA): <short title>.**` header (the SHA may be backfilled after the commit, as [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md) step 5 allows); placed at the end of its own entry; a `Reviewed by` line in the style of that entry, repeating the second-reviewer requirement for 0028 and 0030, whose entries state it ([`unsafe-policy.md`](../../../standards/unsafe-policy.md) Review items 3-4); `git diff` of the log shows no removed line.
-- [ ] Tests: the tag cross-check in Approach prints nothing before and after, the entry count is still 33, and the Amendment count rises by exactly the number added (five on the default path: 0001, 0008, 0014, 0028, 0030), with the before/after numbers recorded in the review history.
+- [x] UNSAFE-2026-0028 gains an appended Amendment stating that its sole call site is the bootstrap-AS wrap block in `kernel_main_high` (`bsp-qemu-virt/src/main.rs:1176`, `from_existing_root`) and that the `kernel_entry` wording in its Location (log line 636), Operation (637), Invariants (640) and Status (649) is historical. No existing line of the entry is edited.
+- [x] UNSAFE-2026-0001 gains an Amendment covering the persistent Console built in `kernel_main_high`, `Pl011Uart::new(tyrne_hal::phys_to_kernel_va(PL011_UART_BASE))` (`main.rs:1013-1015`): new function, new address expression (the high-half alias of the same PL011), the three original invariants restated for it, and a sentence that the `kernel_entry` early console (`main.rs:841`) stays covered by the original body.
+- [x] UNSAFE-2026-0030: the title question (log line 676) is decided and recorded in the review history (Open decisions). Default: the `###` heading is left unchanged and an Amendment states that it names the original primitive while both `unsafe` blocks use `core::ptr::copy` (`user_access.rs:245,313`). If the maintainer instead rules for a rename, every inbound `#unsafe-2026-0030--…` anchor (7 occurrences in 6 files, listed in Design notes) is repointed in the same commit.
+- [x] UNSAFE-2026-0008 and UNSAFE-2026-0014 each gain an Amendment stating the precondition their distinct-task-index invariant silently depends on: no live `TaskHandle` in `current`/`ready`/`idle` names a slot whose Arena generation has since advanced (no task-slot reuse). Each says why it holds in v1 (evidence in Design notes) and that the future task/slot-reclamation lifecycle ADR must carry it as an acceptance criterion.
+- [x] Policy compliance for every Amendment added: the exact `**Amendment (YYYY-MM-DD, commit SHA): <short title>.**` header (the SHA may be backfilled after the commit, as [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md) step 5 allows); placed at the end of its own entry; a `Reviewed by` line in the style of that entry, repeating the second-reviewer requirement for 0028 and 0030, whose entries state it ([`unsafe-policy.md`](../../../standards/unsafe-policy.md) Review items 3-4); `git diff` of the log shows no removed line.
+- [x] Tests: the tag cross-check in Approach prints nothing before and after, the entry count is still 33, and the Amendment count rises by exactly the number added (five on the default path: 0001, 0008, 0014, 0028, 0030), with the before/after numbers recorded in the review history.
 
 ## Out of scope
 
@@ -52,10 +52,10 @@ git diff --numstat main...HEAD -- docs/audits/unsafe-log.md | awk '$2 != 0'   # 
 
 Beyond the acceptance criteria (documentation-only task):
 
-- [ ] Every `](…)` target in `docs/audits/unsafe-log.md` and in this file resolves (`cd docs/audits && grep -oE '\]\([^)#[:space:]]+' unsafe-log.md | sed 's/^](//' | grep -v '^http' | sort -u | while read -r p; do [ -e "$p" ] || echo "BROKEN: $p"; done` prints nothing).
-- [ ] `git diff --stat` shows only `docs/audits/unsafe-log.md`, this task file, the phase-b2 task index and `docs/roadmap/current.md` (plus the six files carrying inbound anchors only if the rename ruling is taken).
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040` and one `Audit: UNSAFE-2026-NNNN` trailer per amended tag.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] Every `](…)` target in `docs/audits/unsafe-log.md` and in this file resolves (`cd docs/audits && grep -oE '\]\([^)#[:space:]]+' unsafe-log.md | sed 's/^](//' | grep -v '^http' | sort -u | while read -r p; do [ -e "$p" ] || echo "BROKEN: $p"; done` prints nothing).
+- [x] `git diff --stat` shows only `docs/audits/unsafe-log.md`, this task file, the phase-b2 task index and `docs/roadmap/current.md` (plus the six files carrying inbound anchors only if the rename ruling is taken).
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040` and one `Audit: UNSAFE-2026-NNNN` trailer per amended tag.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -70,3 +70,8 @@ Beyond the acceptance criteria (documentation-only task):
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated Step 10 plan | Preserve the historical UNSAFE-2026-0030 heading and all five original entry bodies. Record the live operations, backing invariants and task-lifetime premise in five append-only amendments. Measure tag and amendment counts against the immediately preceding reviewed source. |
+| 2026-12-12 | Implementing agent | `60be10c` adds five dated amendments. Source and log tag sets match before and after with zero orphans. The 33 entries remain. Amendment counts are 85 → 90 at this task's source boundary, with no lines removed. Read the historical 48 as the opening count. The UNSAFE-2026-0030 heading and inbound links are preserved. |
+| 2026-12-12 | Independent code and security reviewers | [Both code rounds](../../reviews/code-reviews/2026-12-12-phase-b2-step10.md) and [both security rounds](../../reviews/security-reviews/2026-12-12-phase-b2-step10.md) complete. Committed corrections verified through `cb2a1f3`. |
+
+Future reclamation must clear every live scheduler reference before slot reuse, including a blocked handle still discoverable in the scheduler's `task_handles` array. This is part of the no-live-reference premise recorded in both amendments.

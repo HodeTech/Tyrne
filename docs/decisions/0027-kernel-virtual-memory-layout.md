@@ -217,6 +217,8 @@ T-016's `Done` flip gates only on its own DoD (host-tests + miri + clippy + kern
 
 - **2026-05-22 — ADR-0030 / ADR-0031 §Context references are reserved slots, not yet-filed files.** §Context names ADR-0030 (syscall ABI) and ADR-0031 (MMU follow-ups / ASID assignment) as future ADRs. These are **reserved slot numbers** — the `phase-b.md` §B5 ADR ledger formally reserves ADR-0030 (Syscall ABI) and ADR-0031 (Initial syscall set / MMU follow-ups) — not claims that files exist today. No `docs/decisions/0030-*.md` or `0031-*.md` file exists yet; both open with B5 userspace work. This matches the §Dependency-chain treatment of ADR-0033 / ADR-0034 (named-but-unallocated placeholders). If the syscall ABI eventually lands under a different number, the §Context references here and in [ADR-0017](0017-ipc-primitive-set.md) / [ADR-0028](0028-address-space-data-structure.md) / [ADR-0029](0029-initial-userspace-image-format.md) are the ones to update.
 
+- **2026-12-12 — Address-space-bound token (T-040).** [ADR-0009's revision notes](0009-mmu-trait.md#revision-notes) define the live root identity check, mismatch behavior and current-core full-invalidation recovery. The VA-only token above describes T-016's original interface. The QEMU BSP continues to use ASID 0 across roots and the same local `VAE1` / `VMALLE1` instructions.
+
 ## References
 
 - [ADR-0009 — `Mmu` HAL trait signature (v1)](0009-mmu-trait.md) — the trait this ADR extends with the `MapperFlush` token return type.

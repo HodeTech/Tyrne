@@ -23,8 +23,7 @@
 //! - [`error`] — [`SyscallError`] + `From<CapError>` / `From<IpcError>` + the
 //!   stable numeric status encoding ([`SyscallError::as_status`]).
 //! - [`abi`] — the register frame types ([`SyscallArgs`] / [`SyscallReturn`] /
-//!   [`SyscallEffect`]), the [`SyscallNumber`] decode (with the release
-//!   debug-gate), and the value↔register packing (`Message`, outcomes,
+//!   [`SyscallEffect`]), the [`SyscallNumber`] decode (including the debug-console feature gate), and the value↔register packing (`Message`, outcomes,
 //!   `Option<CapHandle>` with the null sentinel).
 //! - [`user_access`] — [`UserAccessWindow`] + [`copy_from_user`] /
 //!   [`copy_to_user`]: validated, never-raw-deref access to user memory.
@@ -47,6 +46,8 @@ pub use abi::{
     SyscallReturn, NULL_CAP_HANDLE, RECV_OUTCOME_PENDING, RECV_OUTCOME_RECEIVED,
     SEND_OUTCOME_DELIVERED, SEND_OUTCOME_ENQUEUED,
 };
-pub use dispatch::{dispatch, SyscallContext};
+pub use dispatch::{
+    dispatch, select_task_bindings, FailClosedTable, SyscallCaller, SyscallContext,
+};
 pub use error::{SyscallError, OK_STATUS};
 pub use user_access::{copy_from_user, copy_to_user, UserAccessWindow};

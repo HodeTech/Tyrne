@@ -2,12 +2,12 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** Ready
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** [T-072](T-072-doc-comment-hygiene.md)
-- **ADRs required:** none
+- **ADRs required:** Accepted clarification rider on [ADR-0033](../../../decisions/0033-kernel-high-half-migration.md)
 
 ---
 
@@ -21,12 +21,12 @@ Opened under [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md
 
 ## Acceptance criteria
 
-- [ ] `linker.ld` exposes the image physical base to Rust (`PROVIDE(__kernel_image_phys_base = KERNEL_IMAGE_PHYS_BASE);`, declared `extern "C"` in the BSP), and `kernel_entry` asserts it equals `KERNEL_IMAGE_START`; or the `--defsym` upgrade path of ADR-0039 is used instead. The chosen mechanism is recorded in the review history.
-- [ ] Negative test, recorded: changing only one of the two values in a scratch copy makes the boot or the build fail with a clear message, and `tools/smoke.sh --int` on the real tree still passes.
-- [ ] `bsp-qemu-virt/linker.ld` collects `.got : { *(.got .got.plt) }` and asserts `SIZEOF(.got) == 0` with a message stating the kernel image must be non-PIC, mirroring `userland/hello/hello.ld` lines 41-48; both `cargo kernel-build` and the release build pass with it.
-- [ ] A build-time size guard (for example `ASSERT(__bss_end - KBASE <= <mapped window>, "...")`, using the existing `__bss_end` symbol) bounds the image against the 128 MiB RAM window the PMM manages (`PMM_EXTENT_START..PMM_EXTENT_END` in `main.rs`); the limit is stated once and referenced, not re-hard-coded in a third place.
-- [ ] `OUTPUT_ARCH(aarch64)` is added to `bsp-qemu-virt/linker.ld` and `userland/hello/hello.ld`; `tools/build-userland.sh` still produces a `hello.bin` with sha256 `05816ccb9be5caea862dbe3e0fc45fc2068ff06cd049f2dda3459492d0ef7d88` (or any difference is explained and recorded).
-- [ ] Unchanged behaviour: `cargo kernel-build`, the release kernel build, `cargo kernel-clippy` and `tools/smoke.sh --int` pass, and the boot trace is unchanged (same lines, boot-to-end in the same band as the 2026-10-11 baseline of about 4.7 ms).
+- [x] `linker.ld` exposes the image physical base to Rust (`PROVIDE(__kernel_image_phys_base = KERNEL_IMAGE_PHYS_BASE);`, declared `extern "C"` in the BSP), and `kernel_entry` asserts it equals `KERNEL_IMAGE_START`; or the `--defsym` upgrade path of ADR-0039 is used instead. The chosen mechanism is recorded in the review history.
+- [x] Negative link test, recorded: a scratch linker placement inconsistent with the shared physical entry base fails with a clear message. The RAM guard accepts the exact page-rounded stack limit and rejects an overflow. `tools/smoke.sh --int` on the real tree still passes.
+- [x] `bsp-qemu-virt/linker.ld` collects `.got : { *(.got .got.plt) }` and asserts `SIZEOF(.got) == 0` with a message stating the kernel image must be non-PIC, mirroring `userland/hello/hello.ld` lines 41-48; both `cargo kernel-build` and the release build pass with it.
+- [x] A build-time size guard (for example `ASSERT(__bss_end - KBASE <= <mapped window>, "...")`, using the existing `__bss_end` symbol) bounds the image against the 128 MiB RAM window the PMM manages (`PMM_EXTENT_START..PMM_EXTENT_END` in `main.rs`); the limit is stated once and referenced, not re-hard-coded in a third place.
+- [x] `OUTPUT_ARCH(aarch64)` is added to `bsp-qemu-virt/linker.ld` and `userland/hello/hello.ld`; `tools/build-userland.sh` still produces a `hello.bin` with sha256 `05816ccb9be5caea862dbe3e0fc45fc2068ff06cd049f2dda3459492d0ef7d88` (or any difference is explained and recorded).
+- [x] Unchanged behaviour: `cargo kernel-build`, the release kernel build, `cargo kernel-clippy` and `tools/smoke.sh --int` pass, and the boot trace is unchanged (same lines, boot-to-end in the same band as the 2026-10-11 baseline of about 4.7 ms).
 
 ## Out of scope
 
@@ -40,12 +40,12 @@ Add the `PROVIDE` and the `ASSERT`s to the linker script, read the symbol in the
 
 ## Definition of done
 
-- [ ] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` clean.
-- [ ] `cargo host-test` passes (unchanged count).
-- [ ] `tools/smoke.sh --int` PASS; trace and timing recorded in the review history.
-- [ ] Any new `unsafe` (reading the extern symbol) has an audit entry or an Amendment per [`unsafe-policy.md`](../../../standards/unsafe-policy.md) / [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md); prefer a safe form (taking the symbol's address) so none is needed.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` clean.
+- [x] `cargo host-test` passes (unchanged count).
+- [x] `tools/smoke.sh --int` PASS; trace and timing recorded in the review history.
+- [x] Any new `unsafe` (reading the extern symbol) has an audit entry or an Amendment per [`unsafe-policy.md`](../../../standards/unsafe-policy.md) / [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md); prefer a safe form (taking the symbol's address) so none is needed.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -58,3 +58,5 @@ Add the `PROVIDE` and the `ASSERT`s to the linker script, read the symbol in the
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated design decision | Use the `--defsym` route with one Rust source for the BSP values and fail at link time. Check the load entry and the page-rounded boot stack bound. |
+| 2026-12-12 | Implementation and both independent review rounds | The shared BSP extent drives the PMM, link and bootstrap RAM blocks. Verified exact image/stack bounds and diagnosed entry and section placement errors before boot. Matching profile image hashes, PMM counts, traces and paired timing are in the code report. [Code review](../../reviews/code-reviews/2026-12-12-phase-b2-step4.md), [security review](../../reviews/security-reviews/2026-12-12-phase-b2-step4.md). Maintainer review and merge pending. |

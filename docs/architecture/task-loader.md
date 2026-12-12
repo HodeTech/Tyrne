@@ -2,7 +2,7 @@
 
 The task loader turns a trusted embedded raw-flat image into userspace mappings and a `LoadedImage` descriptor. The landed boot path then creates a Task capability, registers its execution context and schedules the first real EL0 `hello`. This chapter explains that composition, its validation and partial rollback, and the limits that must be addressed before general untrusted loading.
 
-> **Last verified against:** 2026-10-13; source `4ad0b3d8a9d43310fcd937013131bffadcc803d7`; owner [T-045](../analysis/tasks/phase-b2/T-045-docs-overview-taskloader-arch-index.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -58,7 +58,7 @@ The mapped span must satisfy `span_end <= USERSPACE_VA_LIMIT`, where the limit i
 
 For the current 4 KiB VMSAv8 page-table format, the budget is `1 + image_pages + stack_pages + intermediate_frame_count(...)`. The helper counts distinct L3 tables covering 2 MiB, L2 tables covering 1 GiB and L1 tables covering 512 GiB across the contiguous span. For an 8 MiB image starting at 8 MiB plus one stack page, four image L3 tables plus one stack L3 table, one L2 and one L1 give **7 intermediates**. This is an exact count for the current fresh-root lazy-allocation implementation, not a format-independent HAL rule.
 
-The overlap check uses `kernel_va_to_phys(image.as_ptr())` before querying `Pmm::could_yield_pa_overlapping`; comparing the high-half pointer directly with a PA range would be wrong. In the current BSP the embedded image is in reserved kernel `.rodata`, outside allocatable PMM frames. Host tests use offset zero. Destination writes use the centralized frame-to-kernel-pointer helper.
+The overlap check uses `kernel_va_to_phys(VirtAddr(image.as_ptr() as usize))` before querying `Pmm::could_yield_pa_overlapping`. In the current BSP the embedded image is in reserved kernel `.rodata`, outside allocatable PMM frames. Host tests use offset zero. Destination writes use the centralized frame-to-kernel-pointer helper.
 
 ## Rollback contract
 
@@ -81,11 +81,11 @@ Raw flat carries no section metadata, so the loader cannot give `.rodata` and `.
 
 ## Embedded image content (real hello)
 
-[`userland/hello/src/main.rs`](../../userland/hello/src/main.rs) is a freestanding Rust program whose `_start` begins at offset zero, linked at `0x0080_0000` by [`hello.ld`](../../userland/hello/hello.ld). It attempts `console_write` through the seeded debug-console capability and then calls `task_exit(0)`. The console result is intentionally ignored: in normal release, number 5 returns `BadSyscallNumber`, and the task still exits normally. Its panic handler exits with code 101.
+[`userland/hello/src/main.rs`](../../userland/hello/src/main.rs) is a freestanding Rust program whose `_start` begins at offset zero, linked at `0x0080_0000` by [`hello.ld`](../../userland/hello/hello.ld). It attempts `console_write` and calls `task_exit(0)`. It ignores the console status. With `debug-console` enabled the BSP seeds its capability. The default feature-disabled build rejects syscall 5 and the task still exits. Its panic handler exits with code 101.
 
 [ADR-0039](../decisions/0039-userland-build-pipeline.md)'s pipeline is `cargo build` for `aarch64-unknown-none` → pinned `rust-objcopy` → ignored `userland/hello/hello.bin` → BSP `include_bytes!`. [`tools/build-userland.sh`](../../tools/build-userland.sh) must run before building the BSP; [`tools/smoke.sh`](../../tools/smoke.sh) does this automatically for the matching profile when no explicit ELF is supplied. Debug and release share the `.bin` output path, so build/run those profiles sequentially.
 
-**Historical B4 sample:** the original 8-byte `mov w0, #42; ret` blob exercised loading only. It is no longer the embedded runnable image. At the verified source baseline, freshly built `hello` is 117 bytes in debug and 69 bytes in release; these are measured artifacts, not permanent format constants. The retained [runtime report](../analysis/reports/2026-10-13-t045-architecture-verification.md) records both hashes and traces.
+**Image history:** the original 8-byte `mov w0, #42; ret` sample exercised loading. The October [T-045 runtime report](../analysis/reports/2026-10-13-t045-architecture-verification.md) records the earlier debug and release digests. After T-038 repaired the register constraint, [T-065](../analysis/tasks/phase-b2/T-065-debug-console-feature-flag.md) verifies the current 117-byte debug and 69-byte release images by their reviewed hashes.
 
 ## Userspace VA layout
 
@@ -99,7 +99,7 @@ For either current image (less than one 4 KiB page) and the BSP's one-page stack
 | Stack base | `0x0080_1000` |
 | Initial SP / one-past stack | `0x0080_2000` |
 
-Fresh debug and release traces show `tyrne: high-half active`, entry into EL0 at PC `0x800000`, two SVC exceptions, `tyrne: userspace task exited` and `tyrne: all tasks complete`. Only debug prints `hello from userspace`. There is no current `tyrne: image loaded` banner: entry is observed in the exception log; SP/layout follow the loader and BSP setup, not a fabricated trace line. The report distinguishes manual exception counts from the smoke script's marker/fault assertions.
+The candidate's debug and release traces show `tyrne: high-half active`, entry into EL0 at PC `0x800000`, two SVC exceptions, `tyrne: userspace task exited` and `tyrne: all tasks complete`. [T-075](../analysis/reports/2026-12-12-phase-b2-verification.md#fault-and-audit-checks) records the explicit console feature in both profiles and distinguishes raw exception counts from the script's assertions. The exception log shows entry. SP and image layout follow the loader and BSP setup. The [earlier one-core baseline](../analysis/tasks/phase-b2/T-074-phase-c-readiness-sweep.md#recorded-smoke-excerpt) retains the readiness evidence.
 
 ## Audit-log surface
 

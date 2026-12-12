@@ -4,7 +4,7 @@ This folder describes **how Tyrne is designed and implemented**. Decisions expla
 
 ## Status
 
-Nine indexed chapters exist and are Accepted documents; two (`drivers.md`, `userspace.md`) are planned and unwritten. [T-045](../analysis/tasks/phase-b2/T-045-docs-overview-taskloader-arch-index.md) refreshed overview/loader; [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md) now reconciles all seven subsystem chapters against the live post-Phase-B source and the same retained debug/release traces. This records document coverage and source verification, not task Done promotion or proof of every stated invariant. Phase B.2 is active and Phase C remains gated; see [current focus](../roadmap/current.md).
+Nine indexed chapters are Accepted. Two planned chapters cover drivers and service composition. [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md) checked all nine existing chapters against the integrated B.2 candidate and updated their freshness markers. Phase B.2 remains active, with Phase C behind its exit gate. See [current focus](../roadmap/current.md).
 
 ## Index
 
@@ -12,19 +12,19 @@ The last column records **document editing**, while the middle column records **
 
 | Document | Implementation coverage recorded | Status / document edit provenance |
 |----------|----------------------------------|-----------------------------------|
-| [`overview.md`](overview.md) | Through B6: trusted EL0 hello, syscall ABI, TTBR split; current/planned boundaries. | Accepted; T-045 refresh (previous edit `24530fb`); source/date marker in chapter. |
-| [`security-model.md`](security-model.md) | Live v1 kinds/rights, trusted-loader and mapping boundaries, current fault/exit limits; planned defenses labelled. | Accepted; T-046 refresh (previous edit `afeed10`); source/date marker in chapter. |
-| [`hal.md`](hal.md) | Six live traits, EL0 context entry, privileged QEMU implementations and empty IOMMU placeholder. | Accepted; T-046 refresh (previous edit `771ebd1`); source/date marker in chapter. |
-| [`boot.md`](boot.md) | Reset, TTBR1 migration, PMM/loader, caller-table publication, real EL0 dispatch and completion spin. | Accepted; T-046 refresh (previous edit `dfba2b6`); source/date marker in chapter. |
-| [`scheduler.md`](scheduler.md) | Cooperative FIFO, per-task AS/table/window registration, fallback idle, IPC bridges and non-reclaiming exit. | Accepted; T-046 refresh (previous edit `bbc42e8`); source/date marker in chapter. |
-| [`ipc.md`](ipc.md) | Depth-one bare primitives, optional leaf transfer, bounded state/generation handling and separate EL1 bridges. | Accepted; T-046 refresh (previous edit `d20e6d0`); source/date marker in chapter. |
-| [`exceptions.md`](exceptions.md) | Vectors/GIC/timer support, live EL0 +0x400 SVC/effects, explicit unexercised IRQ/idle and FP/SIMD limits. | Accepted; T-046 refresh (previous edit `806c966`); source/date marker in chapter. |
-| [`memory-management.md`](memory-management.md) | Temporary identity then shared TTBR1/per-task TTBR0, PMM/AS/map/flush and trusted ownership/lifecycle limits. | Accepted; T-046 refresh (previous edit `3ecef5e`); source/date marker in chapter. |
-| [`task-loader.md`](task-loader.md) | Loading (T-019), Task creation (T-024), context (T-023), build (T-027), scheduled EL0 (T-028). | Accepted; T-045 refresh (previous edit `f15ae9a`, pre-B6 preparation); source/date marker in chapter. |
+| [`overview.md`](overview.md) | B.2 candidate: explicit console feature, public ABI and current-task failure boundary. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
+| [`security-model.md`](security-model.md) | B.2 candidate: console authority, normal USER backing, current trust and exit limits. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
+| [`hal.md`](hal.md) | B.2 candidate: typed addresses, unsafe MMU/provider guarantees and EL0 entry. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
+| [`boot.md`](boot.md) | B.2 candidate: matched userland pipeline, typed boot layout, bounded console and retained root. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
+| [`scheduler.md`](scheduler.md) | B.2 candidate: FIFO, atomic registration failure, EL0 stack validation and no live slot reuse. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
+| [`ipc.md`](ipc.md) | B.2 candidate: generation-checked state, leaf transfer, drain before reuse and bare primitives. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
+| [`exceptions.md`](exceptions.md) | B.2 candidate: offset-checked frames, synchronous FP/SIMD preservation and explicit timer/idle evidence limits. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
+| [`memory-management.md`](memory-management.md) | B.2 candidate: root-bound flush, conservative recovery, initialized backing and Phase C boundaries. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
+| [`task-loader.md`](task-loader.md) | B.2 candidate: trusted image backing, typed addresses, per-task context and four smoke variants. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
 | `drivers.md` | Planned userspace driver model, grants and IRQ interface. | Planned; no file or edit provenance. |
 | `userspace.md` | Planned init, system services and service composition. | Planned; no file or edit provenance. |
 
-T-046 rechecked all nine coverage/edit-provenance cells and the overview/boot summary against source; see its [verification report](../analysis/reports/2026-10-13-t046-subsystem-architecture-verification.md). The [T-045 report](../analysis/reports/2026-10-13-t045-architecture-verification.md) retains earlier document-edit provenance and the exact executable/runtime capture. Fresh markers identify source checked, not a later prose commit or maintainer acceptance.
+T-046 previously rechecked all nine coverage and edit-provenance cells and the overview and boot summary against source. See its [verification report](../analysis/reports/2026-10-13-t046-subsystem-architecture-verification.md). The [T-045 report](../analysis/reports/2026-10-13-t045-architecture-verification.md) retains earlier document-edit provenance and the exact executable/runtime capture. Fresh markers identify source checked, not a later prose commit or maintainer acceptance.
 
 ## Reading order
 

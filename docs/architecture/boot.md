@@ -2,7 +2,7 @@
 
 The QEMU virt BSP takes a low physical ELF entry to a shared high-half EL1 kernel, builds a trusted EL0 image and its caller bindings, then starts cooperative scheduling. This chapter follows the actual reset assembly, linker layout and Rust setup rather than a future portable boot protocol. The EL1 IPC demo and EL0 hello interleave; the one-round completion path ends in Task A's busy-spin.
 
-> **Last verified against:** 2026-10-13; source da18ed5c2a2d8b3d61f82337a9da021d05d73451; owner [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -16,7 +16,7 @@ The QEMU virt BSP takes a low physical ELF entry to a shared high-half EL1 kerne
 2. **Assembly initialization.** Set SP, enable FP/SIMD through CPACR_EL1, zero BSS, then branch to Rust `kernel_entry` with MMU off.
 3. **Translation migration.** Emit the early low-address UART marker, install low vectors, enable identity translation, build/activate TTBR1 and rebase PC/SP/VBAR high. `kernel_main_high` disables/nulls TTBR0 and flushes low translations.
 4. **Privileged setup.** Construct persistent high-address console/CPU, capture the boot timestamp, initialize PMM and wrap the bootstrap root as an AddressSpace. Load the real embedded hello image into its own AS. Configure GIC, unmask DAIF.I and report timer readiness; no deadline is armed by the default demo.
-5. **EL0 task bring-up.** Resolve loaded AS capability, create Task capability, resolve the Task, seed its separate table with DebugConsole/CONSOLE_WRITE at the asserted hello handle, then publish that table and the empty fail-closed table before registration/dispatch. Register EL1 B, EL1 A, EL0 hello and separate idle fallback; publish the scheduler.
+5. **EL0 task bring-up.** Resolve loaded AS capability, create Task capability, resolve the Task, create its separate table and seed DebugConsole/CONSOLE_WRITE only with the debug-console feature, then publish that table and the empty fail-closed table before registration/dispatch. Register EL1 B, EL1 A, EL0 hello and separate idle fallback; publish the scheduler.
 6. **Dispatch.** Start with B. When hello is selected, activate its TTBR0, restore initial context and ERET to EL0. Hello attempts console output and exits through two SVCs in both profiles. The remaining EL1 exchange completes; Task A prints completion/elapsed and spins. Exit does not reclaim the old Task/AS/table/frames.
 
 ### High-half migration (T-022 / ADR-0033)
@@ -44,7 +44,7 @@ sequenceDiagram
     B->>B: TTBR1 on; PC/SP/VBAR high; TTBR0 off
     B->>B: high console/CPU, timestamp, PMM, bootstrap AS
     B->>B: load hello; initialize GIC and timer support
-    B->>B: resolve AS, mint/resolve Task, seed caller table
+    B->>B: resolve AS, mint/resolve Task, publish caller table
     B->>B: publish USER_TASK_TABLE and FAILCLOSED_TABLE
     B->>S: register B/A/hello/idle; publish; start
     S->>U: activate user TTBR0, restore context, ERET
@@ -53,7 +53,7 @@ sequenceDiagram
     S->>S: finish EL1 reply; Task A prints and spins
 ```
 
-[Fresh debug/release evidence](../analysis/reports/2026-10-13-t045-architecture-verification.md) binds to unchanged executable source `4ad0b3d8a9d43310fcd937013131bffadcc803d7`. Both profiles show EL0 entry at `0x800000`, task exit and completion; only debug prints the greeting. Manual exception inspection finds two SVCs and no other exception events. Smoke gates markers/fault rejection, not the exact count. Release BadSyscallNumber is source-derived, not a printed return status. Neither run exercises timer delivery or idle/WFI.
+[Fresh debug/release evidence](../analysis/reports/2026-10-13-t045-architecture-verification.md) binds to unchanged executable source `4ad0b3d8a9d43310fcd937013131bffadcc803d7`. Both historical profiles show EL0 entry at `0x800000`, task exit and completion. Current development and release builds both support explicit console opt-in. Manual exception inspection finds two SVCs and no other exception events. Smoke gates markers/fault rejection, not the exact count. Release BadSyscallNumber is source-derived, not a printed return status. Neither run exercises timer delivery or idle/WFI.
 
 ### Memory map at boot
 
@@ -107,7 +107,7 @@ The BSP panic handler chooses the low/high UART alias based on the current stack
 
 ## Trade-offs
 
-Uniform high linking simplifies aliases and constrains the usable physical window. BSP-owned composition keeps boot concrete but is not yet portable machine discovery. Early UART aids diagnosis while remaining privileged and potentially unbounded polling. Fixed task stacks and fail-stop one-shot setup simplify bring-up without providing guard pages, full rollback or resource recovery.
+Uniform high linking simplifies aliases and constrains the usable physical window. BSP-owned composition keeps boot concrete but is not yet portable machine discovery. Early UART aids diagnosis through a privileged, bounded best-effort sink. The PL011 permits 1,024 full-FIFO observations per submitted slice and drops the unsent suffix on saturation. Fixed task stacks and fail-stop one-shot setup simplify bring-up without providing guard pages, full rollback or resource recovery.
 
 ## Open questions
 

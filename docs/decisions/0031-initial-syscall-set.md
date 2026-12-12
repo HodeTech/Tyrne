@@ -161,3 +161,25 @@ Steps 1–6 are grounded in ADR-0030 + T-021, opened in the same commit set as t
 - [ADR-0014 — Capability representation](0014-capability-representation.md) — the `CapHandle` the null-sentinel reserves against.
 - [`docs/architecture/ipc.md`](../architecture/ipc.md) — the IPC operations `send`/`recv` wrap.
 - [seL4 manual §"System Calls"](https://sel4.systems/Info/Docs/seL4-manual-latest.pdf) — minimal syscall-set prior art for a capability kernel.
+
+## Revision notes
+
+### 2026-12-12 — Debug-console request bound
+
+For enabled syscall 5, [T-039](../analysis/tasks/phase-b2/T-039-console-write-bounded-spin-and-length-cap.md) keeps capability validation first, then rejects lengths over 4,096 bytes with the existing `BadArgument` status before range validation, translation, reads or output. An unauthorized oversized request still receives the capability error. An authorized zero-length request succeeds without a lookup or output and returns zero bytes. Nonempty valid requests retain the full-range validation before the first output attempt.
+
+For syscall 5, the original table’s `x1` bytes-written field means the number of bytes accepted for best-effort submission. [ADR-0007](0007-console-trait.md#2026-12-12--bounded-diagnostic-submission) allows an unavailable transport to discard the unwritten suffix of a slice. The dispatcher still attempts subsequent validated slices, so a saturated device may omit bytes from an otherwise accepted request. The cap, overload behavior and error order are covered by the task's host checks. Neither the syscall number nor the existing authority gate changes.
+
+### 2026-12-12 — Explicit debug-console build intent
+
+[T-065](../analysis/tasks/phase-b2/T-065-debug-console-feature-flag.md) selects the Cargo feature mechanism left open above. Both `tyrne-kernel` and `tyrne-bsp-qemu-virt` declare a default-off `debug-console` feature. The BSP forwards it to the kernel and seeds the hello task's capability only when enabled. The syscall number is recognized only when the kernel feature is enabled. It still requires the caller's live DebugConsole capability and CONSOLE_WRITE right before it inspects memory. Feature-disabled images reject number 5 before any capability lookup, regardless of optimization or debug assertions.
+
+`cargo kernel-build-debug` is the explicit diagnostic build alias. Plain Cargo, `cargo kernel-build`, and `cargo kernel-build-release` leave the feature off. The ordinary release kernel and benchmark configurations remain feature-disabled unless requested explicitly. `tools/smoke.sh --debug-console` selects the feature for its own builds or requires the greeting when given a supplied ELF. The `--release` flag independently selects the build profile. The interactive QEMU runner boots the requested already-built ELF. Neither runner confers authority at runtime.
+
+Host CI tests feature-disabled debug and release profiles, the feature-enabled debug suite and a feature-enabled release suite to verify independence from debug assertions. The Miri lane enables the feature to keep the validated copy and console tests in its workspace coverage. The QEMU job boots the matching feature-enabled debug demo and the feature-disabled release image. Its expectations follow the selected feature. These explicit edges keep Cargo's feature unification from implicitly granting authority in ordinary builds.
+
+The BSP asserts at compile time that syscall decoding and its capability seed agree. Enable the BSP's feature when building an image. Direct activation of the kernel-only feature is supported for kernel host tests and is rejected when it disagrees with the BSP. CI checks that inconsistent graph.
+
+### 2026-12-12 — Zero-length console translation
+
+The authorized zero-length request returns zero accepted bytes without translating user addresses or submitting output. The caller capability lookup and validation still occur before the zero-length return. This clarifies what the request-bound revision meant by “lookup”.

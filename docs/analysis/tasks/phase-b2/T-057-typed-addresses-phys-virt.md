@@ -2,12 +2,12 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** Ready
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-042](T-042-pmm-defensive-validation.md), [T-043](T-043-user-access-hardening.md)
 - **Informs:** [T-060](T-060-user-access-walk-helper-dedup.md), [T-061](T-061-mechanical-dedup-bundle.md)
-- **ADRs required:** none
+- **ADRs required:** Accepted clarification riders on [ADR-0009](../../../decisions/0009-mmu-trait.md) and [ADR-0037](../../../decisions/0037-el0-entry-context.md)
 
 ---
 
@@ -23,13 +23,13 @@ None of this is a live bug; it is cheap now and expensive once Phase C multiplie
 
 ## Acceptance criteria
 
-- [ ] `PhysAddr` and `VirtAddr` each gain `checked_add(usize) -> Option<Self>`, `wrapping_add(usize) -> Self`, `align_up(usize) -> Self` and `is_aligned_to(usize) -> bool` (`#[must_use]`, `const fn` where possible), documented including the behaviour on overflow and on a non-power-of-two alignment.
-- [ ] `phys_to_kernel_va(pa: PhysAddr) -> VirtAddr` and `kernel_va_to_phys(va: VirtAddr) -> PhysAddr`; the hard `assert!` windows at `hal/src/mmu/mod.rs:112` and `:151` are unchanged; all 12 production call sites are migrated (`bsp-qemu-virt/src/mmu.rs:360,520,585`; `bsp-qemu-virt/src/main.rs:1015,1076,1143,1358,1359,1684`; `kernel/src/mm/mod.rs:145`; `kernel/src/mm/pmm.rs:409`; `kernel/src/obj/task_loader.rs:604`). Any raw-`usize` escape hatch kept for asm/linker-symbol interop is `pub(crate)` or otherwise documented as not part of the public surface.
-- [ ] `UserAccessWindow::new` takes `base: VirtAddr` (`len` stays `usize`), and `copy_from_user`, `copy_to_user`, `probe_user_pages` and `UserAccessWindow::validate` take `VirtAddr` for the user pointer; callers (`kernel/src/sched/mod.rs:511`, `kernel/src/syscall/dispatch.rs:253,286`, and their tests) are updated.
-- [ ] `ContextSwitch::init_user_context` no longer mixes raw `usize` and a raw pointer for the entry, user-stack and kernel-stack arguments; every implementor (`bsp-qemu-virt/src/cpu.rs:601`, `test-hal/src/context_switch.rs:194`, the kernel test fakes at `kernel/src/sched/mod.rs:1685,2627`) and the caller (`kernel/src/sched/mod.rs:486`) is updated. Which of the two alternatives in the phase item was chosen is recorded in the review history.
-- [ ] `Pmm::could_yield_pa_overlapping` takes `core::ops::Range<PhysAddr>`; its production caller (`kernel/src/obj/task_loader.rs:606`) and the pmm tests (`kernel/src/mm/pmm.rs:1248,1262,1391`) are updated.
-- [ ] Tests: `hal/src/mmu/mod.rs` has no `#[cfg(test)]` module today, so a new one covers every new method at its boundaries (0, `PAGE_SIZE - 1`, `usize::MAX` overflow, `align == 1`) and the typed direct-map round trip. Every pre-existing test passes with mechanical type edits only (no changed assertion); `cargo host-test` (366 tests at HEAD), `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` and `tools/smoke.sh --int` pass.
-- [ ] Documentation: append-only revision notes on [ADR-0009](../../../decisions/0009-mmu-trait.md) (its sentence at line 177, "Arithmetic operators are not implemented in v1; callers use `.0`", needs the named-method API recorded) and on [ADR-0037](../../../decisions/0037-el0-entry-context.md) (line 40 quotes the raw-`usize` `init_user_context` signature).
+- [x] `PhysAddr` and `VirtAddr` each gain `checked_add(usize) -> Option<Self>`, `wrapping_add(usize) -> Self`, `align_up(usize) -> Self` and `is_aligned_to(usize) -> bool` (`#[must_use]`, `const fn` where possible), documented including the behaviour on overflow and on a non-power-of-two alignment.
+- [x] `phys_to_kernel_va(pa: PhysAddr) -> VirtAddr` and `kernel_va_to_phys(va: VirtAddr) -> PhysAddr`; the hard `assert!` windows at `hal/src/mmu/mod.rs:112` and `:151` are unchanged; all 12 production call sites are migrated (`bsp-qemu-virt/src/mmu.rs:360,520,585`; `bsp-qemu-virt/src/main.rs:1015,1076,1143,1358,1359,1684`; `kernel/src/mm/mod.rs:145`; `kernel/src/mm/pmm.rs:409`; `kernel/src/obj/task_loader.rs:604`). Any raw-`usize` escape hatch kept for asm/linker-symbol interop is `pub(crate)` or otherwise documented as not part of the public surface.
+- [x] `UserAccessWindow::new` takes `base: VirtAddr` (`len` stays `usize`), and `copy_from_user`, `copy_to_user`, `probe_user_pages` and `UserAccessWindow::validate` take `VirtAddr` for the user pointer; callers (`kernel/src/sched/mod.rs:511`, `kernel/src/syscall/dispatch.rs:253,286`, and their tests) are updated.
+- [x] `ContextSwitch::init_user_context` no longer mixes raw `usize` and a raw pointer for the entry, user-stack and kernel-stack arguments; every implementor (`bsp-qemu-virt/src/cpu.rs:601`, `test-hal/src/context_switch.rs:194`, the kernel test fakes at `kernel/src/sched/mod.rs:1685,2627`) and the caller (`kernel/src/sched/mod.rs:486`) is updated. Which of the two alternatives in the phase item was chosen is recorded in the review history.
+- [x] `Pmm::could_yield_pa_overlapping` takes `core::ops::Range<PhysAddr>`; its production caller (`kernel/src/obj/task_loader.rs:606`) and the pmm tests (`kernel/src/mm/pmm.rs:1248,1262,1391`) are updated.
+- [x] Tests: `hal/src/mmu/mod.rs` has no `#[cfg(test)]` module today, so a new one covers every new method at its boundaries (0, `PAGE_SIZE - 1`, `usize::MAX` overflow, `align == 1`) and the typed direct-map round trip. Every pre-existing test passes with mechanical type edits only (no changed assertion); `cargo host-test` (366 tests at HEAD), `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` and `tools/smoke.sh --int` pass.
+- [x] Documentation: append-only revision notes on [ADR-0009](../../../decisions/0009-mmu-trait.md) (its sentence at line 177, "Arithmetic operators are not implemented in v1; callers use `.0`", needs the named-method API recorded) and on [ADR-0037](../../../decisions/0037-el0-entry-context.md) (line 40 quotes the raw-`usize` `init_user_context` signature).
 
 ## Out of scope
 
@@ -48,15 +48,15 @@ Add the four methods on both newtypes, modelled on `PhysFrame::from_aligned`, th
 
 Beyond the acceptance criteria:
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo kernel-clippy` clean (BSP call sites change).
-- [ ] `cargo host-test` passes with the new tests added.
-- [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
-- [ ] `tools/smoke.sh --int` PASS (kernel and BSP code changed).
-- [ ] No new `unsafe`, so no new audit entry. If a signature change alters the wording of an audit entry (for example UNSAFE-2026-0032 in [`unsafe-log.md`](../../../audits/unsafe-log.md)), it is corrected by Amendment.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo kernel-clippy` clean (BSP call sites change).
+- [x] `cargo host-test` passes with the new tests added.
+- [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
+- [x] `tools/smoke.sh --int` PASS (kernel and BSP code changed).
+- [x] No new `unsafe`, so no new audit entry. If a signature change alters the wording of an audit entry (for example UNSAFE-2026-0032 in [`unsafe-log.md`](../../../audits/unsafe-log.md)), it is corrected by Amendment.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -70,3 +70,5 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated design decision | Use all three `VirtAddr` HAL arguments and preserve the scheduler input pointer and stack checks. Round up rejects invalid alignment and overflow. No raw direct-map alternative. |
+| 2026-12-12 | Implementation and both independent review rounds | Typed boundary and arithmetic tests, host, Miri and both QEMU profiles passed. The HAL stores three virtual register values. The scheduler retains its existing stack pointer and checks. [Code review](../../reviews/code-reviews/2026-12-12-phase-b2-step4.md), [security review](../../reviews/security-reviews/2026-12-12-phase-b2-step4.md). Maintainer review and merge pending. |

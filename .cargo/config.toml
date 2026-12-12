@@ -30,6 +30,7 @@ runner = "qemu-system-aarch64 -M virt -cpu cortex-a72 -m 128M -smp 1 -nographic 
 [alias]
 # Build the kernel image for the primary development BSP.
 kernel-build = "build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt"
+kernel-build-debug = "build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features debug-console"
 kernel-build-release = "build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --release"
 
 # Run clippy against the kernel image with warnings as errors.

@@ -2,7 +2,7 @@
 
 Tyrne's IPC primitives implement depth-one endpoint rendezvous and OR-bit notifications, mediated by [capabilities](../glossary.md). The primitives return immediately; separate EL1 scheduler bridges add receive blocking and selected yields. A message may move one capability through endpoint state into the receiver's table. This chapter explains those distinct contracts and the current transfer, generation and lifecycle limits.
 
-> **Last verified against:** 2026-10-13; source da18ed5c2a2d8b3d61f82337a9da021d05d73451; owner [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -47,7 +47,7 @@ stateDiagram-v2
 
 A parallel endpoint-generation array prevents a reused slot from inheriting the old logical rendezvous. Both state and peek helpers call `reset_if_stale_generation`; a generation mismatch resets state to Idle. This housekeeping can mutate cached state even on a later rejected operation, so “every error is byte-for-byte mutation-free” would be incorrect.
 
-If stale state holds an in-flight capability, debug builds assert before resetting. Release builds reset without that assertion and discard the pending capability value. This does not reclaim the referenced object or safely implement a transfer-drain lifecycle; destruction must drain authority before slot reuse. Existing stale-state tests cover the debug assertion and cap-free resets. No current production drain guarantee is inferred from them.
+If stale state holds an in-flight capability, debug builds assert before resetting. Release builds reset without that assertion and discard the pending capability value. This does not reclaim the referenced object or safely implement a transfer-drain lifecycle; destruction must drain authority before slot reuse. Tests pin the debug assertion, cap-free resets, and the supported drain-and-reuse path. The new endpoint enters rendezvous with its own generation and no inherited message. No current production drain guarantee is inferred from them.
 
 ### Capability transfer
 
@@ -55,7 +55,7 @@ Send and receive have separate preflights:
 
 1. Send validates Endpoint/SEND, transfer handle/TRANSFER, live endpoint and available endpoint state. `cap_take` then removes a **leaf** capability from the sender table; HasChildren becomes InvalidTransferCap. The slot generation changes and the capability value moves into endpoint state.
 2. Receive peeks the pending state and checks receiver-table capacity before consuming a pending cap. A full table returns ReceiverTableFull while preserving the message/cap for retry. `is_full()` checks whether the free-list head is absent (`free_head.is_none()`); it does not reserve a slot.
-3. Receive consumes the pending message/cap and installs the cap as a new root in the receiver table. Rights are not widened, and the receiver obtains a fresh local handle.
+3. Receive consumes the pending message/cap and installs the cap as a new root in the receiver table. Rights are preserved and the receiver obtains a fresh local handle. The transfer may move the endpoint capability used to make the send when it includes both SEND and TRANSFER.
 
 Under current exclusive cooperative access, those preflights protect the logical move against the stated rejections. They are not one cross-task atomic operation, a global no-error-mutation claim or an SMP transaction. `Capability` itself is neither Copy nor Clone; explicit authorized `cap_copy` can still create another value referring to the same object. Transfer moves this value once, rather than promising unique object authority throughout the system.
 

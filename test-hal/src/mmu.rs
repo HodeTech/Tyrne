@@ -7,41 +7,16 @@ use tyrne_hal::{
     PAGE_SIZE,
 };
 
-/// A simple [`FrameProvider`] backed by a `Vec` of pre-allocated frames.
+/// A LIFO provider used by host translation-walk simulations.
 ///
-/// Pops from the end, so the order in which frames are consumed is the
-/// reverse of insertion order. Tests can query [`Self::remaining`] to
-/// check how many frames were used.
-///
-/// # Contract note — frames are NOT zero-filled
-///
-/// The [`FrameProvider::alloc_frame`] contract requires zero-initialised
-/// frames (the real [`Pmm`][pmm] zero-fills before returning, and the BSP
-/// page-table walker *reads* the resulting zeroed descriptor slots).
-/// `VecFrameProvider` does **not** zero-fill: a [`PhysFrame`] in the fake
-/// is a typed *address*, not a region of backing bytes, so there is
-/// nothing to zero. This satisfies the contract only **vacuously** —
-/// [`FakeMmu`] (and the [`OutOfFramesMmu`] / [`BlockMappedMmu`]
-/// decorators) never dereference a frame's physical memory.
-///
-/// If a future fake is added that *reads* frame contents (e.g. one that
-/// walks a simulated page-table tree), the caller is responsible for
-/// ensuring the inserted frames point at genuinely zero-initialised
-/// backing memory; pairing such a fake with `VecFrameProvider` as-is
-/// would feed it non-zero descriptor bytes.
-///
-/// [pmm]: https://github.com/HodeTech/Tyrne/blob/main/kernel/src/mm/pmm.rs
+/// The default is empty. [`ZeroedFrameBacking::provider`] supplies
+/// frames with live backing for simulated allocations.
+#[derive(Default)]
 pub struct VecFrameProvider {
     available: Vec<PhysFrame>,
 }
 
 impl VecFrameProvider {
-    /// Construct a `VecFrameProvider` from the given frames.
-    #[must_use]
-    pub fn new(frames: Vec<PhysFrame>) -> Self {
-        Self { available: frames }
-    }
-
     /// Return the number of frames remaining.
     #[must_use]
     pub fn remaining(&self) -> usize {
@@ -49,9 +24,58 @@ impl VecFrameProvider {
     }
 }
 
-impl FrameProvider for VecFrameProvider {
+/// A successful allocation moves a distinct backed page out of the provider.
+// SAFETY: default supplies nothing. ZeroedFrameBacking::provider supplies
+// distinct initialized pages under its exclusivity and lifetime contract.
+// Moving frames out with pop prevents their reissuance. Numeric addresses
+// alone cannot prove the backing. Audit: UNSAFE-2026-0025.
+unsafe impl FrameProvider for VecFrameProvider {
     fn alloc_frame(&mut self) -> Option<PhysFrame> {
         self.available.pop()
+    }
+}
+
+/// Page-aligned host backing for a finite number of simulated allocations.
+#[repr(C, align(4096))]
+pub struct ZeroedFrameBacking<const N: usize>([[u8; PAGE_SIZE]; N]);
+
+impl<const N: usize> Default for ZeroedFrameBacking<N> {
+    fn default() -> Self {
+        Self([[0; PAGE_SIZE]; N])
+    }
+}
+
+impl<const N: usize> ZeroedFrameBacking<N> {
+    /// Transfer the backing pages to a LIFO test provider.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a fixture page is not aligned to `PAGE_SIZE`.
+    /// The C layout, explicit alignment and array stride establish this
+    /// alignment for every page.
+    ///
+    /// # Safety
+    ///
+    /// Keep this storage alive and at a stable address while the provider or
+    /// any issued allocation is live, including installed fake tables. Do
+    /// not access or reborrow the storage through this backing object, or
+    /// issue any of these pages again, during that time.
+    #[must_use]
+    // SAFETY: callers keep the pages exclusive and stable until all issued
+    // frames are retired. A borrow of the provider cannot express that
+    // lifetime for a copied frame address. Audit: UNSAFE-2026-0025.
+    pub unsafe fn provider(&mut self) -> VecFrameProvider {
+        const { assert!(PAGE_SIZE == 4096) };
+        self.0.fill([0; PAGE_SIZE]);
+        let available = self
+            .0
+            .iter_mut()
+            .map(|page| {
+                PhysFrame::from_aligned(PhysAddr(page.as_mut_ptr().expose_provenance()))
+                    .expect("each fixture page is aligned to PAGE_SIZE")
+            })
+            .collect();
+        VecFrameProvider { available }
     }
 }
 
@@ -66,6 +90,18 @@ pub struct FakeAddressSpace {
 }
 
 impl FakeAddressSpace {
+    /// Create an empty simulated address space with an aligned root identity.
+    ///
+    /// The fake never dereferences this root. Tests may use an opaque frame
+    /// number with no physical backing.
+    #[must_use]
+    fn new(root: PhysFrame) -> Self {
+        Self {
+            root,
+            mappings: HashMap::new(),
+        }
+    }
+
     /// Return the number of live mappings in this address space.
     #[must_use]
     pub fn mapping_count(&self) -> usize {
@@ -111,6 +147,7 @@ impl FakeAddressSpace {
 /// [bsp]: https://github.com/HodeTech/Tyrne/blob/main/bsp-qemu-virt/src/mmu.rs
 pub struct FakeMmu {
     state: Mutex<FakeMmuState>,
+    require_full_invalidation: bool,
 }
 
 struct FakeMmuState {
@@ -129,6 +166,22 @@ impl FakeMmu {
                 tlb_address_invalidations: Vec::new(),
                 tlb_all_count: 0,
             }),
+            require_full_invalidation: false,
+        }
+    }
+
+    /// Issue full-invalidation tokens after a successful mapping change.
+    #[must_use]
+    pub const fn with_full_invalidation(mut self) -> Self {
+        self.require_full_invalidation = true;
+        self
+    }
+
+    fn flush_token(&self, va: VirtAddr, root: PhysFrame) -> MapperFlush {
+        if self.require_full_invalidation {
+            MapperFlush::requiring_full_invalidation(va)
+        } else {
+            MapperFlush::new(va, root)
         }
     }
 
@@ -175,30 +228,36 @@ impl Default for FakeMmu {
     }
 }
 
-impl Mmu for FakeMmu {
+/// Match the real map path's input checks before any page-table lookup.
+fn validate_map_input(va: VirtAddr, flags: MappingFlags) -> Result<(), MmuError> {
+    if !va.0.is_multiple_of(PAGE_SIZE) {
+        return Err(MmuError::MisalignedAddress);
+    }
+    if flags.contains(MappingFlags::DEVICE) && flags.contains(MappingFlags::EXECUTE) {
+        return Err(MmuError::InvalidFlags);
+    }
+    Ok(())
+}
+
+/// Reports the mapping stored in its host-side leaf table.
+// SAFETY: The fake uses stable roots and stores the exact supplied identities
+// and permissions. It returns errors before a leaf change and returns
+// the removed entry on unmap. Tokens and local invalidations model the
+// hardware effects in memory. Identities may be opaque in simulation.
+// Audit: UNSAFE-2026-0025.
+unsafe impl Mmu for FakeMmu {
     type AddressSpace = FakeAddressSpace;
 
     /// # Safety
     ///
-    /// Inherits the [`Mmu::create_address_space`] trait-declaration
-    /// contract (`root` page-aligned, exclusively owned, zero-filled).
-    /// `FakeMmu` upholds it *vacuously*: the body never dereferences
-    /// `root`'s physical memory — it stores the `PhysFrame` value (an
-    /// aligned address) into a host-side `HashMap`-backed
-    /// [`FakeAddressSpace`]. The zero-fill and exclusive-ownership
-    /// pre-conditions therefore cannot be observed; alignment is enforced
-    /// upstream by [`PhysFrame::from_aligned`].
+    /// The aligned root may be an opaque test identity under the
+    /// [`Mmu::create_address_space`] contract. Use a distinct root identity
+    /// for each live simulated address space.
+    // SAFETY: the fake stores the root and never uses it as backing.
+    // It implements the same API as the hardware walker, whose constructor
+    // requires live table backing. Audit: UNSAFE-2026-0025.
     unsafe fn create_address_space(&self, root: PhysFrame) -> FakeAddressSpace {
-        // SAFETY: no unsafe operation in this body — `root` is stored, not
-        // dereferenced. Per unsafe-policy §4, this alloc-free trait-impl
-        // `unsafe fn` inherits the trait declaration's `# Safety` contract;
-        // it is a host-only test double and warrants no audit-log entry
-        // (test-harness `unsafe` is exempt from individual log entries when
-        // confined to test doubles — see unsafe-policy §3 / X3-003).
-        FakeAddressSpace {
-            root,
-            mappings: HashMap::new(),
-        }
+        FakeAddressSpace::new(root)
     }
 
     fn address_space_root(&self, as_: &Self::AddressSpace) -> PhysFrame {
@@ -223,27 +282,12 @@ impl Mmu for FakeMmu {
         // `OutOfFramesMmu` for the decorator that exercises that path.
         _frames: &mut dyn FrameProvider,
     ) -> Result<MapperFlush, MmuError> {
-        // Mirror the real `Mmu` contract: VA must be `PAGE_SIZE`-aligned.
-        // Without this check, kernel-side code that passes unaligned VAs
-        // would silently succeed under host tests and fail on real hardware.
-        // (PR #23 review-round 2026-05-09 Finding 7.)
-        if !va.0.is_multiple_of(PAGE_SIZE) {
-            return Err(MmuError::MisalignedAddress);
-        }
-        // Mirror `QemuVirtMmu::map`'s rejection of unrepresentable flag
-        // combinations (DEVICE + EXECUTE — MMIO is never executable per
-        // ADR-0027 §Decision outcome (b)). Keeps the FakeMmu's contract
-        // identical to the real impl so kernel logic exercised on the
-        // host catches the same misuse it would catch on hardware.
-        // (PR #23 review-round 2026-05-09 Finding 3 / 7.)
-        if flags.contains(MappingFlags::DEVICE) && flags.contains(MappingFlags::EXECUTE) {
-            return Err(MmuError::InvalidFlags);
-        }
+        validate_map_input(va, flags)?;
         if as_.mappings.contains_key(&va) {
             return Err(MmuError::AlreadyMapped);
         }
         as_.mappings.insert(va, (pa, flags));
-        Ok(MapperFlush::new(va))
+        Ok(self.flush_token(va, as_.root))
     }
 
     fn unmap(
@@ -256,9 +300,10 @@ impl Mmu for FakeMmu {
         if !va.0.is_multiple_of(PAGE_SIZE) {
             return Err(MmuError::MisalignedAddress);
         }
+        let token = self.flush_token(va, as_.root);
         as_.mappings
             .remove(&va)
-            .map(|(pa, _)| (MapperFlush::new(va), pa))
+            .map(|(pa, _)| (token, pa))
             .ok_or(MmuError::NotMapped)
     }
 
@@ -286,9 +331,9 @@ impl Mmu for FakeMmu {
 
 // ── Failure-injecting decorator MMUs ──────────────────────────────────────────
 //
-// `FakeMmu`'s flat-HashMap design cannot reproduce two `MmuError` variants the
-// real `QemuVirtMmu` returns: `OutOfFrames` (mid-walk intermediate-table
-// allocation failure) and `BlockMapped` (walk hits a 2 MiB block descriptor).
+// `FakeMmu`'s flat-HashMap design cannot distinguish intermediate-table
+// allocation failure (`OutOfFrames`) or a block descriptor hit
+// (`AlreadyMapped` on map, `BlockMapped` on unmap or translate).
 // Kernel rollback logic (`load_image`, `cap_map`, `cap_unmap`) rides those
 // clauses, so the two decorators below let host tests drive both failure paths.
 // Each wraps a `FakeMmu`, reuses `FakeAddressSpace`, and delegates the success
@@ -319,7 +364,7 @@ impl Mmu for FakeMmu {
 /// let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
 ///
 /// // A provider with zero frames → the first map fails with OutOfFrames.
-/// let mut empty = VecFrameProvider::new(vec![]);
+/// let mut empty = VecFrameProvider::default();
 /// let err = mmu
 ///     .map(&mut as_, VirtAddr(0x4000), frame(0x8000), MappingFlags::WRITE, &mut empty)
 ///     .unwrap_err();
@@ -355,7 +400,13 @@ impl Default for OutOfFramesMmu {
     }
 }
 
-impl Mmu for OutOfFramesMmu {
+/// Preserves leaf identity and reports exhaustion before committing a leaf.
+// SAFETY: The exhaustion branch returns before delegating a leaf change. All
+// successful changes, queries and local invalidations use the faithful
+// FakeMmu model. Intermediate-frame accounting transfers only real
+// provider allocations.
+// Audit: UNSAFE-2026-0025.
+unsafe impl Mmu for OutOfFramesMmu {
     type AddressSpace = FakeAddressSpace;
 
     /// # Safety
@@ -384,22 +435,15 @@ impl Mmu for OutOfFramesMmu {
         flags: MappingFlags,
         frames: &mut dyn FrameProvider,
     ) -> Result<MapperFlush, MmuError> {
-        // Validate + insert via the inner FakeMmu FIRST (it runs the
-        // alignment / flag / double-map checks and ignores its own `frames`
-        // argument). A non-OutOfFrames rejection therefore returns WITHOUT
-        // consuming a provider frame — matching the real walker, which
-        // validates before allocating any intermediate table.
-        let flush = self.inner.map(as_, va, pa, flags, frames)?;
-        // Then model one intermediate-table allocation. If the provider is
-        // empty, roll the just-inserted mapping back and report OutOfFrames,
-        // so the only path that returns OutOfFrames leaves no mapping and the
-        // only path that consumes a provider frame is a fully successful map.
-        if frames.alloc_frame().is_none() {
-            // Undo the insert; unmap cannot fail for a VA mapped one line above.
-            let _ = self.inner.unmap(as_, va);
-            return Err(MmuError::OutOfFrames);
+        validate_map_input(va, flags)?;
+        if as_.mappings.contains_key(&va) {
+            return Err(MmuError::AlreadyMapped);
         }
-        Ok(flush)
+
+        // Model the intermediate allocation before committing the leaf, so
+        // exhaustion or a provider unwind leaves the mapping unchanged.
+        frames.alloc_frame().ok_or(MmuError::OutOfFrames)?;
+        self.inner.map(as_, va, pa, flags, frames)
     }
 
     fn unmap(
@@ -429,22 +473,20 @@ impl Mmu for OutOfFramesMmu {
     }
 }
 
-/// A [`Mmu`] decorator over [`FakeMmu`] that injects
-/// [`MmuError::BlockMapped`] for a configured set of virtual addresses,
-/// modelling the real walker hitting a 2 MiB block descriptor at L1/L2.
+/// A [`Mmu`] decorator over [`FakeMmu`] that models the real walker
+/// hitting a block descriptor for a configured set of virtual addresses.
 ///
 /// A VA registered via [`Self::block`] (or [`Self::with_blocked`]) makes
-/// both [`Mmu::map`] and [`Mmu::unmap`] return `BlockMapped` for that VA
-/// (checked **before** any address-space mutation, so the failure
-/// semantics — no state change, `pa` not consumed — hold). Any VA not in
-/// the blocked set delegates to the inner [`FakeMmu`] unchanged, so the
-/// success path and the `NotMapped` / `AlreadyMapped` / alignment
-/// behaviours stay faithful.
+/// [`Mmu::map`] return [`MmuError::AlreadyMapped`] after input validation,
+/// and [`Mmu::unmap`] and [`Mmu::translate`] return [`MmuError::BlockMapped`]. The block is
+/// checked before any mutation or frame consumption. Map and unmap check
+/// the requested VA, while translate checks its aligned page base. If no
+/// block matches, the call delegates to the inner [`FakeMmu`] unchanged.
 ///
 /// # Example
 ///
 /// ```
-/// use tyrne_test_hal::BlockMappedMmu;
+/// use tyrne_test_hal::{BlockMappedMmu, VecFrameProvider};
 /// use tyrne_hal::{MappingFlags, Mmu, MmuError, PhysAddr, PhysFrame, VirtAddr};
 ///
 /// let frame = |a| PhysFrame::from_aligned(PhysAddr(a)).unwrap();
@@ -452,6 +494,9 @@ impl Mmu for OutOfFramesMmu {
 /// // SAFETY: the inner FakeMmu never dereferences `root`.
 /// let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
 ///
+/// let mut frames = VecFrameProvider::default();
+/// let err = mmu.map(&mut as_, VirtAddr(0x4000), frame(0x8000), MappingFlags::WRITE, &mut frames).unwrap_err();
+/// assert_eq!(err, MmuError::AlreadyMapped);
 /// // unmap of a blocked VA surfaces BlockMapped, distinct from NotMapped.
 /// let err = mmu.unmap(&mut as_, VirtAddr(0x4000)).unwrap_err();
 /// assert_eq!(err, MmuError::BlockMapped);
@@ -476,20 +521,19 @@ impl BlockMappedMmu {
         }
     }
 
-    /// Construct a `BlockMappedMmu` pre-loaded with the given blocked
-    /// virtual addresses.
+    /// Construct a simulator with a blocked page for each supplied address.
     #[must_use]
     pub fn with_blocked(addrs: impl IntoIterator<Item = VirtAddr>) -> Self {
-        Self {
-            inner: FakeMmu::new(),
-            blocked: addrs.into_iter().collect(),
+        let mut mmu = Self::new();
+        for va in addrs {
+            mmu.block(va);
         }
+        mmu
     }
 
-    /// Register `va` so that subsequent `map` / `unmap` on it return
-    /// [`MmuError::BlockMapped`].
+    /// Register the page containing `va` as occupied by a block.
     pub fn block(&mut self, va: VirtAddr) {
-        self.blocked.insert(va);
+        self.blocked.insert(VirtAddr(va.0 & !(PAGE_SIZE - 1)));
     }
 
     /// Borrow the inner [`FakeMmu`] for activation / TLB introspection.
@@ -509,7 +553,12 @@ impl Default for BlockMappedMmu {
     }
 }
 
-impl Mmu for BlockMappedMmu {
+/// Models an occupied block while forwarding page operations.
+// SAFETY: A blocked leaf returns the method-specific error without mutating
+// the fake leaf table. Non-blocked changes, translation and invalidation
+// use the same FakeMmu identities and semantics.
+// Audit: UNSAFE-2026-0025.
+unsafe impl Mmu for BlockMappedMmu {
     type AddressSpace = FakeAddressSpace;
 
     /// # Safety
@@ -538,10 +587,11 @@ impl Mmu for BlockMappedMmu {
         flags: MappingFlags,
         frames: &mut dyn FrameProvider,
     ) -> Result<MapperFlush, MmuError> {
-        // Inject BlockMapped before any state change: no mapping at `va`,
-        // `pa` not consumed — honours the Mmu::map failure contract.
+        // Reject an occupied VA without changing its translation or consuming
+        // a frame, as required by the Mmu::map failure contract.
         if self.is_blocked(va) {
-            return Err(MmuError::BlockMapped);
+            validate_map_input(va, flags)?;
+            return Err(MmuError::AlreadyMapped);
         }
         self.inner.map(as_, va, pa, flags, frames)
     }
@@ -551,6 +601,9 @@ impl Mmu for BlockMappedMmu {
         as_: &mut FakeAddressSpace,
         va: VirtAddr,
     ) -> Result<(MapperFlush, PhysFrame), MmuError> {
+        if !va.0.is_multiple_of(PAGE_SIZE) {
+            return Err(MmuError::MisalignedAddress);
+        }
         if self.is_blocked(va) {
             return Err(MmuError::BlockMapped);
         }
@@ -566,7 +619,7 @@ impl Mmu for BlockMappedMmu {
         // block and cannot serve a 4 KiB leaf, so translate surfaces
         // `BlockMapped` (checked on the page base so any in-page offset
         // does too). Non-blocked VAs delegate to the inner `FakeMmu`.
-        let page_base = VirtAddr(va.0 & !(tyrne_hal::PAGE_SIZE - 1));
+        let page_base = VirtAddr(va.0 & !(PAGE_SIZE - 1));
         if self.is_blocked(page_base) {
             return Err(MmuError::BlockMapped);
         }
@@ -613,44 +666,69 @@ impl FakeUserMem {
     /// allocation fails.
     #[must_use]
     pub fn new(base_va: usize, npages: usize, flags: MappingFlags) -> Self {
+        Self::with_page_flags(base_va, npages, |_| flags)
+    }
+
+    /// Build a region like [`Self::new`], choosing the flags by page index.
+    ///
+    /// # Panics
+    ///
+    /// Same as [`Self::new`], or if an address overflows or the fake MMU
+    /// rejects a flag combination.
+    #[must_use]
+    pub fn with_page_flags(
+        base_va: usize,
+        npages: usize,
+        mut flags_for_page: impl FnMut(usize) -> MappingFlags,
+    ) -> Self {
         assert!(npages >= 1, "npages must be >= 1");
         assert!(
             base_va.is_multiple_of(PAGE_SIZE),
             "base_va must be page-aligned"
         );
-        let layout = std::alloc::Layout::from_size_align(npages * PAGE_SIZE, PAGE_SIZE)
-            .expect("valid layout");
+        let size = npages
+            .checked_mul(PAGE_SIZE)
+            .expect("user-memory fixture size overflow");
+        let layout = std::alloc::Layout::from_size_align(size, PAGE_SIZE).expect("valid layout");
+        let mmu = FakeMmu::new();
+        // SAFETY: FakeMmu::create_address_space stores the root, never derefs it.
+        let as_ =
+            unsafe { mmu.create_address_space(PhysFrame::from_aligned(PhysAddr(0x1000)).unwrap()) };
         // SAFETY: non-zero size, power-of-two alignment; null checked below.
         let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
         assert!(!ptr.is_null(), "alloc_zeroed failed");
-        let mmu = FakeMmu::new();
-        // SAFETY: FakeMmu::create_address_space stores the root, never derefs it.
-        let mut as_ =
-            unsafe { mmu.create_address_space(PhysFrame::from_aligned(PhysAddr(0x1000)).unwrap()) };
-        let mut fp = VecFrameProvider::new(Vec::new());
-        for i in 0..npages {
-            // `ptr as usize` exposes provenance; the page-aligned host address
-            // doubles as the PhysFrame the rebase recovers.
-            let host_page = (ptr as usize) + i * PAGE_SIZE;
-            let frame = PhysFrame::from_aligned(PhysAddr(host_page)).expect("page-aligned");
-            mmu.map(
-                &mut as_,
-                VirtAddr(base_va + i * PAGE_SIZE),
-                frame,
-                flags,
-                &mut fp,
-            )
-            .expect("fake map must succeed")
-            .ignore();
-        }
-        Self {
+        // Own the allocation before any callback or map can unwind.
+        let mut mem = Self {
             ptr,
             layout,
             base_va,
             npages,
             mmu,
             as_,
+        };
+        let mut fp = VecFrameProvider::default();
+        for i in 0..npages {
+            // `ptr as usize` exposes provenance; the page-aligned host address
+            // doubles as the PhysFrame the rebase recovers.
+            let offset = i * PAGE_SIZE;
+            let host_page = (mem.ptr as usize) + offset;
+            let frame = PhysFrame::from_aligned(PhysAddr(host_page)).expect("page-aligned");
+            let va = base_va
+                .checked_add(offset)
+                .expect("user-memory fixture VA overflow");
+            mem.mmu
+                .map(
+                    &mut mem.as_,
+                    VirtAddr(va),
+                    frame,
+                    flags_for_page(i),
+                    &mut fp,
+                )
+                .expect("fake map must succeed")
+                .ignore();
         }
+        mem.mmu.invalidate_tlb_all();
+        mem
     }
 
     /// Write `bytes` into the backing region at byte offset `off`.
@@ -660,7 +738,8 @@ impl FakeUserMem {
     /// Panics if `off + bytes.len()` exceeds the region.
     pub fn write(&self, off: usize, bytes: &[u8]) {
         assert!(
-            off + bytes.len() <= self.region_len(),
+            off.checked_add(bytes.len())
+                .is_some_and(|end| end <= self.region_len()),
             "write out of region"
         );
         // SAFETY: range checked; `ptr` owns `npages * PAGE_SIZE` bytes.
@@ -676,7 +755,11 @@ impl FakeUserMem {
     /// Panics if `off + len` exceeds the region.
     #[must_use]
     pub fn read(&self, off: usize, len: usize) -> Vec<u8> {
-        assert!(off + len <= self.region_len(), "read out of region");
+        assert!(
+            off.checked_add(len)
+                .is_some_and(|end| end <= self.region_len()),
+            "read out of region"
+        );
         let mut out = vec![0u8; len];
         // SAFETY: range checked.
         unsafe {
@@ -721,11 +804,21 @@ impl Drop for FakeUserMem {
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockMappedMmu, FakeMmu, OutOfFramesMmu, VecFrameProvider};
+    use super::{
+        BlockMappedMmu, FakeAddressSpace, FakeMmu, FakeUserMem, OutOfFramesMmu, VecFrameProvider,
+        ZeroedFrameBacking,
+    };
     use tyrne_hal::{MapperFlush, MappingFlags, Mmu, MmuError, PhysAddr, PhysFrame, VirtAddr};
 
     fn frame(addr: usize) -> PhysFrame {
         PhysFrame::from_aligned(PhysAddr(addr)).expect("test addr must be page-aligned")
+    }
+
+    #[test]
+    fn fake_user_memory_discharges_the_batch_with_one_full_invalidation() {
+        let mem = FakeUserMem::new(0x8000, 3, MappingFlags::USER | MappingFlags::WRITE);
+        assert_eq!(mem.mmu().tlb_all_count(), 1);
+        assert!(mem.mmu().tlb_address_invalidations().is_empty());
     }
 
     #[test]
@@ -778,11 +871,14 @@ mod tests {
 
     #[test]
     fn map_unmap_round_trip() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         let mmu = FakeMmu::new();
         // SAFETY: FakeMmu::create_address_space does not dereference its
         // argument; `frame(0x1000)` is page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![frame(0x2000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut fp = unsafe { backing.provider() };
 
         let flush = mmu
             .map(
@@ -793,7 +889,7 @@ mod tests {
                 &mut fp,
             )
             .expect("first map must succeed");
-        flush.flush(&mmu);
+        flush.flush(&mmu, &as_).unwrap();
         assert_eq!(as_.mapping_count(), 1);
 
         let (pa, flags) = as_
@@ -805,7 +901,7 @@ mod tests {
         let (unmap_flush, returned) = mmu
             .unmap(&mut as_, VirtAddr(0x4000))
             .expect("unmap must succeed");
-        unmap_flush.flush(&mmu);
+        unmap_flush.flush(&mmu, &as_).unwrap();
         assert_eq!(returned, frame(0x8000));
         assert_eq!(as_.mapping_count(), 0);
     }
@@ -816,7 +912,7 @@ mod tests {
         // SAFETY: FakeMmu::create_address_space does not dereference its
         // argument; `frame(0x1000)` is page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         mmu.map(
             &mut as_,
@@ -826,7 +922,8 @@ mod tests {
             &mut fp,
         )
         .expect("first map must succeed")
-        .flush(&mmu);
+        .flush(&mmu, &as_)
+        .unwrap();
 
         let err = mmu
             .map(
@@ -869,15 +966,16 @@ mod tests {
 
     #[test]
     fn mapper_flush_carries_virt_addr() {
-        let token = MapperFlush::new(VirtAddr(0x4000));
+        let token = MapperFlush::new(VirtAddr(0x4000), frame(0x1000));
         assert_eq!(token.virt_addr(), VirtAddr(0x4000));
     }
 
     #[test]
     fn mapper_flush_flush_invokes_invalidate_tlb_address() {
         let mmu = FakeMmu::new();
-        let token = MapperFlush::new(VirtAddr(0x12_3000));
-        token.flush(&mmu);
+        let as_ = FakeAddressSpace::new(frame(0x1000));
+        let token = MapperFlush::new(VirtAddr(0x12_3000), mmu.address_space_root(&as_));
+        token.flush(&mmu, &as_).unwrap();
         assert_eq!(
             mmu.tlb_address_invalidations(),
             vec![VirtAddr(0x12_3000)],
@@ -891,9 +989,56 @@ mod tests {
     }
 
     #[test]
+    fn mapper_flush_rejects_a_different_root_and_preserves_token() {
+        let mmu = FakeMmu::new();
+        let mut target = FakeAddressSpace::new(frame(0x1000));
+        let other = FakeAddressSpace::new(frame(0x2000));
+        let va = VirtAddr(0x4000);
+        let token = mmu
+            .map(
+                &mut target,
+                va,
+                frame(0x8000),
+                MappingFlags::WRITE,
+                &mut VecFrameProvider::default(),
+            )
+            .unwrap();
+
+        let pending = token.flush(&mmu, &other).expect_err("unrelated root");
+        assert_eq!(pending.virt_addr(), va);
+        assert!(mmu.tlb_address_invalidations().is_empty());
+        assert_eq!(mmu.tlb_all_count(), 0);
+
+        pending.flush(&mmu, &target).unwrap();
+        assert_eq!(mmu.tlb_address_invalidations(), vec![va]);
+    }
+
+    #[test]
+    fn mapper_flush_requiring_full_invalidation_never_matches_a_root() {
+        let mmu = FakeMmu::new();
+        let zero = FakeAddressSpace::new(frame(0));
+        let other = FakeAddressSpace::new(frame(0x1000));
+        let va = VirtAddr(0x4000);
+        let token = MapperFlush::requiring_full_invalidation(va);
+
+        let token = token
+            .flush(&mmu, &zero)
+            .expect_err("full invalidation required");
+        let token = token
+            .flush(&mmu, &other)
+            .expect_err("full invalidation required");
+        assert_eq!(token.virt_addr(), va);
+        assert!(mmu.tlb_address_invalidations().is_empty());
+        assert_eq!(mmu.tlb_all_count(), 0);
+        token.ignore();
+        mmu.invalidate_tlb_all();
+        assert_eq!(mmu.tlb_all_count(), 1);
+    }
+
+    #[test]
     fn mapper_flush_ignore_is_documented_noop() {
         let mmu = FakeMmu::new();
-        let token = MapperFlush::new(VirtAddr(0x4000));
+        let token = MapperFlush::new(VirtAddr(0x4000), frame(0x1000));
         token.ignore();
         assert!(
             mmu.tlb_address_invalidations().is_empty(),
@@ -912,7 +1057,7 @@ mod tests {
         // SAFETY: FakeMmu::create_address_space does not dereference its
         // argument; `frame(0x1000)` is page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         let flush = mmu
             .map(
@@ -928,7 +1073,7 @@ mod tests {
             VirtAddr(0x4_0000),
             "map's MapperFlush must carry the VA passed to map"
         );
-        flush.flush(&mmu);
+        flush.flush(&mmu, &as_).unwrap();
         assert_eq!(mmu.tlb_address_invalidations(), vec![VirtAddr(0x4_0000)]);
     }
 
@@ -938,7 +1083,7 @@ mod tests {
         // SAFETY: FakeMmu::create_address_space does not dereference its
         // argument; `frame(0x1000)` is page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         mmu.map(
             &mut as_,
@@ -959,7 +1104,7 @@ mod tests {
             VirtAddr(0x5_0000),
             "unmap's MapperFlush must carry the VA passed to unmap"
         );
-        flush.flush(&mmu);
+        flush.flush(&mmu, &as_).unwrap();
         assert_eq!(mmu.tlb_address_invalidations(), vec![VirtAddr(0x5_0000)]);
     }
 
@@ -968,7 +1113,7 @@ mod tests {
         let mmu = FakeMmu::new();
         // SAFETY: page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         for (i, &va) in [
             VirtAddr(0x10_0000),
@@ -1004,7 +1149,7 @@ mod tests {
         let mmu = FakeMmu::new();
         // SAFETY: page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         let err = mmu
             .map(
@@ -1040,7 +1185,7 @@ mod tests {
         let mmu = FakeMmu::new();
         // SAFETY: page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         let err = mmu
             .map(
@@ -1058,11 +1203,35 @@ mod tests {
     // ── Failure-injecting decorators ──────────────────────────────────────────
 
     #[test]
+    fn backed_provider_issues_distinct_zeroed_frames_once() {
+        use tyrne_hal::{FrameProvider, PAGE_SIZE};
+
+        let mut backing = ZeroedFrameBacking::<2>::default();
+        // SAFETY: the storage remains fixed through every allocation and
+        // those allocations are used only by this test.
+        let mut provider = unsafe { backing.provider() };
+        let first = provider.alloc_frame().unwrap();
+        let second = provider.alloc_frame().unwrap();
+        assert_ne!(first, second);
+        assert!(provider.alloc_frame().is_none());
+        for frame in [first, second] {
+            let ptr = core::ptr::with_exposed_provenance::<u8>(frame.as_usize());
+            // SAFETY: the provider issued this exclusive initialized page
+            // to this test, and the backing remains live during the read.
+            let bytes = unsafe { core::slice::from_raw_parts(ptr, PAGE_SIZE) };
+            assert!(bytes.iter().all(|byte| *byte == 0));
+        }
+    }
+
+    #[test]
     fn out_of_frames_mmu_maps_while_frames_available() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         let mmu = OutOfFramesMmu::new();
         // SAFETY: the inner FakeMmu never dereferences `root`.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![frame(0x2000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut fp = unsafe { backing.provider() };
 
         mmu.map(
             &mut as_,
@@ -1072,7 +1241,8 @@ mod tests {
             &mut fp,
         )
         .expect("map must succeed while a frame is available")
-        .flush(mmu.inner());
+        .flush(&mmu, &as_)
+        .unwrap();
         assert_eq!(as_.mapping_count(), 1);
         assert_eq!(fp.remaining(), 0, "one frame must have been consumed");
     }
@@ -1082,7 +1252,7 @@ mod tests {
         let mmu = OutOfFramesMmu::new();
         // SAFETY: the inner FakeMmu never dereferences `root`.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         let err = mmu
             .map(
@@ -1099,11 +1269,11 @@ mod tests {
     }
 
     #[test]
-    fn block_mapped_mmu_injects_block_mapped_on_map_and_unmap() {
+    fn block_mapped_mmu_reports_distinct_map_and_unmap_errors() {
         let mmu = BlockMappedMmu::with_blocked([VirtAddr(0x4000)]);
         // SAFETY: the inner FakeMmu never dereferences `root`.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         let map_err = mmu
             .map(
@@ -1113,8 +1283,8 @@ mod tests {
                 MappingFlags::WRITE,
                 &mut fp,
             )
-            .expect_err("blocked VA must fail map with BlockMapped");
-        assert_eq!(map_err, MmuError::BlockMapped);
+            .expect_err("blocked VA must fail map with AlreadyMapped");
+        assert_eq!(map_err, MmuError::AlreadyMapped);
         assert_eq!(as_.mapping_count(), 0);
 
         let unmap_err = mmu
@@ -1124,12 +1294,36 @@ mod tests {
     }
 
     #[test]
+    fn block_mapped_mmu_validates_inputs_before_reporting_a_collision() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
+        let mmu = BlockMappedMmu::with_blocked([VirtAddr(0x4000), VirtAddr(0x4001)]);
+        // SAFETY: the inner FakeMmu never dereferences `root`.
+        let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut fp = unsafe { backing.provider() };
+        let invalid_flags = MappingFlags::DEVICE | MappingFlags::EXECUTE;
+
+        for (va, error) in [
+            (VirtAddr(0x4001), MmuError::MisalignedAddress),
+            (VirtAddr(0x4000), MmuError::InvalidFlags),
+        ] {
+            assert_eq!(
+                mmu.map(&mut as_, va, frame(0x8000), invalid_flags, &mut fp),
+                Err(error),
+            );
+        }
+        assert_eq!(as_.mapping_count(), 0);
+        assert_eq!(fp.remaining(), 1);
+    }
+
+    #[test]
     fn block_mapped_mmu_delegates_unblocked_addresses() {
         let mut mmu = BlockMappedMmu::new();
         mmu.block(VirtAddr(0x4000));
         // SAFETY: the inner FakeMmu never dereferences `root`.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         // An unblocked VA falls through to the inner FakeMmu: a successful
         // map, then unmap-missing → NotMapped (distinct from BlockMapped).
@@ -1141,7 +1335,8 @@ mod tests {
             &mut fp,
         )
         .expect("unblocked map must succeed")
-        .flush(mmu.inner());
+        .flush(&mmu, &as_)
+        .unwrap();
         let (_flush, returned) = mmu
             .unmap(&mut as_, VirtAddr(0x5000))
             .expect("unblocked unmap must succeed");
@@ -1160,7 +1355,7 @@ mod tests {
         let mmu = FakeMmu::new();
         // SAFETY: page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
         mmu.map(
             &mut as_,
             VirtAddr(0x4000),

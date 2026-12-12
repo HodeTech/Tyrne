@@ -2,7 +2,9 @@
 
 Phase B (B0–B6) closed 2026-06-01, and Phase C (multi-core) is the next planned body of feature work. Before Phase C's scheduler and address-space code grows a second, concurrent dimension, this short bridge phase pays down the debt surfaced by the 2026-07-15 full-repository review: CI gaps that let real defects (an inline-asm register-clobber UB bug, a release-profile security gate that has never once been exercised, a host/target confusion that breaks builds on aarch64 dev machines) go undetected; a documentation tree that in dozens of places still describes Phase B as unfinished, describes the current syscall boundary as "dormant," or has simply drifted out of sync with the task/review corpus it is supposed to index; and a long tail of correctness, robustness, code-quality, and unsafe-audit findings that are cheap to fix now and materially riskier to leave lying around once Phase C's concurrency work starts touching the same files. None of this is multi-core work. The point of Phase B.2 is narrow and mechanical: make CI actually enforce what the project's own standards claim it enforces, make the documentation tell the truth about the project's current state, and fix the concrete defects the review found — so that Phase C starts on a base whose gates are real and whose docs can be trusted.
 
-**Status:** Active — opened 2026-10-11 under [ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md). A **mandatory gate**: Phase C (and D) cannot open until this phase's exit bar is met. Implemented by tasks T-030…T-075 (T-030…T-073 cover 140 of the 141 plan items, the 141st having been fixed by the kickoff; T-074 and T-075 are the readiness sweep and the closure) — see the [task index](../../analysis/tasks/phase-b2/README.md) for the track-to-task map and the recommended order.
+**Status:** Active — opened 2026-10-11 under [ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md). A **mandatory gate**: Phase C (and D) cannot open until this phase's exit bar is met. Implemented by tasks T-030…T-076. T-030…T-073 cover 140 of the 141 opening plan items, and the kickoff fixed the remaining item. T-074 prepares readiness, T-075 owns closure and T-076 corrects two v1 source-documentation findings identified in the readiness sweep — see the [task index](../../analysis/tasks/phase-b2/README.md) for the track-to-task map and the recommended order.
+
+The [pre-merge verification packet](../../analysis/reports/2026-12-12-phase-b2-verification.md) provides current dispositions for the opening findings below. Tracks B.2-1 and B.2-2 have verified merge history. The remaining tracks and the readiness sweep are in the local `development` candidate. [T-075](../../analysis/tasks/phase-b2/T-075-phase-b2-closure.md) tracks candidate review, actual PR integration and authorized closure.
 
 **Exit bar:** CI enforces every gate the project's own standards docs claim it enforces; the documentation tree accurately reflects Phase B's 2026-06-01 closure and Phase C's start; and the feature-independent correctness, robustness, and quality defects surfaced by the 2026-07-15 full-repository review are fixed.
 
@@ -104,7 +106,7 @@ The finding/action list below is retained as the opening baseline. Its present-t
 
 ### Implementation status (2026-10-15)
 
-**Maintenance status (2026-10-16):** T-049 returns In Review after [both fresh archive/citation rounds](../../analysis/reviews/code-reviews/2026-10-16-pr49-evidence-migration.md); T-056 remains In Progress for final candidate/exact remote lease/hosted/ordinary remote-clone validation after [both footprint prevention rounds](../../analysis/reviews/code-reviews/2026-10-16-pr49-evidence-prevention.md) and verified corrections. Eleven selected tasks are In Review. Original implementation/integrated reviews and immutable archival/public recovery/local history/citation migration are complete; whole-phase C/D and maintainer gates remain.
+**Completion (2026-10-16): Done.** T-045–T-056 and all ADR-0044 maintenance are complete after maintainer merge of [PR49](https://github.com/HodeTech/Tyrne/pull/49) at `52fa323` and explicit completion authorization. [First-main CI](https://github.com/HodeTech/Tyrne/actions/runs/38820329507) passes all seven jobs and six required app-15368 contexts; all 161 current criteria are checked. The [completion retrospective](../../analysis/reviews/business-reviews/2026-10-16-phase-b2-track2-completion.md) records archive/recovery, final review footprint, source-bound evidence and the remaining 26 tasks. T-038 is Ready/HIGH and unstarted; whole-phase C/D gates remain.
 
 **Original delivery status (2026-10-15): In Review; implementation and both integrated review rounds complete.** All twelve selected tasks T-045–T-056 are implemented and In Review, including optional-for-general-exit T-056. Steps 0–13 passed two fresh independent rounds with verified corrections; Step 13 reconciles all 58 original findings, all 156 task criteria and nine architecture freshness markers in the [integrated readiness record](../../analysis/reports/2026-10-15-phase-b2-track2-completion-readiness.md). 155 criteria are checked; T-051's maintainer SECURITY wording review remains pending before merge. The maintainer explicitly selected combined publication in existing [PR #49](https://github.com/HodeTech/Tyrne/pull/49) from development. Step 13’s Low README evidence-target finding was fixed and independently verified; both fresh rounds are complete. PR #49 records final publication-tip CI before maintainer handoff.
 
@@ -446,10 +448,10 @@ None of these are live bugs; all are cheap-now, expensive-later hygiene: newtype
   **Action:** Add a decode step — either a small mirrored enum with `From<SyscallError>`/`TryFrom<u64>`, or at minimum classification methods (`is_cap_error`, `is_ipc_error`, `top_level_kind`) built from the same `0x100`/`0x200` block constants the kernel already documents.
 
 - **[🟡 MEDIUM]** The BSP-side syscall trust boundary (fail-closed gate #3 selection logic) has zero automated test coverage of any kind — `bsp-qemu-virt/src/syscall.rs:143-294` (`syscall_entry`, esp. the match at lines 182-193)
-  **Action:** Extract the match's branch-selection logic into a small, host-testable pure function — e.g. `fn resolve_syscall_context(current_table, current_window, resolved_as) -> (bool, ...)` — mirroring the `start_prelude` extraction pattern already used successfully in `kernel/src/sched/mod.rs` (T-011). Pair with a QEMU-smoke assertion (once CI-gated per Track B.2-1) that a syscall issued with no current task actually observes FAILCLOSED_TABLE behavior end-to-end.
+  **Action:** [T-066](../../analysis/tasks/phase-b2/T-066-bsp-syscall-context-extraction.md) extracts the selector and verifies all eight host input combinations and the fallback dispatch. The ordinary QEMU guest verifies the bound production path.
 
 - **[🟡 MEDIUM]** The only real EL0 userspace program exercises just two syscalls (console_write, task_exit); no end-to-end test proves the confused-deputy defenses against a real (non-fake) MMU — `userland/hello/src/main.rs:44-49` (`_start`); `kernel/src/syscall/user_access.rs` tests (all against `FakeMmu`/`BlockMappedMmu`, never `bsp-qemu-virt`'s `QemuVirtMmu`)
-  **Action:** Add a second, deliberately-adversarial userland image (or extend `hello` behind a feature flag) that attempts an out-of-window `console_write`, a `console_write` against a page without USER, and an IPC call with a stale capability handle, asserting each is rejected via the real trap frame + real page tables. Wire into the future `qemu-smoke` CI job (Track B.2-1).
+  **Action:** [T-067](../../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) requires the intact host rejection tests, the ordinary EL0 guest integration and ordered, exact smoke markers with synthetic negative fixtures. The rejection classes are verified on the host. The guest run verifies the actual trap and checked normal-memory path. The combined real EL0 rejection evidence remains open in [T-067’s evidence record](../../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md#outstanding-integration-evidence).
 
 - **[⚪ LOW]** `IpcQueues::peek_state` is named and documented as a non-mutating read but silently mutates state on the stale-generation path — `kernel/src/ipc/mod.rs:254-271` (`reset_if_stale_generation`), `:278-281` (`peek_state`), `:330-333` (call-site comment)
   **Action:** Add one sentence to `peek_state`'s doc-comment distinguishing "non-destructive to any live endpoint's observable state" from "side-effect-free" (it takes `&mut self`), or rename to `state_for_read` to remove the ambiguity directly.
@@ -504,6 +506,8 @@ None of these are live bugs; all are cheap-now, expensive-later hygiene: newtype
 
 ## Track B.2-5 — Unsafe-audit & doc-comment hygiene
 
+The readiness sweep added [T-076](../../analysis/tasks/phase-b2/T-076-v1-boot-audit-and-irq-comments.md) to this track for two v1 audit and assembly-comment corrections. The [opening plan counts](../../analysis/tasks/phase-b2/README.md#coverage) still cover 141 items.
+
 Separate from Track B.2-2's architecture-level documentation, this track is the code-level counterpart: `docs/audits/unsafe-log.md` entries whose Location/Invariants fields no longer match their call sites, and rustdoc/doc-comments in source files that describe a state of the world Phase B has since moved past. Several of these discharge security-relevant invariants (the PMM's `could_yield_pa_overlapping`, the copy-user path's `FrameProvider::alloc_frame` contract) — leaving them stale risks a future maintainer reasoning from a wrong premise.
 
 ### Sub-breakdown
@@ -550,8 +554,8 @@ Separate from Track B.2-2's architecture-level documentation, this track is the 
 - **[⚪ LOW]** `load_image`'s public-fn contract omits that a mis-sourced image slice can panic the kernel via `kernel_va_to_phys`, not return `LoadError` — `kernel/src/obj/task_loader.rs:589-608` (row 4 preflight), `:604` (`kernel_va_to_phys` call site); `hal/src/mmu/mod.rs` `kernel_va_to_phys`
   **Action:** Add a one-line `# Panics` section to `load_image`'s rustdoc cross-referencing `kernel_va_to_phys`'s own panic contract, so a future caller passing a non-kernel-owned image slice discovers the precondition from the doc rather than from a kernel abort.
 
-- **[⚪ LOW]** console_write's doc comment implies a partial-write result but v1's kernel semantics are strictly all-or-nothing — `userland/tyrne-user/src/lib.rs:72-77`
-  **Action:** Tighten the doc to state the v1 guarantee explicitly, e.g. "Returns `buf.len()` on success (v1 is all-or-nothing: a partial write never happens) or the raw kernel status word on rejection."
+- **[⚪ LOW]** The console wrapper needs to distinguish validation failure from the count accepted for submission — `userland/tyrne-user/src/lib.rs`
+  **Action:** State [ADR-0031's v1 guarantee](../../decisions/0031-initial-syscall-set.md#2026-12-12--debug-console-request-bound): the syscall accepts the whole validated buffer or rejects it before submission. UART delivery is best effort.
 
 - **[⚪ LOW]** `tyrne-user`'s `#![no_std]` is unconditional, contradicting its own doc comment's claim to mirror the kernel's `cfg_attr(not(test), no_std)` discipline — `userland/tyrne-user/src/lib.rs:21` and `:27`
   **Action:** Either change line 21 to `#![cfg_attr(not(test), no_std)]` to actually match the kernel's discipline, or fix the comment to stop claiming a pattern the code doesn't use.
@@ -577,7 +581,7 @@ Separate from Track B.2-2's architecture-level documentation, this track is the 
 - All module/crate/function doc-comments identified above are corrected to describe the current, landed behavior.
 - `could_yield_pa_overlapping`'s doc-comment states the ADR-0033 migration is complete and names the real helper.
 - `TrapFrame`/`SyscallTrapFrame` gain `offset_of!` const-asserts for every field, mirroring `cpu.rs`.
-- `FrameProvider::alloc_frame`'s zero-init contract is either an `unsafe fn` with a `# Safety` section, or backed by a debug-only zero-scan assertion.
+- [ADR-0047](../../decisions/0047-frame-provider-ownership-contract.md) defines the unsafe `FrameProvider` contract for zeroed, exclusive, page-aligned allocations with live backing. [T-071](../../analysis/tasks/phase-b2/T-071-unsafe-contract-hardening.md) enforces it and validates initial task-stack geometry in release builds.
 
 ---
 
@@ -585,7 +589,11 @@ Separate from Track B.2-2's architecture-level documentation, this track is the 
 
 Two small, low-severity performance findings surfaced by the review land here. Both are explicitly framed by the review itself as deliberate safety-over-performance tradeoffs rather than defects, so neither blocks this phase's exit bar — they're tracked so they aren't lost, and so the review's own recommendation to fix them "once the first non-console/production syscall lands" has a durable home.
 
-### Sub-breakdown
+### Measured disposition
+
+[T-073](../../analysis/tasks/phase-b2/T-073-console-write-copy-path-performance-decision.md) reuses the full console request probe and keeps each chunk's live translation and permissions check. The [paired performance review](../../analysis/reviews/performance-optimization-reviews/2026-12-12-phase-b2-user-copy.md) measures the accepted dispatch benefit. The generic copy helpers retain both passes. Reconsider caching before the first production syscall that carries a real, non-console buffer, as recorded in the [closure carry-forwards](../../analysis/tasks/phase-b2/T-075-phase-b2-closure.md#carry-forwards).
+
+### Sub-breakdown at opening
 
 - **[⚪ LOW]** console_write's whole-range probe and per-chunk copy re-probe every page redundantly — `kernel/src/syscall/dispatch.rs:252-300`
   **Action:** This is a deliberate, documented safety-over-performance tradeoff, not an oversight — treat as low priority. Once Track B.2-3's length cap lands (bounding worst-case iterations), consider whether a single probed-then-trusted copy pass (skip the chunk-level re-probe once the whole range already passed Gate 3, keeping only the chunk-level re-validate) would meaningfully cut per-page `Mmu::translate` calls without weakening the all-or-nothing guarantee — profile first.

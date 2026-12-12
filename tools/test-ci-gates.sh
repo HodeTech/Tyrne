@@ -129,8 +129,11 @@ PROBE
         run_negative clippy::clone_on_copy cargo clippy -p tyrne-user -p tyrne-userland-hello --target aarch64-unknown-none -- -D warnings
         ;;
     --release)
-        awk '{ print } $0 == "[profile.release]" { print "debug-assertions = true" }' Cargo.toml > Cargo.toml.probe
-        mv Cargo.toml.probe Cargo.toml
+        # Simulate a renamed test in the disposable copy. Cargo can still
+        # succeed with incomplete coverage.
+        sed 's/fn console_write_is_absent_without_debug_console()/fn renamed_console_gate_fixture()/' \
+            kernel/src/syscall/abi.rs > abi.rs.probe
+        mv abi.rs.probe kernel/src/syscall/abi.rs
         run_negative 'FAIL: release syscall gate requires both named tests to pass' tools/check-release-tests.sh
         ;;
     --hal|--bsp)

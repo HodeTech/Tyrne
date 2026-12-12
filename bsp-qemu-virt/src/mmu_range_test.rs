@@ -1,0 +1,138 @@
+//! Trusted EL1 geometry regression using a private, never-installed root.
+
+use tyrne_hal::{
+    Console, FrameProvider, MappingFlags, Mmu, MmuError, PhysAddr, PhysFrame, VirtAddr, PAGE_SIZE,
+};
+
+use crate::{mmu::QemuVirtMmu, BspPmm};
+
+struct ScratchFrames<'a> {
+    pmm: &'a mut BspPmm,
+    // A root and data frame, plus three intermediate tables for each end of TTBR0.
+    owned: [Option<PhysFrame>; 8],
+    requests: usize,
+}
+
+// SAFETY: each frame comes from the exclusively borrowed PMM, which provides
+// unique, initialized, directly mapped backing. The array records identities
+// for reclamation after the private root and its mappings cease use. An opaque
+// host provider would leave the production walker and its allocation path untested.
+// Audit: UNSAFE-2026-0034.
+unsafe impl FrameProvider for ScratchFrames<'_> {
+    fn alloc_frame(&mut self) -> Option<PhysFrame> {
+        self.requests += 1;
+        let slot = self.owned.iter_mut().find(|slot| slot.is_none())?;
+        let frame = self.pmm.alloc_frame()?;
+        *slot = Some(frame);
+        Some(frame)
+    }
+}
+
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed assertion in the opt-in CI regression must stop this test boot"
+)]
+pub(crate) fn run(pmm: &mut BspPmm, console: &dyn Console) {
+    const TTBR0_END: usize = 1 << 48;
+    const IPS_END: usize = 1 << 40;
+
+    let before = pmm.stats();
+    let mut frames = ScratchFrames {
+        pmm,
+        owned: [None; 8],
+        requests: 0,
+    };
+    let root = frames.alloc_frame().expect("scratch root frame");
+    let data = frames.alloc_frame().expect("scratch data frame");
+    let mmu = QemuVirtMmu::new();
+
+    {
+        // SAFETY: PMM allocated and initialized this exclusive, direct-mapped
+        // root. This scope owns the entire translation tree and never installs
+        // it in TTBR0. A synthetic root identity has no pages for the real
+        // software walker to read or write. Audit: UNSAFE-2026-0034.
+        let mut space = unsafe { mmu.create_address_space(root) };
+        let low = VirtAddr(0);
+        let last = VirtAddr(TTBR0_END - PAGE_SIZE);
+        // A virgin L0 branch detects an intermediate allocation attempt.
+        let unused = VirtAddr(1 << 39);
+        let invalid = VirtAddr(TTBR0_END);
+        let invalid_cold = VirtAddr(TTBR0_END + unused.0);
+        let bad_pa = PhysFrame::from_aligned(PhysAddr(IPS_END)).expect("aligned IPS boundary");
+        let last_pa =
+            PhysFrame::from_aligned(PhysAddr(IPS_END - PAGE_SIZE)).expect("aligned final IPS page");
+        let flags = MappingFlags::WRITE;
+
+        // The final representable PA is a descriptor witness only. This root
+        // is never activated and no leaf address is dereferenced.
+        for (va, frame) in [(low, data), (last, last_pa)] {
+            mmu.map(&mut space, va, frame, flags, &mut frames)
+                .expect("in-range scratch map")
+                .ignore();
+        }
+        mmu.invalidate_tlb_all();
+        assert_eq!(mmu.translate(&space, low), Ok((data, flags)));
+        assert_eq!(
+            mmu.translate(&space, VirtAddr(TTBR0_END - 1)),
+            Ok((last_pa, flags))
+        );
+
+        let mapped = frames.pmm.stats();
+        let requests = frames.requests;
+        assert_eq!(
+            mmu.map(
+                &mut space,
+                invalid,
+                last_pa,
+                MappingFlags::empty(),
+                &mut frames
+            )
+            .err(),
+            Some(MmuError::AddressOutOfRange),
+        );
+        assert_eq!(
+            mmu.map(&mut space, invalid_cold, data, flags, &mut frames)
+                .err(),
+            Some(MmuError::AddressOutOfRange),
+        );
+        // A typed numeric PA outside this IPS is never dereferenced or installed.
+        assert_eq!(
+            mmu.map(&mut space, unused, bad_pa, flags, &mut frames)
+                .err(),
+            Some(MmuError::AddressOutOfRange),
+        );
+        assert_eq!(
+            mmu.unmap(&mut space, invalid).err(),
+            Some(MmuError::AddressOutOfRange)
+        );
+        assert_eq!(
+            mmu.translate(&space, invalid),
+            Err(MmuError::AddressOutOfRange)
+        );
+        assert_eq!(mmu.translate(&space, unused), Err(MmuError::NotMapped));
+        assert_eq!(mmu.translate(&space, low), Ok((data, flags)));
+        assert_eq!(mmu.translate(&space, last), Ok((last_pa, flags)));
+        assert_eq!(frames.requests, requests);
+        assert_eq!(frames.pmm.stats(), mapped);
+
+        for (va, frame) in [(last, last_pa), (low, data)] {
+            let (token, removed) = mmu.unmap(&mut space, va).expect("in-range scratch unmap");
+            assert_eq!(removed, frame);
+            token.ignore();
+        }
+        mmu.invalidate_tlb_all();
+    }
+
+    for frame in frames.owned.into_iter().flatten() {
+        // SAFETY: both leaves are unmapped and invalidation is complete.
+        // The never-installed scratch address space is out of scope and its
+        // table references are dead. Each frame is an original allocation
+        // from this PMM and appears once. Retaining the frames would leave
+        // test allocations behind when ordinary boot continues.
+        // Audit: UNSAFE-2026-0034.
+        unsafe { frames.pmm.free_frame(frame) }.expect("release scratch frame");
+    }
+    assert_eq!(frames.pmm.stats(), before);
+    console.write_bytes(b"tyrne: MMU address range regression passed\n");
+}

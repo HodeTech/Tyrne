@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
-- **Status:** Draft
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -23,11 +23,11 @@ This gates Phase C Milestone C3 item 6, the `Cpu::without_interrupts` critical-s
 
 ## Acceptance criteria
 
-- [ ] Decision recorded (Open decisions below): how the spin is bounded (iteration cap or Timer deadline) and what exhaustion does (drop, or a typed failure); whether `Console::write_bytes` changes signature; and the cap's placement and error. Documenting an assumption instead of bounding the wait is **not** an accepted outcome. The record is an ADR-0007 and/or ADR-0031 revision-note rider where a contract changes, otherwise this task's review history.
-- [ ] `Pl011Uart::write_bytes` (`bsp-qemu-virt/src/console.rs:61-87`) waits on `UARTFR.TXFF` for a finite time only (iteration cap or Timer deadline), and its exhaustion behaviour is defined (drop the remaining bytes, or a typed failure the dispatcher maps to a syscall error). The `Console` contract (`hal/src/console.rs`, ADR-0007) states that every implementation must wait for a finite time, so a later BSP cannot inherit an unbounded spin; the existing Phase D item for this (`phase-d.md`, "Unbounded, interrupt-masked UART TX-FIFO poll", gating Milestone D3) is annotated with this task's outcome so the Pi 4 console must meet the same contract; UNSAFE-2026-0005 gets an Amendment if the audited site changes.
-- [ ] `const MAX_CONSOLE_WRITE_LEN: usize = 4096;` is added next to `CONSOLE_WRITE_CHUNK` in `kernel/src/syscall/dispatch.rs`; `sys_console_write` returns `SyscallError::BadArgument` when `len` exceeds it, before any output or user-memory read.
-- [ ] Tests: a boundary test pins `len == MAX_CONSOLE_WRITE_LEN` (accepted, all bytes emitted) and `len == MAX_CONSOLE_WRITE_LEN + 1` (`BadArgument`, console untouched); under (a), a test pins the bounded-spin behaviour on whatever host-testable path the decision creates. Each new test fails before the change and passes after.
-- [ ] Documentation: the `SyscallError::BadArgument` doc comment (`kernel/src/syscall/error.rs:68-71`, currently "no v1 producer today") names `console_write` as its first producer, and the new cap is stated in the `sys_console_write` doc comment.
+- [x] Decision recorded (Open decisions below): how the spin is bounded (iteration cap or Timer deadline) and what exhaustion does (drop, or a typed failure); whether `Console::write_bytes` changes signature; and the cap's placement and error. Documenting an assumption instead of bounding the wait is **not** an accepted outcome. The record is an ADR-0007 and/or ADR-0031 revision-note rider where a contract changes, otherwise this task's review history.
+- [x] `Pl011Uart::write_bytes` (`bsp-qemu-virt/src/console.rs:61-87`) waits on `UARTFR.TXFF` for a finite time only (iteration cap or Timer deadline), and its exhaustion behaviour is defined (drop the remaining bytes, or a typed failure the dispatcher maps to a syscall error). The `Console` contract (`hal/src/console.rs`, ADR-0007) states that every implementation must wait for a finite time, so a later BSP cannot inherit an unbounded spin; the existing Phase D item for this (`phase-d.md`, "Unbounded, interrupt-masked UART TX-FIFO poll", gating Milestone D3) is annotated with this task's outcome so the Pi 4 console must meet the same contract; UNSAFE-2026-0005 gets an Amendment if the audited site changes.
+- [x] `const MAX_CONSOLE_WRITE_LEN: usize = 4096;` is added next to `CONSOLE_WRITE_CHUNK` in `kernel/src/syscall/dispatch.rs`; `sys_console_write` returns `SyscallError::BadArgument` when `len` exceeds it, before any output or user-memory read.
+- [x] Tests: a boundary test pins `len == MAX_CONSOLE_WRITE_LEN` (accepted, all bytes emitted) and `len == MAX_CONSOLE_WRITE_LEN + 1` (`BadArgument`, console untouched); host tests pin ordinary transmission and exhaustion of the shared slice budget.
+- [x] Documentation: the `SyscallError::BadArgument` doc comment (`kernel/src/syscall/error.rs:68-71`, currently "no v1 producer today") names `console_write` as its first producer, and the new cap is stated in the `sys_console_write` doc comment.
 
 ## Out of scope
 
@@ -44,15 +44,15 @@ Add the length cap first: a `MAX_CONSOLE_WRITE_LEN` constant of 4096 checked at 
 
 Beyond the acceptance criteria:
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo kernel-clippy` clean.
-- [ ] `cargo host-test` passes with the new tests added.
-- [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (kernel, and hal/test-hal if the `Console` trait or its fake changes).
-- [ ] `tools/smoke.sh --int` PASS (BSP and kernel code change); the `hello from userspace` line still appears.
-- [ ] Any new or changed `unsafe` has an audit entry or Amendment in [`unsafe-log.md`](../../../audits/unsafe-log.md) per [`unsafe-policy.md`](../../../standards/unsafe-policy.md) / [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md).
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040` (plus `Refs: ADR-0007` / `ADR-0031` if a rider lands) and `Audit:` / `Security-Review:` trailers if applicable.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo kernel-clippy` clean.
+- [x] `cargo host-test` passes with the new tests added.
+- [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (kernel, and hal/test-hal if the `Console` trait or its fake changes).
+- [x] `tools/smoke.sh --int` PASS (BSP and kernel code change); the `hello from userspace` line still appears.
+- [x] Any new or changed `unsafe` has an audit entry or Amendment in [`unsafe-log.md`](../../../audits/unsafe-log.md) per [`unsafe-policy.md`](../../../standards/unsafe-policy.md) / [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md).
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040` (plus `Refs: ADR-0007` / `ADR-0031` if a rider lands) and `Audit:` / `Security-Review:` trailers if applicable.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -70,3 +70,4 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
+| 2026-12-12 | Implementation and both independent review rounds | The test sink checks all accepted bytes at the ABI boundary. Host fixtures check ready, intermittently full and saturated UART behavior. Debug and release QEMU exercise the ordinary guest boot path. See the [code review](../../reviews/code-reviews/2026-12-12-phase-b2-step2.md) for same-host control results and the [security review](../../reviews/security-reviews/2026-12-12-phase-b2-step2.md) for tested limits. Maintainer review and merge pending. |

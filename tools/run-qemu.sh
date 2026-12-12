@@ -82,12 +82,15 @@ if ! [[ "$SMP" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 if [[ -z "$KERNEL" ]]; then
-    KERNEL="target/aarch64-unknown-none/${BUILD_PROFILE}/tyrne-bsp-qemu-virt"
+    REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+    TARGET_DIR="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}"
+    [[ "$TARGET_DIR" == /* ]] || TARGET_DIR="$REPO_ROOT/$TARGET_DIR"
+    KERNEL="$TARGET_DIR/aarch64-unknown-none/$BUILD_PROFILE/tyrne-bsp-qemu-virt"
 fi
 
 if [[ ! -f "$KERNEL" ]]; then
     echo "error: kernel image not found at $KERNEL" >&2
-    echo "hint: run 'cargo kernel-build' first (or 'cargo build --release --target aarch64-unknown-none -p tyrne-bsp-qemu-virt' for release)" >&2
+    echo "hint: build with 'cargo kernel-build', 'cargo kernel-build-debug' for the console, or 'cargo kernel-build-release'" >&2
     exit 1
 fi
 

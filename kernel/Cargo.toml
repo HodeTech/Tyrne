@@ -16,5 +16,11 @@ tyrne-hal = { path = "../hal" }
 [dev-dependencies]
 tyrne-test-hal = { path = "../test-hal" }
 
+[features]
+# Privileged development syscall and its host test coverage.
+debug-console = []
+# Enables the kernel-side caller used by the BSP's paired console benchmark.
+perf-bench = []
+
 [lints]
 workspace = true

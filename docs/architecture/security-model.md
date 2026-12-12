@@ -2,7 +2,7 @@
 
 Tyrne aims to isolate mutually distrustful tasks through small privileged mechanisms, capability authority and explicit memory boundaries. The current pre-alpha implements a bounded single-core system with a trusted embedded EL0 image, capability-gated IPC/debug console and separate user translation. This chapter distinguishes those mechanisms from the hostile-workload, fault-supervision, resource-lifecycle and hardware protections that remain future work.
 
-> **Last verified against:** 2026-10-13; source da18ed5c2a2d8b3d61f82337a9da021d05d73451; owner [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -18,7 +18,7 @@ The architectural target is a compromised userspace component attempting to acce
 
 #### Assumed attacker capabilities
 
-An EL0 caller can choose syscall numbers/register payloads, fabricate handle bits and attempt invalid user ranges. The decoder exposes only send, receive, self-yield, self-exit and debug-only console. The BSP chooses the current slot's registered table/window and generation-resolves its AS; incomplete binding fails closed. It does not independently revalidate Task generation/table-pointer identity. Current trusted registration and lifetimes remain part of the boundary.
+An EL0 caller can choose syscall numbers/register payloads, fabricate handle bits and attempt invalid user ranges. The decoder exposes only send, receive, self-yield, self-exit and the feature-gated debug console. The BSP chooses the current slot's registered table/window and generation-resolves its AS; incomplete binding fails closed. It does not independently revalidate Task generation/table-pointer identity. Current trusted registration and lifetimes remain part of the boundary.
 
 The only loaded image is built from in-tree Rust and embedded by the BSP. There is no arbitrary-image or physical-memory-management service. Before untrusted loading/service exposure, the [Phase E](../roadmap/phases/phase-e.md) ownership, derive-correlation, mapping and lifecycle work must accompany the relevant exposure; [Phase C](../roadmap/phases/phase-c.md) has earlier prerequisites where richer scheduling would expose those assumptions.
 
@@ -26,7 +26,11 @@ The only loaded image is built from in-tree Rust and embedded by the BSP. There 
 
 Current code does not promise hostile-workload availability: a cooperative task can loop without yielding; a non-SVC EL0 synchronous fault panics the whole kernel; exit retains resources. Physical attacks, malicious pre-kernel firmware, speculative/cache side channels and compromised platform hardware are outside demonstrated protection. No IOMMU implementation provides DMA isolation. [ADR-0036](../decisions/0036-qemu-virt-gicv2-no-iommu-v1.md) fixes QEMU's no-IOMMU v1 and defers SMMUv3. Later platforms need explicit firmware/DMA support and honest release boundaries, rather than inheriting a QEMU assurance.
 
-### Trust boundaries
+### Console syscall policy
+
+The optional console path checks the caller's current binding, validates DebugConsole and CONSOLE_WRITE, then bounds the request to 4,096 bytes and checks the complete user range. Only ordinary USER pages pass. The copy loop rechecks the live leaf before each read. The deployed loader supplies the backing and lifetime proof. Mappings and storage stay stable throughout the single-core masked operation. The separate paired performance caller has a private grant and no task-control identity.
+
+## Trust boundaries
 
 The current privileged BSP/kernel owns tables, object arenas, mappings, context stacks and trap entry. User code receives handle values and user mappings, never a mutable kernel capability table.
 
@@ -107,7 +111,7 @@ New roots break cross-table CDT ancestry. Sender revoke cannot revoke the transf
 
 ### Memory safety
 
-Rust and small audited unsafe regions reduce implementation risk; they do not prove every unsafe contract. [The audit log](../audits/unsafe-log.md) records register/MMIO/translation/copy/context invariants. Single-core, masked syscall dispatch, stable mappings and live distinct table/stack pointers are load-bearing assumptions. Initial EL0 scrub does not establish full ongoing FP/SIMD trap preservation, which remains hardware work in Phase D.
+The [unsafe audit log](../audits/unsafe-log.md) records register, MMIO, translation, copy and context invariants. Single-core, masked syscall dispatch, stable mappings and live distinct table and stack pointers are load-bearing assumptions. [ADR-0048](../decisions/0048-svc-fp-state-preservation.md) preserves the caller's FP/SIMD state on synchronous SVC returns. Asynchronous preservation or enforced non-use gates C3 before preemptive EL0. Phase D verifies both on hardware.
 
 User image pages are RX and stack pages RW-NX. Kernel RAM remains RWX-equivalent in the bootstrap direct map; per-section permission work is reserved as ADR-0034 in the [ADR index](../decisions/README.md). W^X does not itself prevent ROP. Existing host/Miri tests and QEMU traces cover concrete paths; no kernel-wide soundness proof follows from their success.
 
@@ -142,7 +146,7 @@ Reset, firmware handoff and the BSP are trusted before the kernel's protections 
 ## Invariants
 
 - Object-naming EL0 IPC/debug-console operations check the bound caller's local kind/right before their described effects; own-task controls use complete trusted binding.
-- Console copies validate the entire range and USER translations before output; release rejects syscall 5 during decode.
+- Console copies validate the entire range and USER translations before output; feature-disabled builds reject syscall 5 during decode.
 - Table copy/derive do not widen rights; generic derive still trusts new_object correlation.
 - Transfer moves one leaf value and full receiver tables preserve pending authority.
 - User/kernel translation permissions and initial entry scrub implement specific boundaries; fault supervision, complete teardown, DMA/SMP and full trap-state isolation are not implied.

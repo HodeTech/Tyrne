@@ -3,27 +3,30 @@
 //! `Arena<T, N>` is a fixed-size array of slots, each either empty or
 //! holding a `T`. Slot identity is captured by a [`SlotId`] — a pair of
 //! `(index, generation)` that survives slot reuse by matching both
-//! parts; a stale id fails lookup even if the underlying slot has been
-//! refilled.
+//! parts. A stale id fails lookup after the slot is refilled until the
+//! generation counter cycles.
 //!
-//! Shape and rationale: [ADR-0016][adr-0016]. The pattern mirrors the
-//! [`CapabilityTable`][`crate::cap::CapabilityTable`] from A2 — one
-//! audited arena shape, now generic, instantiated three times in the
-//! per-kind kernel-object modules.
+//! Shape and rationale: [ADR-0016][adr-0016]. Kernel-object stores and
+//! the [`CapabilityTable`][`crate::cap::CapabilityTable`] share this
+//! implementation of slot reuse and generation checks.
 //!
 //! [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
 
 /// Index into an [`Arena`]'s backing array.
 type Index = u16;
 
-/// Generation counter; bumped on every free to make stale ids detectable.
+/// Generation counter, incremented on every successful free.
+///
+/// A slot can reuse a generation after 2³² frees. V1 retains fixed capacity
+/// and wrapping generations as documented in ADR-0016 and ADR-0014.
 type Generation = u32;
 
 /// Identifier of a slot within an arena.
 ///
 /// A `SlotId` is valid as long as the slot it names still holds the
 /// value that was allocated with that id. Once the slot is freed and
-/// reused, the slot's generation advances and the old id fails lookup.
+/// reused, the slot's generation advances and the old id fails lookup
+/// until the generation counter cycles.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct SlotId {
     index: Index,
@@ -45,10 +48,8 @@ impl SlotId {
         self.generation
     }
 
-    /// Construct a `SlotId` from parts. Crate-internal; production code
-    /// obtains `SlotId`s only from [`Arena::allocate`]. Exposed for
-    /// unit-test scaffolding in sibling modules.
-    #[cfg(test)]
+    /// Reconstruct an ID at a crate boundary. A generation-checked arena
+    /// operation must still validate the returned value before using a slot.
     #[must_use]
     pub(crate) const fn from_parts(index: Index, generation: Generation) -> Self {
         Self { index, generation }
@@ -56,14 +57,10 @@ impl SlotId {
 
     /// The canonical "first slot" identifier — index 0, generation 0.
     ///
-    /// Production callers use this to *name* the first slot of an
-    /// arena (typically a bootstrap kernel-object slot — e.g., the
-    /// bootstrap address space) **before** the arena's first allocation
-    /// has run. The calling discipline is: the kernel-init path
-    /// allocates the bootstrap object first, which deterministically
-    /// produces a `SlotId` matching `first_slot()` (the empty arena's
-    /// head slot is index 0, generation 0; the first `allocate` consumes
-    /// it). Used by [`crate::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE`].
+    /// An empty arena's first allocation yields this identifier. It is
+    /// used by [`crate::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE`] as the
+    /// expected value for the BSP's post-allocation debug check. An
+    /// identifier only refers to a live object after arena allocation.
     #[must_use]
     pub const fn first_slot() -> Self {
         Self {
@@ -100,26 +97,25 @@ impl<T, const N: usize> Arena<T, N> {
     /// Construct an empty arena with every slot threaded into the free
     /// list. The first allocation returns index `0`.
     ///
-    /// Invariant: `N <= u16::MAX` so that every slot index fits in the
-    /// [`Index`] type. The `const` assertion inside the body catches
-    /// violation at compile time.
+    /// Every slot index must fit in `u16`, so the capacity can be at most
+    /// 65,536. The `const` assertion rejects larger capacities
+    /// at compile time.
     #[must_use]
     pub fn new() -> Self {
         const {
             assert!(
-                N <= Index::MAX as usize,
-                "arena capacity exceeds Index::MAX"
+                N <= (Index::MAX as usize) + 1,
+                "arena capacity exceeds the number of representable slot indices"
             );
         }
 
         let slots: [Slot<T>; N] = core::array::from_fn(|i| {
             let next = i.wrapping_add(1);
             let next_free = if next < N {
-                // Bounded by `N <= Index::MAX`; checked by the const
-                // assertion above.
+                // next < N and N <= Index::MAX + 1, so next fits.
                 #[allow(
                     clippy::cast_possible_truncation,
-                    reason = "bounded by N <= Index::MAX"
+                    reason = "next is below N, so it is at most Index::MAX"
                 )]
                 Some(next as Index)
             } else {
@@ -142,6 +138,7 @@ impl<T, const N: usize> Arena<T, N> {
     /// that refers to the allocation until it is freed.
     ///
     /// Returns `None` when every slot is in use.
+    #[must_use]
     pub fn allocate(&mut self, value: T) -> Option<SlotId> {
         let head = self.free_head?;
         debug_assert!((head as usize) < N, "free_head out of bounds");
@@ -158,6 +155,7 @@ impl<T, const N: usize> Arena<T, N> {
 
     /// Free the slot named by `id`, returning the stored value.
     ///
+    /// The slot's `u32` generation advances and wraps after 2³² frees.
     /// Returns `None` if the id is stale (generation mismatch) or
     /// points at an already-free slot.
     pub fn free(&mut self, id: SlotId) -> Option<T> {
@@ -193,6 +191,31 @@ impl<T, const N: usize> Arena<T, N> {
         slot.entry.as_mut()
     }
 
+    /// Read a live entry through a trusted internal index link.
+    pub(crate) fn get_at(&self, index: Index) -> Option<&T> {
+        self.slots.get(usize::from(index))?.entry.as_ref()
+    }
+
+    /// Mutate a live entry through a trusted internal index link.
+    pub(crate) fn get_at_mut(&mut self, index: Index) -> Option<&mut T> {
+        self.slots.get_mut(usize::from(index))?.entry.as_mut()
+    }
+
+    /// Resolve a trusted internal index link to the current live slot ID.
+    pub(crate) fn id_at(&self, index: Index) -> Option<SlotId> {
+        let slot = self.slots.get(usize::from(index))?;
+        slot.entry.as_ref()?;
+        Some(SlotId {
+            index,
+            generation: slot.generation,
+        })
+    }
+
+    /// Iterate over live values for a bounded reachability scan.
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.slots.iter().filter_map(|slot| slot.entry.as_ref())
+    }
+
     /// Return `true` when `id` still names a live slot.
     #[must_use]
     pub fn contains(&self, id: SlotId) -> bool {
@@ -213,6 +236,68 @@ impl<T, const N: usize> Arena<T, N> {
         self.free_head.is_none()
     }
 }
+
+// Generate the typed arena API while keeping each kind's contract at its declaration.
+macro_rules! typed_object_arena {
+    (
+        object: $object:ident, capacity: $capacity:ident,
+        $(#[$handle_doc:meta])* handle: $handle:ident,
+        $(#[$test_doc:meta])* test_handle,
+        $(#[$arena_doc:meta])* arena: $arena:ident,
+        $(#[$create_doc:meta])* create: $create:ident,
+        $(#[$destroy_doc:meta])* destroy: $destroy:ident,
+        $(#[$get_doc:meta])* get: $get:ident $(,)?
+    ) => {
+        $(#[$handle_doc])*
+        #[derive(Copy, Clone, Debug, Eq, PartialEq)]
+        pub struct $handle($crate::obj::arena::SlotId);
+
+        impl $handle {
+            pub(crate) const fn from_slot(slot: $crate::obj::arena::SlotId) -> Self {
+                Self(slot)
+            }
+
+            pub(crate) const fn slot(self) -> $crate::obj::arena::SlotId {
+                self.0
+            }
+
+            $(#[$test_doc])*
+            #[cfg(test)]
+            #[allow(dead_code, reason = "uniform test fixture API across object kinds")]
+            #[must_use]
+            pub(crate) const fn test_handle(index: u16, generation: u32) -> Self {
+                Self($crate::obj::arena::SlotId::from_parts(index, generation))
+            }
+        }
+
+        $(#[$arena_doc])*
+        pub type $arena = $crate::obj::arena::Arena<$object, $capacity>;
+
+        $(#[$create_doc])*
+        /// # Errors
+        ///
+        /// A full arena returns [`ObjError::ArenaFull`][super::ObjError::ArenaFull].
+        pub fn $create(arena: &mut $arena, object: $object) -> Result<$handle, $crate::obj::ObjError> {
+            arena.allocate(object).map($handle::from_slot).ok_or($crate::obj::ObjError::ArenaFull)
+        }
+
+        $(#[$destroy_doc])*
+        /// # Errors
+        ///
+        /// Stale or freed handles return [`ObjError::InvalidHandle`][super::ObjError::InvalidHandle].
+        pub fn $destroy(arena: &mut $arena, handle: $handle) -> Result<$object, $crate::obj::ObjError> {
+            arena.free(handle.slot()).ok_or($crate::obj::ObjError::InvalidHandle)
+        }
+
+        $(#[$get_doc])*
+        #[must_use]
+        pub fn $get(arena: &$arena, handle: $handle) -> Option<&$object> {
+            arena.get(handle.slot())
+        }
+    };
+}
+
+pub(crate) use typed_object_arena;
 
 #[cfg(test)]
 #[allow(
@@ -282,6 +367,36 @@ mod tests {
         let id = arena.allocate(1).unwrap();
         *arena.get_mut(id).unwrap() = 2;
         assert_eq!(arena.get(id), Some(&2));
+    }
+
+    #[test]
+    fn trusted_index_access_observes_only_live_entries() {
+        let mut arena: Arena<u8, 2> = Arena::new();
+        let old = arena.allocate(7).unwrap();
+        let second = arena.allocate(8).unwrap();
+        let index = old.index();
+
+        assert_eq!(arena.id_at(index), Some(old));
+        assert_eq!(arena.get_at(index), Some(&7));
+        *arena.get_at_mut(index).unwrap() = 9;
+        assert_eq!(arena.values().copied().collect::<Vec<_>>(), vec![9, 8]);
+
+        assert_eq!(arena.free(old), Some(9));
+        assert_eq!(arena.id_at(index), None);
+        assert_eq!(arena.get_at(index), None);
+        assert_eq!(arena.get_at_mut(index), None);
+        assert_eq!(arena.values().copied().collect::<Vec<_>>(), vec![8]);
+        let reused = arena.allocate(10).unwrap();
+        assert_eq!(arena.id_at(index), Some(reused));
+        assert_eq!(
+            arena.get(super::SlotId::from_parts(index, old.generation())),
+            None
+        );
+        assert_eq!(arena.get(second), Some(&8));
+
+        assert_eq!(arena.id_at(u16::MAX), None);
+        assert_eq!(arena.get_at(u16::MAX), None);
+        assert_eq!(arena.get_at_mut(u16::MAX), None);
     }
 
     #[test]

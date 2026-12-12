@@ -24,6 +24,8 @@ A business review may point at outcomes from those other reviews as part of "wha
 
 | Date | Scope | File |
 |------|-------|------|
+| 2026-12-12 | Maintainer-initiated Phase C preflight; thirteen planning findings, no phase opening | [2026-12-12-phase-c-preflight.md](2026-12-12-phase-c-preflight.md) |
+| 2026-10-16 | B.2-2 completion after PR49 merge; twelve tasks Done, all161 criteria checked, first-main gates verified;26 tasks remain | [2026-10-16-phase-b2-track2-completion.md](2026-10-16-phase-b2-track2-completion.md) |
 | 2026-04-21 | Milestone A2 — Capability table foundation | [2026-04-21-A2-completion.md](2026-04-21-A2-completion.md) |
 | 2026-04-21 | A6 completion / Phase A retrospective (A3–A6) — predates the five-section template; its headings differ from `master-plan.md` | [2026-04-21-A6-completion.md](2026-04-21-A6-completion.md) |
 | 2026-04-22 | T-006 mini-retro — raw-pointer scheduler API refactor | [2026-04-22-T-006-mini-retro.md](2026-04-22-T-006-mini-retro.md) |
@@ -38,3 +40,4 @@ A business review may point at outcomes from those other reviews as part of "wha
 | 2026-05-29 | B5 closure retrospective — Syscall boundary (T-020 error taxonomy + T-021 EL0→EL1 SVC dispatch); ADR-0030 + ADR-0031; one-day milestone via the pure-Rust/hardware-boundary split; adversarial pass + Miri corrected a copy-user soundness over-claim; same-host perf control; UNSAFE-2026-0029/0030 (audit log 30 / 29 Active); B6 + Phase B retrospective next | [2026-05-29-B5-closure.md](2026-05-29-B5-closure.md) |
 | 2026-10-12 | Track B.2-1 completion after PR48: eight tasks Done, first-main CI and main dispatch verified; 38 B.2 tasks remain, HIGH T-038 Ready next; phase stays Active | [2026-10-12-phase-b2-track1-completion.md](2026-10-12-phase-b2-track1-completion.md) |
 | 2026-06-01 | Phase B closure (B0–B6): first EL0 task, closure-trio findings and Phase C carry-forwards | [2026-06-01-phase-b-closure.md](2026-06-01-phase-b-closure.md) |
+| 2026-12-12 | Phase B.2 local integration candidate and pre-merge handoff | [2026-12-12-phase-b2-candidate.md](2026-12-12-phase-b2-candidate.md) |

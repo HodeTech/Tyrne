@@ -205,6 +205,13 @@ Steps 1–2 + 6 are grounded in tasks/ADRs opened in the same commit set as this
 - **Pro:** Frees `x0` entirely for the value.
 - **Con:** `PSTATE` is restored from `SPSR_EL1` by `ERET`; threading a result flag through the saved-PSTATE path is fragile and easy to clobber. Architecture-specific and error-prone. Rejected.
 
+
+## Revision notes
+
+- **2026-12-12 — Unbound current-task status (Accepted; [T-063](../analysis/tasks/phase-b2/T-063-syscall-error-taxonomy-polish.md)).** Top-level status `4` is `NoCurrentTask`. The control-plane dispatcher returns it when no complete task binding exists. A normally bound EL0 caller keeps its existing yield and exit behavior. The data-plane fallback retains its capability failures. Error codes `1` through `3` and the composed capability and IPC encodings retain their values. Each mapping pairs the existing offset with an error identifier and checks the offset in a const block so it cannot consume the success value or leave its assigned block.
+- **2026-12-12 — Complete syscall binding (Accepted; [T-066](../analysis/tasks/phase-b2/T-066-bsp-syscall-context-extraction.md)).** The kernel selects a caller binding from the table, access window and resolved live address space together. The BSP dereferences the scheduler's table pointer only after selection succeeds. A typed fallback provides the empty table and empty window and carries no current-task authority. Both ordinary and benchmark boot initialize fallback storage before any userspace execution. A complete task may legitimately have an empty table. Host checks cover all eight input combinations and the fallback effects. The ordinary QEMU gate verifies the bound guest path.
+- **2026-12-12 — Returning SVC FP/SIMD contract (Accepted; [ADR-0048](0048-svc-fp-state-preservation.md)).** The v1 synchronous trampoline preserves q0–q31, FPCR and FPSR for every returning syscall. The kernel uses an assembly-owned spill on the task's stack. The general-purpose encoding and Rust-facing frame retain their layout. Phase C C3 gates asynchronous preservation before preemption.
+
 ## References
 
 - [Phase B §B5 — Syscall boundary](../roadmap/phases/phase-b.md#milestone-b5--syscall-boundary) — milestone scope, including the K2-5 bundle and the panic-free-dispatcher requirement.

@@ -69,7 +69,7 @@ use crate::cap::{CapError, CapHandle, CapKind, CapObject, CapRights, Capability,
 use crate::mm::{
     cap_create_address_space, cap_map, cap_unmap, AddressSpaceArena, AddressSpaceError, Pmm,
 };
-use tyrne_hal::{MappingFlags, Mmu, VirtAddr, PAGE_SIZE};
+use tyrne_hal::{MappingFlags, Mmu, PhysAddr, VirtAddr, PAGE_SIZE};
 
 /// Compute the exact number of intermediate page-table frames
 /// (L1 + L2 + L3 tables) `cap_map` will allocate for the loader's
@@ -395,8 +395,8 @@ pub enum LoadError {
     /// [`AddressSpaceError`] — typically
     /// `MmuMapError(MmuError::OutOfFrames)` if the intermediate-frame
     /// budget was underestimated, `MmuMapError(MmuError::AlreadyMapped)`
-    /// on a VA-range collision, or `MmuMapError(MmuError::BlockMapped)`
-    /// if the VA falls inside a block descriptor. **Rollback required**,
+    /// on a VA-range collision, including a VA inside a block descriptor.
+    /// **Rollback required**,
     /// same shape as [`OutOfFrames`][LoadError::OutOfFrames].
     MapFailed(AddressSpaceError),
 }
@@ -464,6 +464,12 @@ pub enum LoadError {
 ///
 /// Every variant of [`LoadError`]. See per-variant doc-comments for
 /// when each fires and whether rollback runs.
+///
+/// # Panics
+///
+/// On bare metal, the image that reaches the physical backing check must
+/// start in the kernel's high-half direct-map window. An address outside
+/// that window causes [`tyrne_hal::kernel_va_to_phys`] to panic.
 ///
 /// # Rollback discipline
 ///
@@ -601,8 +607,8 @@ pub fn load_image<M: Mmu, const N: usize, const R: usize>(
     // resident images live in PMM-reserved memory by ADR-0035) but
     // defensive against BSP misconfiguration. Pre-state-change; no
     // rollback needed.
-    let image_pa_start = tyrne_hal::kernel_va_to_phys(image.as_ptr() as usize);
-    let image_pa_end = image_pa_start.saturating_add(image.len());
+    let image_pa_start = tyrne_hal::kernel_va_to_phys(VirtAddr(image.as_ptr() as usize));
+    let image_pa_end = PhysAddr(image_pa_start.0.saturating_add(image.len()));
     if pmm.could_yield_pa_overlapping(image_pa_start..image_pa_end) {
         return Err(LoadError::ImageOverlapsAllocatableMemory);
     }
@@ -717,7 +723,11 @@ pub fn load_image<M: Mmu, const N: usize, const R: usize>(
             // 2**, this `pmm.free_frame` would alias a still-mapped
             // frame — the trait contract is the load-bearing safety
             // argument here.
-            let _ = pmm.free_frame(frame);
+            // SAFETY: this loop owns the newly allocated image frame.
+            // A failed cap_map leaves its leaf unchanged, so there is no
+            // mapping or reference to discharge before reusing the frame.
+            // Keeping it would leak an allocation. Audit: UNSAFE-2026-0026.
+            let _ = unsafe { pmm.free_frame(frame) };
             rollback(
                 table,
                 pmm,
@@ -767,7 +777,10 @@ pub fn load_image<M: Mmu, const N: usize, const R: usize>(
             // on Err per `tyrne_hal::Mmu::map`'s failure-semantics
             // contract (clause 2). Free the leaf frame; previous
             // mappings unwind via `rollback` below.
-            let _ = pmm.free_frame(frame);
+            // SAFETY: this loop owns the newly allocated stack frame.
+            // A failed cap_map retains ownership and installed no leaf.
+            // Keeping it would leak an allocation. Audit: UNSAFE-2026-0026.
+            let _ = unsafe { pmm.free_frame(frame) };
             rollback(
                 table,
                 pmm,
@@ -836,14 +849,21 @@ fn rollback<M: Mmu, const N: usize, const R: usize>(
     for i in (0..stack_pages_mapped).rev() {
         let va = VirtAddr(stack_base_va.0.saturating_add(i.saturating_mul(PAGE_SIZE)));
         if let Ok(frame) = cap_unmap(table, loaded_as_cap, mmu, as_arena, va) {
-            let _ = pmm.free_frame(frame);
+            // SAFETY: the current load owns this stack leaf. cap_unmap
+            // removed its mapping and completed local invalidation. The
+            // unfinished image is not published or running, so no other
+            // borrower can reach it. Audit: UNSAFE-2026-0026.
+            let _ = unsafe { pmm.free_frame(frame) };
         }
     }
     // Then image pages (reverse install order).
     for i in (0..image_pages_mapped).rev() {
         let va = VirtAddr(image_base_va.0.saturating_add(i.saturating_mul(PAGE_SIZE)));
         if let Ok(frame) = cap_unmap(table, loaded_as_cap, mmu, as_arena, va) {
-            let _ = pmm.free_frame(frame);
+            // SAFETY: this image leaf belongs to the current load.
+            // cap_unmap removed its mapping and completed local invalidation
+            // before the unpublished frame can be reused. Audit: UNSAFE-2026-0026.
+            let _ = unsafe { pmm.free_frame(frame) };
         }
     }
     // Cap-side cleanup. cap_drop (not cap_revoke) because the AS cap
@@ -1021,10 +1041,15 @@ mod tests {
         (v, aligned)
     }
 
-    fn pmm_over_backing(backing_ptr: *mut u8, frames: usize) -> TestPmm {
+    /// # Safety
+    ///
+    /// Backing must stay live and exclusively managed until the PMM
+    /// and all simulated users of its frames finish.
+    unsafe fn pmm_over_backing(backing_ptr: *mut u8, frames: usize) -> TestPmm {
         let base = backing_ptr as usize;
         let extent = PhysFrameRange::new(PhysAddr(base), PhysAddr(base + frames * PAGE_SIZE));
-        Pmm::new(extent, &[]).expect("test Pmm::new must succeed")
+        // SAFETY: the fixture caller provides dedicated, aligned host RAM.
+        unsafe { Pmm::new(extent, &[]) }.expect("test Pmm::new must succeed")
     }
 
     fn frame(addr: usize) -> PhysFrame {
@@ -1033,17 +1058,17 @@ mod tests {
 
     /// Set up: a `CapabilityTable` holding an AS authority cap +
     /// arena pre-populated with a bootstrap AS. Returns
-    /// `(table, parent_cap, mmu, arena, pmm, _backing)`. The
-    /// `_backing` Vec must outlive the returned Pmm.
+    /// `(_backing, table, parent_cap, mmu, arena, pmm)`. Bind
+    /// the backing first so it drops after the allocator and arena.
     fn fixture(
         frames: usize,
     ) -> (
+        Vec<u8>,
         CapabilityTable,
         crate::cap::CapHandle,
         FakeMmu,
         AddressSpaceArena<FakeMmu>,
         TestPmm,
-        Vec<u8>,
     ) {
         let mmu = FakeMmu::new();
         let mut arena: AddressSpaceArena<FakeMmu> = AddressSpaceArena::new();
@@ -1096,9 +1121,10 @@ mod tests {
         let parent_cap_handle = table.insert_root(parent_cap).unwrap();
 
         let (backing, ptr) = aligned_backing(frames);
-        let pmm = pmm_over_backing(ptr, frames);
+        // SAFETY: each test owns the backing until its simulated allocations end.
+        let pmm = unsafe { pmm_over_backing(ptr, frames) };
 
-        (table, parent_cap_handle, mmu, arena, pmm, backing)
+        (backing, table, parent_cap_handle, mmu, arena, pmm)
     }
 
     // ── task_create_from_image (T-024) ─────────────────────────────────────────
@@ -1118,7 +1144,7 @@ mod tests {
 
     #[test]
     fn task_create_from_image_mints_task_cap_bound_to_the_loaded_as() {
-        let (mut table, as_cap, _mmu, _arena, _pmm, _b) = fixture(16);
+        let (_b, mut table, as_cap, _mmu, _arena, _pmm) = fixture(16);
         // The AS handle the loaded AS cap names — for the binding assertion.
         let expected_ash = match table.lookup(as_cap).unwrap().object() {
             CapObject::AddressSpace(h) => h,
@@ -1155,7 +1181,7 @@ mod tests {
     fn task_create_from_image_rejects_wrong_kind_as_cap() {
         // An `as_cap` that resolves to a non-AddressSpace cap is rejected at
         // step 1, before any task object is minted.
-        let (mut table, _as_cap, _mmu, _arena, _pmm, _b) = fixture(16);
+        let (_b, mut table, _as_cap, _mmu, _arena, _pmm) = fixture(16);
         let ep_cap = table
             .insert_root(Capability::new(
                 CapRights::empty(),
@@ -1174,7 +1200,7 @@ mod tests {
     #[test]
     fn task_create_from_image_rejects_stale_as_cap() {
         // A handle inserted then dropped is stale → lookup fails InvalidHandle.
-        let (mut table, _as_cap, _mmu, _arena, _pmm, _b) = fixture(16);
+        let (_b, mut table, _as_cap, _mmu, _arena, _pmm) = fixture(16);
         let stale = table
             .insert_root(Capability::new(
                 CapRights::empty(),
@@ -1197,7 +1223,7 @@ mod tests {
     fn task_create_from_image_rolls_back_task_on_cap_table_exhausted() {
         // When the cap table is full, step-3 insert_root fails AFTER step-2
         // created the task object; the task must be rolled back (no leak).
-        let (mut table, as_cap, _mmu, _arena, _pmm, _b) = fixture(16);
+        let (_b, mut table, as_cap, _mmu, _arena, _pmm) = fixture(16);
         let expected_ash = match table.lookup(as_cap).unwrap().object() {
             CapObject::AddressSpace(h) => h,
             other => panic!("not an AS cap: {other:?}"),
@@ -1231,7 +1257,7 @@ mod tests {
     fn task_create_from_image_rejects_when_task_arena_full() {
         // Step 2 fails when the task arena has no free slot → TaskArenaFull,
         // before any cap is inserted into the table.
-        let (mut table, as_cap, _mmu, _arena, _pmm, _b) = fixture(16);
+        let (_b, mut table, as_cap, _mmu, _arena, _pmm) = fixture(16);
         let ash = match table.lookup(as_cap).unwrap().object() {
             CapObject::AddressSpace(h) => h,
             other => panic!("not an AS cap: {other:?}"),
@@ -1254,7 +1280,7 @@ mod tests {
         // Pin §Simulation row 1: an empty image fails before any
         // state change. PMM, table, and arena must be byte-stable
         // after the rejection.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(16);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(16);
         let pmm_before = pmm.stats().free_frames;
         let table_before = table.is_full();
 
@@ -1279,7 +1305,7 @@ mod tests {
     fn rejects_zero_stack() {
         // Pin §Simulation row 1: stack_size_pages == 0 fails before
         // any state change.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(16);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(16);
         let pmm_before = pmm.stats().free_frames;
 
         let result = load_image::<FakeMmu, TEST_PMM_N, TEST_PMM_R>(
@@ -1309,7 +1335,7 @@ mod tests {
         // per-table marker — handles from different tables may
         // accidentally collide; the contract is "stale within the
         // same table".
-        let (mut table, _real_cap, mmu, mut arena, mut pmm, _b) = fixture(16);
+        let (_b, mut table, _real_cap, mmu, mut arena, mut pmm) = fixture(16);
         let pmm_before = pmm.stats().free_frames;
 
         // Mint a throwaway leaf cap in the SAME table and drop it.
@@ -1348,7 +1374,7 @@ mod tests {
     fn rejects_invalid_parent_cap_wrong_kind() {
         // Pin §Simulation row 2: a non-AS cap fails with
         // InvalidParentCap(WrongKind) before any state change.
-        let (_t, _c, mmu, mut arena, mut pmm, _b) = fixture(16);
+        let (_b, _t, _c, mmu, mut arena, mut pmm) = fixture(16);
         let pmm_before = pmm.stats().free_frames;
 
         // Replace the AS parent cap with an Endpoint cap — wrong kind.
@@ -1388,7 +1414,7 @@ mod tests {
         // Pin §Simulation row 3 VA-range preflight: an `image_base_va`
         // past USERSPACE_VA_LIMIT (1 << 48 per ADR-0027 §Decision
         // outcome (a)) fails before any state change. PMM untouched.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(16);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(16);
         let pmm_before = pmm.stats().free_frames;
 
         let bad_base = VirtAddr(super::USERSPACE_VA_LIMIT);
@@ -1423,7 +1449,7 @@ mod tests {
         // PMM untouched. Base is page-aligned so the row-1 alignment
         // preflight (added in PR #31 review-round 4 P2) does not
         // intercept the overflow path.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(16);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(16);
         let pmm_before = pmm.stats().free_frames;
 
         // `usize::MAX & !(PAGE_SIZE - 1)` = `0xFFFF_FFFF_FFFF_F000` —
@@ -1458,7 +1484,7 @@ mod tests {
         // USERSPACE_VA_LIMIT` is **allowed** because the limit itself
         // is one-past-the-highest legal VA. A request whose span ends
         // exactly at the limit lands at the last legal frame.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(32);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(32);
         let span_pages = 1 + 1; // 1 image + 1 stack
         let edge_base = VirtAddr(super::USERSPACE_VA_LIMIT - span_pages * PAGE_SIZE);
 
@@ -1549,7 +1575,7 @@ mod tests {
         // `FrameBudgetExceeded` (which previously fired first because
         // `needed.saturating_add(usize::MAX) > available` triggered
         // before the VA-range check ran).
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(16);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(16);
         let pmm_before = pmm.stats().free_frames;
 
         let result = load_image::<FakeMmu, TEST_PMM_N, TEST_PMM_R>(
@@ -1583,7 +1609,7 @@ mod tests {
         // at VA 0x0080_0000 (image+stack span = 9 pages = within 1
         // L2 slot) → intermediates = 1 L1 + 1 L2 + 1 L3 = 3,
         // needed = 1 + 8 + 8 + 3 = 20, available = 4 ⇒ reject.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(4);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(4);
         let pmm_before = pmm.stats().free_frames;
 
         // Image bytes: 8 pages worth (32 KiB).
@@ -1624,7 +1650,7 @@ mod tests {
         let stack_pages = 1usize;
         let intermediates = intermediate_frame_count(image_base, image_pages, stack_pages);
         let frames_available = 1 + image_pages + stack_pages + intermediates - 1; // off-by-one short
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(frames_available);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(frames_available);
 
         let image: Vec<u8> = vec![0u8; image_pages * PAGE_SIZE];
         let result = load_image::<FakeMmu, TEST_PMM_N, TEST_PMM_R>(
@@ -1672,7 +1698,7 @@ mod tests {
         // `pmm_over_backing` returns exactly this shape — backing
         // bytes live in a host `Vec<u8>` reachable at the same address
         // the PMM treats as PA.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, backing) = fixture(16);
+        let (backing, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(16);
         let pmm_before = pmm.stats().free_frames;
 
         // The `backing` Vec's payload is the same memory the PMM's
@@ -1728,7 +1754,7 @@ mod tests {
         // Switched to a `.rodata`-resident `static` so disjointness is
         // structurally guaranteed and any future drift surfaces as a
         // hard assertion failure rather than a silent skip.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(16);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(16);
 
         let image: &[u8] = &DISJOINT_RODATA_IMAGE;
         let image_pa = image.as_ptr() as usize;
@@ -1791,8 +1817,9 @@ mod tests {
         );
         let cap_handle = table.insert_root(no_derive_cap).unwrap();
 
-        let (backing, ptr) = aligned_backing(16);
-        let mut pmm = pmm_over_backing(ptr, 16);
+        let (_backing, ptr) = aligned_backing(16);
+        // SAFETY: the test keeps the exclusive backing alive through the load.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 16) };
 
         let result = load_image::<FakeMmu, TEST_PMM_N, TEST_PMM_R>(
             &[0xAAu8; 2 * PAGE_SIZE],
@@ -1818,7 +1845,6 @@ mod tests {
         // PMM untouched — cap_create_address_space's preflight rejects
         // pre-alloc when DERIVE is missing.
         assert_eq!(pmm.stats().free_frames, 16);
-        drop(backing); // explicit lifetime extension
     }
 
     #[test]
@@ -1830,7 +1856,7 @@ mod tests {
         // cap holds DUPLICATE|DERIVE|REVOKE|TRANSFER but NOT SEND; requesting
         // `new_rights` containing SEND is a widening request and is rejected
         // here — not in InvalidParentCap.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(16);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(16);
         let pmm_before = pmm.stats().free_frames;
 
         let result = load_image::<FakeMmu, TEST_PMM_N, TEST_PMM_R>(
@@ -1868,7 +1894,7 @@ mod tests {
         // actually carries rights — exercise that the requested (non-empty,
         // parent-held) `new_rights` survive the mint and land on the returned
         // `as_cap`.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(32);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(32);
         // Subset of the parent's DUPLICATE|DERIVE|REVOKE|TRANSFER → passes the
         // no-widening check; non-empty so the assertion is meaningful.
         let requested = CapRights::DUPLICATE | CapRights::DERIVE;
@@ -1901,7 +1927,7 @@ mod tests {
         // Pin §Simulation row 8: the LoadedImage struct returned by
         // the happy path carries the values the §Simulation table
         // promises.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(32);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(32);
         let pmm_before = pmm.stats().free_frames;
 
         let image: Vec<u8> = vec![0xDEu8; 3 * PAGE_SIZE + 100]; // 4 pages worth (partial last)
@@ -1942,7 +1968,7 @@ mod tests {
     fn stack_top_va_is_one_past_highest_mapped() {
         // Pin the half-open `[stack_base, stack_top_va)` convention:
         // stack_top_va is the first VA NOT mapped by the stack region.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(32);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(32);
         let image_base = VirtAddr(0x0080_0000);
         let loaded = load_image::<FakeMmu, TEST_PMM_N, TEST_PMM_R>(
             &[0xAAu8; PAGE_SIZE],
@@ -1972,7 +1998,7 @@ mod tests {
     fn maps_image_pages_with_user_execute_flags() {
         // Pin §Simulation row 6 mapping-flag choice: every image-page
         // mapping carries USER | EXECUTE (no WRITE).
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(32);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(32);
         let image_base = VirtAddr(0x0080_0000);
 
         let loaded = load_image::<FakeMmu, TEST_PMM_N, TEST_PMM_R>(
@@ -2007,7 +2033,7 @@ mod tests {
     fn maps_stack_with_user_write_flags() {
         // Pin §Simulation row 7 mapping-flag choice: every stack-page
         // mapping carries USER | WRITE (no EXECUTE).
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(32);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(32);
         let image_base = VirtAddr(0x0080_0000);
 
         let loaded = load_image::<FakeMmu, TEST_PMM_N, TEST_PMM_R>(
@@ -2041,7 +2067,7 @@ mod tests {
         // Pin §Simulation row 6 tail-zeroing: image bytes are copied
         // into the leaf frame; bytes beyond image.len() % PAGE_SIZE
         // stay zero from the PMM's zero-init contract.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(32);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(32);
         let image_base = VirtAddr(0x0080_0000);
 
         // 100 bytes of pattern — last page is 100 bytes payload + 3996
@@ -2112,7 +2138,10 @@ mod tests {
         }
     }
 
-    impl Mmu for FailingMapMmu {
+    /// Reports the selected failure before forwarding a leaf change.
+    // SAFETY: failed map returns before mutation. The inner fake supplies
+    // the successful map, unmap, translation and invalidation semantics.
+    unsafe impl Mmu for FailingMapMmu {
         type AddressSpace = <FakeMmu as Mmu>::AddressSpace;
 
         unsafe fn create_address_space(&self, root: PhysFrame) -> Self::AddressSpace {
@@ -2187,12 +2216,12 @@ mod tests {
         frames: usize,
         fail_at: usize,
     ) -> (
+        Vec<u8>,
         CapabilityTable,
         crate::cap::CapHandle,
         FailingMapMmu,
         AddressSpaceArena<FailingMapMmu>,
         TestPmm,
-        Vec<u8>,
     ) {
         let mmu = FailingMapMmu::new(fail_at);
         let mut arena: AddressSpaceArena<FailingMapMmu> = AddressSpaceArena::new();
@@ -2217,9 +2246,10 @@ mod tests {
         let parent_cap_handle = table.insert_root(parent_cap).unwrap();
 
         let (backing, ptr) = aligned_backing(frames);
-        let pmm = pmm_over_backing(ptr, frames);
+        // SAFETY: each test owns the backing until its simulated allocations end.
+        let pmm = unsafe { pmm_over_backing(ptr, frames) };
 
-        (table, parent_cap_handle, mmu, arena, pmm, backing)
+        (backing, table, parent_cap_handle, mmu, arena, pmm)
     }
 
     #[test]
@@ -2230,7 +2260,7 @@ mod tests {
         // AND drops the AS cap. The v1 leaks are documented in
         // T-019 §"Rollback contract" (root L0 + AS arena slot + future
         // intermediate frames if FakeMmu had pulled any).
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture_with_failing_mmu(32, 2);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture_with_failing_mmu(32, 2);
 
         let pmm_before = pmm.stats().free_frames;
         let image_base = VirtAddr(0x0080_0000);
@@ -2285,7 +2315,7 @@ mod tests {
         // the stack-loop's mappings, then drops the AS cap.
         // fail_at = 3 means: first 3 map calls succeed (3 image pages),
         // 4th call (1st stack page) fails.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture_with_failing_mmu(32, 3);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture_with_failing_mmu(32, 3);
 
         let pmm_before = pmm.stats().free_frames;
         let image_base = VirtAddr(0x0080_0000);
@@ -2341,7 +2371,7 @@ mod tests {
         // `Pmm::force_alloc_failure_after` drives the path
         // deterministically so the defensive rollback is exercised by
         // live code rather than only by static reading.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(32);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(32);
         let pmm_before = pmm.stats().free_frames;
 
         // Schedule the 3rd alloc_frame call to fail:
@@ -2380,13 +2410,13 @@ mod tests {
         );
     }
 
-    // ── MR-018: mid-walk `Mmu::map` failure clauses (OutOfFrames / BlockMapped) ──
+    // ── MR-018: `Mmu::map` failure clauses for page-table structure ──
     //
     // The two tests above (`rolls_back_on_pmm_exhausted_mid_image_loop` and the
     // `FailingMapMmu` pair) drive the loader's *own* `pmm.alloc_frame() -> None`
     // path and a fake `AlreadyMapped`. They do **not** exercise the real
-    // `Mmu::map` failure-split for the two variants the flat `FakeMmu` cannot
-    // produce: mid-walk intermediate-table `OutOfFrames` and `BlockMapped`.
+    // `Mmu::map` failure paths for intermediate-table `OutOfFrames`
+    // and a block descriptor occupying the requested VA (`AlreadyMapped`).
     // These tests use the shared `tyrne_test_hal::{OutOfFramesMmu, BlockMappedMmu}`
     // decorators (which inject those variants *before* any AS mutation,
     // honouring the `Mmu::map` failure-semantics contract clause 2: `pa` not
@@ -2401,12 +2431,12 @@ mod tests {
         mmu: M,
         frames: usize,
     ) -> (
+        Vec<u8>,
         CapabilityTable,
         crate::cap::CapHandle,
         M,
         AddressSpaceArena<M>,
         TestPmm,
-        Vec<u8>,
     ) {
         let mut arena: AddressSpaceArena<M> = AddressSpaceArena::new();
         let mut table = CapabilityTable::new();
@@ -2431,9 +2461,10 @@ mod tests {
         let parent_cap_handle = table.insert_root(parent_cap).unwrap();
 
         let (backing, ptr) = aligned_backing(frames);
-        let pmm = pmm_over_backing(ptr, frames);
+        // SAFETY: each test owns the backing until its simulated allocations end.
+        let pmm = unsafe { pmm_over_backing(ptr, frames) };
 
-        (table, parent_cap_handle, mmu, arena, pmm, backing)
+        (backing, table, parent_cap_handle, mmu, arena, pmm)
     }
 
     #[test]
@@ -2446,7 +2477,7 @@ mod tests {
         // returns `OutOfFrames` BEFORE mutating the AS and WITHOUT consuming
         // `pa`. The loader surfaces this as
         // `MapFailed(MmuMapError(OutOfFrames))` and frees the leaf frame.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) =
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) =
             fixture_with_mmu(OutOfFramesMmu::new(), 32);
         let pmm_before = pmm.stats().free_frames;
         let image_base = VirtAddr(0x0080_0000);
@@ -2501,13 +2532,13 @@ mod tests {
 
     #[test]
     fn rolls_back_on_block_mapped_mid_image_loop() {
-        // Pin the `Mmu::map` -> `BlockMapped` clause (the walk hits a 2 MiB
-        // block descriptor). `BlockMappedMmu` injects `BlockMapped` for a
+        // Pin the `Mmu::map` -> `AlreadyMapped` clause (the walk hits a
+        // block descriptor). `BlockMappedMmu` injects `AlreadyMapped` for a
         // configured VA *before* any AS mutation and without consuming `pa`,
         // so the loader rolls back and frees the leaf frame, surfacing
-        // `MapFailed(MmuMapError(BlockMapped))`.
+        // `MapFailed(MmuMapError(AlreadyMapped))`.
         let image_base = VirtAddr(0x0080_0000);
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) =
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) =
             fixture_with_mmu(BlockMappedMmu::with_blocked([image_base]), 32);
         let pmm_before = pmm.stats().free_frames;
 
@@ -2526,9 +2557,9 @@ mod tests {
         assert_eq!(
             result,
             Err(LoadError::MapFailed(AddressSpaceError::MmuMapError(
-                MmuError::BlockMapped
+                MmuError::AlreadyMapped
             ))),
-            "blocked VA must surface as MapFailed(BlockMapped), got {result:?}"
+            "blocked VA must surface as MapFailed(AlreadyMapped), got {result:?}"
         );
 
         // Rollback accounting: the failing iteration's image-page leaf frame
@@ -2555,7 +2586,7 @@ mod tests {
         // `cap_create_address_space` had already allocated the root
         // L0 frame, leaking it via the v1 baseline rollback. The new
         // preflight prevents that leak entirely.
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(32);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(32);
         let pmm_before = pmm.stats().free_frames;
         let bad_base = VirtAddr(0x0080_0001); // off-by-one byte
 
@@ -2737,7 +2768,7 @@ mod tests {
         // Pin the rollback helper's behaviour when nothing was mapped:
         // only the cap_drop fires; no spurious cap_unmap calls (which
         // would all return Err(NotMapped) anyway).
-        let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) = fixture(32);
+        let (_b, mut table, parent_cap, mmu, mut arena, mut pmm) = fixture(32);
 
         // Mint an AS cap via cap_create_address_space directly so we
         // have something for rollback to drop.

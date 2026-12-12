@@ -13,7 +13,7 @@
  *   +0x100 FIQ    curr_el_sp0
  *   +0x180 SError curr_el_sp0
  *   +0x200 sync   curr_el_spx
- *   +0x280 IRQ    curr_el_spx   ← the only entry that fires in v1
+ *   +0x280 IRQ    curr_el_spx   ← only handled IRQ slot in v1
  *   +0x300 FIQ    curr_el_spx
  *   +0x380 SError curr_el_spx
  *   +0x400 sync   lower_el_aarch64
@@ -31,8 +31,8 @@
  * AArch64) route to the SVC sync trampoline (T-021): on ESR_EL1.EC ==
  * SVC64 they save the full register frame and call the Rust syscall
  * dispatcher; any other sync cause falls through to the panic path.
- * In v1 only the +0x200 path fires (an EL1 kernel-stub `SVC`); the
- * +0x400 (real EL0) path is wired now but exercised at runtime in B6.
+ * Ordinary v1 smoke exercises +0x400 through the live EL0 task. +0x200
+ * still routes SVCs from EL1. Timer delivery through +0x280 is unverified.
  * FIQ/SError on any class, and sync on the unused SP_EL0 / AArch32
  * categories, still trampoline to a panic.
  *
@@ -56,7 +56,7 @@ tyrne_vectors:
     .balign 0x80
     b       tyrne_unhandled_exception_trampoline    // +0x180 SError
 
-    // ── Current EL with SP_ELx (the live category in v1) ──────────────
+    // ── Current EL with SP_ELx (EL1h) ──────────────
     .balign 0x80
     b       tyrne_sync_trampoline                   // +0x200 sync (SVC→dispatch; else→panic) ★
     .balign 0x80
@@ -66,7 +66,7 @@ tyrne_vectors:
     .balign 0x80
     b       tyrne_unhandled_exception_trampoline    // +0x380 SError
 
-    // ── Lower EL using AArch64 (the real EL0 syscall path; B6) ───────
+    // ── Lower EL using AArch64 (live EL0 syscall path) ───────
     .balign 0x80
     b       tyrne_sync_trampoline                   // +0x400 sync (EL0 SVC path; runtime-verified in B6)
     .balign 0x80
@@ -76,7 +76,7 @@ tyrne_vectors:
     .balign 0x80
     b       tyrne_unhandled_exception_trampoline    // +0x580 SError
 
-    // ── Lower EL using AArch32 (no userspace, no aarch32 in v1) ──────
+    // ── Lower EL using AArch32 (unsupported in v1) ──────
     .balign 0x80
     b       tyrne_unhandled_exception_trampoline    // +0x600 sync
     .balign 0x80
@@ -117,13 +117,8 @@ tyrne_vectors:
  * the trampoline doesn't need to save them. (If a future preemption
  * scheme needs the full register set, the trampoline grows.)
  */
-// The 192-byte stack carve-out and the per-`stp` byte offsets below mirror
-// the Rust-side `TrapFrame` `#[repr(C)]` definition; a size or layout drift
-// would corrupt every saved register on every IRQ. The compile-time guard
-// `const _: () = assert!(core::mem::size_of::<TrapFrame>() == 192)` next to
-// the `TrapFrame` definition in `bsp-qemu-virt/src/exceptions.rs` fails the
-// build before the drift can reach an IRQ. Update both sides together if
-// the frame ever grows.
+// exceptions.rs checks this frame size, every field offset and the
+// 16-byte stack alignment against the Rust TrapFrame at compile time.
 tyrne_irq_curr_el_trampoline:
     sub     sp, sp, #192
     stp     x0,  x1,  [sp, #0x00]
@@ -163,17 +158,17 @@ tyrne_irq_curr_el_trampoline:
  * ── SVC sync trampoline (current-EL +0x200 and lower-EL +0x400) ──────
  *
  * Installed at BOTH sync slots (T-021); the save → dispatch → ERET
- * mechanism is privilege-entry-agnostic. Saves the FULL register file
- * (x0..x30) plus SP_EL0, ELR_EL1, and SPSR_EL1 to a 272-byte frame,
+ * mechanism is privilege-entry-agnostic. Saves all GPRs (x0..x30)
+ * plus SP_EL0, ELR_EL1, and SPSR_EL1 to a 272-byte frame,
  * routes on ESR_EL1.EC, and — for SVC64 (EC == 0x15) — calls the Rust
- * dispatcher with a pointer to the frame, then restores and ERETs. Any
+ * dispatcher with a pointer to that frame after saving FP/SIMD state.
+ * It then restores both frames and ERETs. Any
  * other sync cause (data/instruction abort, etc.) falls through to the
  * panic path: those are out of scope for T-021's syscall arc.
  *
  * Frame layout (272 bytes; 16-byte aligned) — MUST match the
- * `#[repr(C)] SyscallTrapFrame` in `src/syscall.rs` byte-for-byte; the
- * `const _: () = assert!(size_of::<SyscallTrapFrame>() == 272)` guard
- * there fails the build on drift:
+ * `#[repr(C)] SyscallTrapFrame` in `src/syscall.rs`. Compile-time checks
+ * pin the size, every field offset and the required stack alignment:
  *   [sp + 0x00] x0,  x1        [sp + 0x80] x16, x17
  *   [sp + 0x10] x2,  x3        [sp + 0x90] x18, x19
  *   [sp + 0x20] x4,  x5        [sp + 0xA0] x20, x21
@@ -192,6 +187,7 @@ tyrne_irq_curr_el_trampoline:
  * ELR_EL1 + SPSR_EL1 are restored to their trapped values. Audit:
  * UNSAFE-2026-0029.
  */
+.equ SVC_FP_SPILL_SIZE, (2 * 8 + 32 * 16)
 tyrne_sync_trampoline:
     sub     sp, sp, #272
     stp     x0,  x1,  [sp, #0x00]
@@ -223,9 +219,54 @@ tyrne_sync_trampoline:
     cmp     x0,  #0x15
     b.ne    1f
 
-    // SVC: hand the frame pointer to the Rust dispatcher.
-    mov     x0,  sp
+    // A Rust call can write SIMD registers even on integer-only paths.
+    // The 528-byte spill is assembly-owned and stays on this task's stack
+    // across a cooperative switch. Rust sees only the 272-byte GPR frame.
+    sub     sp,  sp, #SVC_FP_SPILL_SIZE
+    mrs     x0,  fpcr
+    mrs     x1,  fpsr
+    stp     x0,  x1,  [sp, #0x000]
+    stp     q0,  q1,  [sp, #0x010]
+    stp     q2,  q3,  [sp, #0x030]
+    stp     q4,  q5,  [sp, #0x050]
+    stp     q6,  q7,  [sp, #0x070]
+    stp     q8,  q9,  [sp, #0x090]
+    stp     q10, q11, [sp, #0x0B0]
+    stp     q12, q13, [sp, #0x0D0]
+    stp     q14, q15, [sp, #0x0F0]
+    stp     q16, q17, [sp, #0x110]
+    stp     q18, q19, [sp, #0x130]
+    stp     q20, q21, [sp, #0x150]
+    stp     q22, q23, [sp, #0x170]
+    stp     q24, q25, [sp, #0x190]
+    stp     q26, q27, [sp, #0x1B0]
+    stp     q28, q29, [sp, #0x1D0]
+    stp     q30, q31, [sp, #0x1F0]
+    msr     fpcr, xzr
+    msr     fpsr, xzr
+    add     x0,  sp, #SVC_FP_SPILL_SIZE
     bl      syscall_entry
+
+    ldp     q0,  q1,  [sp, #0x010]
+    ldp     q2,  q3,  [sp, #0x030]
+    ldp     q4,  q5,  [sp, #0x050]
+    ldp     q6,  q7,  [sp, #0x070]
+    ldp     q8,  q9,  [sp, #0x090]
+    ldp     q10, q11, [sp, #0x0B0]
+    ldp     q12, q13, [sp, #0x0D0]
+    ldp     q14, q15, [sp, #0x0F0]
+    ldp     q16, q17, [sp, #0x110]
+    ldp     q18, q19, [sp, #0x130]
+    ldp     q20, q21, [sp, #0x150]
+    ldp     q22, q23, [sp, #0x170]
+    ldp     q24, q25, [sp, #0x190]
+    ldp     q26, q27, [sp, #0x1B0]
+    ldp     q28, q29, [sp, #0x1D0]
+    ldp     q30, q31, [sp, #0x1F0]
+    ldp     x0,  x1,  [sp, #0x000]
+    msr     fpcr, x0
+    msr     fpsr, x1
+    add     sp,  sp, #SVC_FP_SPILL_SIZE
 
     // Restore the (now result-bearing) frame and ERET. x0/x1 are scratch
     // for the system-register restores, so they are reloaded LAST.
@@ -286,9 +327,9 @@ tyrne_unhandled_exception_trampoline:
  * ── Unhandled-IRQ trampoline (lower-EL or curr_el_sp0; should not
  *    fire in v1) ────────────────────────────────────────────────────
  *
- * v1 has no userspace and runs with SPSel=1, so an IRQ taken from
- * SP_EL0 mode or from a lower EL is a kernel-state corruption signal.
- * Halt loudly.
+ * V1 runs AArch64 EL0 with IRQs masked on entry (ADR-0037). IRQs from
+ * lower EL or current EL using SP_EL0 reach this unhandled slot. Phase C
+ * must verify lower-EL IRQ delivery before timer preemption.
  */
 tyrne_unhandled_irq_trampoline:
     sub     sp, sp, #16
