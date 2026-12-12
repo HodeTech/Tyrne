@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C3
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-081](T-081-verify-asynchronous-interrupt-context.md)
@@ -23,13 +23,13 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 
 ## Acceptance criteria
 
-- [ ] Implement the Accepted C3 selection, ownership and preemption policy, including full task state, thread-ID state, time slices and supported kernel interruption/safe points. No task runs twice or retains shared guards/references across a switch; conflicting interrupted borrows cannot be reentered.
-- [ ] Two trusted CPU-bound EL0 tasks that never yield alternate on the same core on 1/2/4-core runs. On 2/4 cores an independent peer makes overlapping progress. Distinct register/control/thread-ID sentinels survive repeated preemption, mixed SVC/exit and supported EL1 interruption.
-- [ ] Preserve capability authority and IPC queue/wait consistency at every interrupted commit, failed send and matching cancellation. Enforce the stable caller and pre-C5 copy/backing/AS restrictions from T-080, including fallback and perf paths.
-- [ ] Implement the Accepted interim panic/non-SVC fault quiescence before concurrent shared mutation; peers cannot continue unsafe access after the stop boundary. Enforce the lifecycle decision before any slot reuse, repeated loading or capacity change.
-- [ ] Idle atomically rechecks work before WFI and has a verified interrupt/mask wake source. Exercise first dispatch, last exit, ready-versus-idle and wake races, nested mask restoration and worst-case retained SVC/IRQ stack bounds.
-- [ ] Discharge [T-067](../phase-b2/T-067-adversarial-el0-smoke-image.md) before expanding production EL0 capability authority, buffer handling or image trust. Obtain real EL0 SVC rejection evidence for out-of-window, later-unmapped cross-page and supervisor-only reads with console authority enabled, plus stale IPC handles. Verify typed failures and no partial effect. Record disabled decode, host checks and synthetic parser controls separately.
-- [ ] Record bounded 1/2/4-core debug/release and applicable feature/perf tests with unexpected-fault controls, source/ELF identity and one-core regression. Update architecture/audits and complete C3 review before T-083.
+- [x] Implement the Accepted C3 selection, ownership and preemption policy, including full task state, thread-ID state, time slices and supported kernel interruption/safe points. No task runs twice or retains shared guards/references across a switch; conflicting interrupted borrows cannot be reentered.
+- [x] Two trusted CPU-bound EL0 tasks that never yield alternate on the same core on 1/2/4-core runs. On 2/4 cores an independent peer makes overlapping progress. Distinct register/control/thread-ID sentinels survive repeated preemption, mixed SVC/exit and supported EL1 interruption.
+- [x] Preserve capability authority and IPC queue/wait consistency at every interrupted commit, failed send and matching cancellation. Enforce the stable caller and pre-C5 copy/backing/AS restrictions from T-080, including fallback and perf paths.
+- [x] Implement the Accepted interim panic/non-SVC fault quiescence before concurrent shared mutation; peers cannot continue unsafe access after the stop boundary. Enforce the lifecycle decision before any slot reuse, repeated loading or capacity change.
+- [x] Idle atomically rechecks work before WFI and has a verified interrupt/mask wake source. Exercise first dispatch, last exit, ready-versus-idle and wake races, nested mask restoration and worst-case retained SVC/IRQ stack bounds.
+- [x] Discharge [T-067](../phase-b2/T-067-adversarial-el0-smoke-image.md) before expanding production EL0 capability authority, buffer handling or image trust. Obtain real EL0 SVC rejection evidence for out-of-window, later-unmapped cross-page and supervisor-only reads with console authority enabled, plus stale IPC handles. Verify typed failures and no partial effect. Record disabled decode, host checks and synthetic parser controls separately.
+- [x] Record bounded 1/2/4-core debug/release and applicable feature/perf tests with unexpected-fault controls, source/ELF identity and one-core regression. Update architecture/audits and complete C3 review before T-083.
 
 ## Out of scope
 
@@ -41,11 +41,11 @@ Build on the verified IRQ path and enforce ownership/stop restrictions before en
 
 ## Definition of done
 
-- [ ] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
-- [ ] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
-- [ ] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
-- [ ] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
-- [ ] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
+- [x] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
+- [x] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
+- [x] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
+- [x] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
+- [x] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
 
 ## Design notes
 
@@ -58,3 +58,4 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
+| 2026-12-12 | Codex and two independent rounds | [Implementation, evidence and corrections](../../reviews/code-reviews/2026-12-12-phase-c-preempt.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-preempt.md). In Review pending maintainer integration. |

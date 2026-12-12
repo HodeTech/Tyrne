@@ -63,3 +63,7 @@ The original opening item asked for out-of-window memory, supervisor-only page a
 ### Completion — 2026-12-12
 
 The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. The original combined EL0 rejection obligation remains open under the approved first-exposure rule. [T-082](../phase-c/T-082-enable-preemptive-scheduling.md) plans its discharge before expansion, or an earlier exposing task must take it.
+
+## 2026-12-12 — Phase C guest evidence
+
+[T-082](../phase-c/T-082-enable-preemptive-scheduling.md) discharged the combined exposure gate in four private cooperative guests. The [review and evidence](../../reviews/code-reviews/2026-12-12-phase-c-preempt.md) distinguish live typed responses, preserved transfer and output, feature-disabled decode, host checks and parser controls. The approved B.2 disposition above remains historical.

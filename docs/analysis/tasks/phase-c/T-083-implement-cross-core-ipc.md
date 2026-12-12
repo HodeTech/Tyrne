@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C4
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-082](T-082-enable-preemptive-scheduling.md)

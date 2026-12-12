@@ -6,24 +6,25 @@ The live pointer to selected work, task states and review triggers. Dated banner
 ## Live state — 2026-12-12
 
 - **Active phase:** [C — Multi-core](phases/phase-c.md).
-- **Selected track:** C3
-- **Active task:** [T-082](../analysis/tasks/phase-c/T-082-enable-preemptive-scheduling.md), In Progress.
+- **Selected track:** C4
+- **Active task:** [T-083](../analysis/tasks/phase-c/T-083-implement-cross-core-ipc.md), In Progress.
 - **Working branch:** development.
 - **Last closed phase:** [B.2](phases/phase-b2.md), 47 tasks Done after [merged-source verification](../analysis/reports/2026-12-12-pr50-merged-source.md) and explicit authorization.
-- **Phase inventory:** 9 tasks — 5 In Review, 1 In Progress, 3 Draft; see the [task index](../analysis/tasks/phase-c/README.md).
+- **Phase inventory:** 9 tasks — 6 In Review, 1 In Progress, 2 Draft; see the [task index](../analysis/tasks/phase-c/README.md).
 
 ### Selected task states
 
 | Task | Status |
 |------|--------|
-| [T-081](../analysis/tasks/phase-c/T-081-verify-asynchronous-interrupt-context.md) | In Review |
-| [T-082](../analysis/tasks/phase-c/T-082-enable-preemptive-scheduling.md) | In Progress |
+| [T-083](../analysis/tasks/phase-c/T-083-implement-cross-core-ipc.md) | In Progress |
 
 ### Next work and review triggers
 
-Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. T-081 passed local review. Apply [ADR-0052](../decisions/0052-pinned-preemption.md) scheduling, interim stop and the T-067 exposure gate before admitting cross-core application mutation. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
+Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. C3 passed local milestone review. File and review the C4 wakeup decision for T-083 before sharing any live IPC domain. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
 
 ### Last reviews
+
+[C3 milestone](../analysis/reviews/business-reviews/2026-12-12-phase-c3.md), [implementation and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-preempt.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-c-preempt.md) cover T-081 and T-082.
 
 C3 [interrupt qualification](../analysis/reviews/code-reviews/2026-12-12-phase-c-irq.md) and [security review](../analysis/reviews/security-reviews/2026-12-12-phase-c-irq.md) verify T-081 through `e89fba5`.
 

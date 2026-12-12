@@ -24,6 +24,7 @@ The ADR-0040 approval follow-up in this index is explicitly an independent appro
 
 | Date | Scope | File |
 |------|-------|------|
+| 2026-12-12 | Phase C preempt, both independent rounds | [2026-12-12-phase-c-preempt.md](2026-12-12-phase-c-preempt.md) |
 | 2026-12-12 | Phase C irq, both independent rounds | [2026-12-12-phase-c-irq.md](2026-12-12-phase-c-irq.md) |
 | 2026-12-12 | Phase C scheduler design, both independent rounds | [2026-12-12-phase-c-scheduler-design.md](2026-12-12-phase-c-scheduler-design.md) |
 | 2026-12-12 | Phase C local, both independent rounds | [2026-12-12-phase-c-local.md](2026-12-12-phase-c-local.md) |

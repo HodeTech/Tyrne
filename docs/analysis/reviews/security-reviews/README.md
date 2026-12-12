@@ -31,6 +31,7 @@ A security review is a **separate pass** from the code review — it is performe
 
 | Date | Scope | Verdict | File |
 |------|-------|---------|------|
+| 2026-12-12 | Phase C preempt, both independent rounds | Approve | [2026-12-12-phase-c-preempt.md](2026-12-12-phase-c-preempt.md) |
 | 2026-12-12 | Phase C irq, both independent rounds | Approve | [2026-12-12-phase-c-irq.md](2026-12-12-phase-c-irq.md) |
 | 2026-12-12 | Phase C scheduler design, both independent rounds | Approve | [2026-12-12-phase-c-scheduler-design.md](2026-12-12-phase-c-scheduler-design.md) |
 | 2026-12-12 | Phase C local, both independent rounds | Approve | [2026-12-12-phase-c-local.md](2026-12-12-phase-c-local.md) |

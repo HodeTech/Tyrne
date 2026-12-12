@@ -130,7 +130,7 @@ The exit code is currently ignored. Exit stops scheduling this task but does not
 
 | Current mechanism | Meaning and limit |
 |-------------------|-------------------|
-| Per-page user-VA translation and `USER` check | Console input is read through the task's mappings; kernel pointers are not accepted as user buffers. Host adversarial tests supplement the successful EL0 path. |
+| Per-page user-VA translation and `USER` check | Console input is read through the task's mappings; kernel pointers are not accepted as user buffers. Host tests and [private EL0 rejection runs](run-under-qemu.md#exercise-pinned-preemption) supplement the successful EL0 path. |
 | EL0 entry scrub and per-task `SP_EL1` | Initializes the user context and the stack used on a lower-EL trap. The smoke exercises entry/return, not every register-leak or stack-exhaustion scenario. |
 | Per-task capability table | Resolves console authority in the calling task's table, with `DebugConsole` kind and `CONSOLE_WRITE` right checks. |
 
@@ -138,7 +138,7 @@ The exit code is currently ignored. Exit stops scheduling this task but does not
 
 `AP` controls data-access permission; `UXN` blocks EL0 instruction fetch; `PXN` blocks privileged instruction fetch. They have different roles. Current high-half RAM uses `AP=00`, `UXN=1`, `PXN=0`: EL0 has no data access or execution there, but the privileged RAM window remains executable. Device mappings use `AP=00` and both execute-never bits set. The user image uses `AP=11`, `UXN=0`, `PXN=1`; its writable stack uses `AP=01` with both execute-never bits set. See the [descriptor encoder](../../hal/src/mmu/vmsav8.rs), [ADR-0033](../decisions/0033-kernel-high-half-migration.md) and [memory architecture](../architecture/memory-management.md).
 
-Separate kernel-image/physmap permissions and full per-section W^X are future work (reserved ADR-0034). The original [EL0 security review](../analysis/reviews/security-reviews/2026-06-01-T-028-el0-userspace-wireup.md) retains its historical Approve verdict; this guide's smoke result is not a new adversarial security certification. Non-SVC EL0 faults currently reach the BSP panic path, so per-task fault containment is not complete.
+Separate kernel-image/physmap permissions and full per-section W^X are future work (reserved ADR-0034). The original [EL0 security review](../analysis/reviews/security-reviews/2026-06-01-T-028-el0-userspace-wireup.md) retains its historical Approve verdict; this guide's smoke result is not a new adversarial security certification. A non-SVC EL0 fault reaches the BSP panic path in the cooperative image and requests a machine-wide stop in the preemption image. Neither mode provides per-task fault containment.
 
 ## Troubleshooting
 
