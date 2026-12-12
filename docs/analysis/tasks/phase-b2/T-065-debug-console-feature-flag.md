@@ -2,7 +2,8 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Review
+- **Status:** Done
+- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-030](T-030-ci-release-profile-gate.md) (the release gate must exist to catch a mistake here)
@@ -68,3 +69,7 @@ Introduce a default-off `debug-console` Cargo feature and replace the `cfg!(debu
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
 | 2026-12-12 | Delegated design decision | Accept the ADR-0031 feature rider. Seed the capability only in enabled builds. Keep the normal aliases default-off and make the smoke feature expectation independent of profile. |
 | 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step8.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step8.md) | Both rounds approve through `51f8d82`. The BSP and kernel feature graph is checked at compile time. All four QEMU combinations and both console test states passed. Alternate artifact paths and the release guard were independently verified. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

@@ -2,7 +2,7 @@
 
 Tyrne is a [capability](../glossary.md)-based microkernel. This chapter introduces the running QEMU `virt` aarch64 system: the kernel core, HAL and BSP, the first EL0 userspace task, and the boot, IPC and syscall paths between them. It distinguishes that implementation from the planned userspace service architecture; follow the linked subsystem chapters for details.
 
-> **Status (2026-10-13).** Phase B closed on 2026-06-01. The kernel runs the first real EL0 `hello` task through the v1 syscall boundary alongside the EL1 two-task IPC demo. Phase B.2 is active; Phase C is next and remains gated by B.2's exit criteria. See [current focus](../roadmap/current.md).
+> **Status (2026-12-12).** Phase B closed on 2026-06-01. The kernel runs the first real EL0 `hello` task through the v1 syscall boundary alongside the EL1 two-task IPC demo. Phase B.2 closed on 2026-12-12. Phase C is active. See [current focus](../roadmap/current.md).
 
 > **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 

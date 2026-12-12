@@ -2,7 +2,8 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Review
+- **Status:** Done
+- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-057](T-057-typed-addresses-phys-virt.md)
@@ -68,3 +69,7 @@ Beyond the acceptance criteria:
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Baseline inventory | Both types implement only `BitOr`, `BitAnd` and `BitOrAssign`. Preserve the three operators and retain the separate raw constructors. |
 | 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step7.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step7.md) | Both rounds approve through `89fdd4b`. The local HAL macro preserves both raw constructors and all three operators. Descriptor equivalence, object line counts and the GIC offset/mask table are in the code report. UNSAFE-2026-0019 records the moved write. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

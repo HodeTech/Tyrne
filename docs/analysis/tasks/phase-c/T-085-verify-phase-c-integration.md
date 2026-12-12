@@ -19,7 +19,7 @@ As the maintainer, I want one source-bound integration and review packet, so tha
 
 Milestone evidence must compose on the final source. Rendezvous, host models, IRQ markers, IPC tests and TLB acknowledgement counts each prove different properties. D may overlap C after B.2; only actual hardware verification can support D's Phase C parity claim.
 
-The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. This is a planning draft: [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) keeps C gated until T-075's authorized closure. After B.2, ordinary dependency completion applies unless [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) is Accepted. ADR-0045 covers B.2 only.
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. [T-075](../phase-b2/T-075-phase-b2-closure.md) records authorized B.2 closure. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs local execution once Accepted. The maintainer retains final review and completion authority.
 
 ## Acceptance criteria
 

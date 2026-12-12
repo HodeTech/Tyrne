@@ -2,7 +2,8 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Review
+- **Status:** Done
+- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -48,7 +49,7 @@ Add the variant and its `as_status` arm, point the two dispatcher arms at it, an
 - [x] `cargo host-test` passes with the updated and new tests.
 - [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
 - [x] `tools/smoke.sh --int` PASS (trace unchanged; the branch is not reached at runtime).
-- [ ] The PR description declares security relevance per [`security-review.md`](../../../standards/security-review.md) (syscall dispatcher change).
+- [x] The PR description declares security relevance per [`security-review.md`](../../../standards/security-review.md) (syscall dispatcher change).
 - [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0030`.
 - [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
@@ -66,3 +67,7 @@ Add the variant and its `as_status` arm, point the two dispatcher arms at it, an
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Delegated design decision | Accept top-level code 4. Pair the static name and checked numeric offset in each mapping. Existing codes and data-plane fallback stay compatible. |
 | 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step6.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step6.md) | Both rounds approved through `19028f8`. One inline const per mapping checks a nonzero offset below 0x100. Static `name()` covers every error. T-075 owns the PR security declaration. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. PR 50 explicitly covers caller authority, range validation and security review.

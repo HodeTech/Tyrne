@@ -4,7 +4,7 @@ Tasks belonging to [Phase C](../../../roadmap/phases/phase-c.md).
 
 ## Index
 
-All nine tasks are planning **Drafts**. [T-075](../phase-b2/T-075-phase-b2-closure.md) must record verified, authorized B.2 closure before a C milestone opens or any task leaves Draft ([ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md)). Then ordinary dependency completion applies unless [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) is Accepted. ADR-0045 covers B.2 only. The first candidate is T-077's design/baseline work, not a CPU_ON implementation.
+[T-075](../phase-b2/T-075-phase-b2-closure.md) is Done. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs this delivery once Accepted. The [merged-source comparison](../../reports/2026-12-12-pr50-merged-source.md) precedes any C1 runtime change.
 
 | ID | Title | Milestone | Status |
 |----|-------|-----------|--------|

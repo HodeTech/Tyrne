@@ -4,6 +4,8 @@ Tasks belonging to [Phase B.2 — Consolidation & Hardening](../../../roadmap/ph
 
 The opening 46 tasks date to 2026-10-11. The readiness sweep added T-076 for two v1 source documentation corrections. Task IDs continue the project-wide sequence from Phase B's T-029. [Coverage](#coverage) maps the 141 opening items; the [pre-merge verification packet](../../reports/2026-12-12-phase-b2-verification.md) records their dispositions. The 71 polish items form an opportunistic backlog. T-036 and T-056 were optional for phase exit and completed in Tracks B.2-1 and B.2-2 respectively.
 
+**Closed 2026-12-12.** All 47 tasks are Done following [PR 50 and verified integration](../../reports/2026-12-12-pr50-merged-source.md). T-067 retains the approved exposure-bound evidence obligation. The execution instructions and dated snapshots below describe the delivery history.
+
 ## How to use this folder
 
 1. **ADR-0040 was Accepted by the maintainer on 2026-10-11**, following the [independent approval follow-up](../../reviews/code-reviews/2026-10-11-adr-0040-approval-follow-up.md). Acceptance is a phase-level precondition: no task started before it, so individual tasks do not list it as a dependency.
@@ -61,13 +63,13 @@ All work stays on development. The maintainer explicitly authorized combined pub
 | [T-035](T-035-ci-hygiene-tail.md) | Track and land the CI hygiene tail (perf-harness schedule, merge gates as code) | B.2-1 | Done | T-034, T-036 |
 | [T-036](T-036-ci-arm64-host-check-job.md) | Add an arm64 host-check CI job *(polish; optional for exit)* | B.2-1 | Done | T-037 |
 | [T-037](T-037-userland-bare-metal-cfg-gate.md) | Fix the bare-metal target gate in the userland crates | B.2-3 | Done | — |
-| [T-038](T-038-console-write-x2-clobber.md) | Mark `x2` as clobbered in the `console_write` syscall shim | B.2-3 | In Review | T-037 |
-| [T-039](T-039-console-write-bounded-spin-and-length-cap.md) | Bound `console_write`'s per-byte spin and cap its length | B.2-3 | In Review | — |
-| [T-040](T-040-mapperflush-asid-discriminant.md) | Add an AS/ASID discriminant to `MapperFlush` | B.2-3 | In Review | — |
-| [T-041](T-041-blockmappedmmu-already-mapped.md) | Make `BlockMappedMmu::map` return `AlreadyMapped` | B.2-3 | In Review | — |
-| [T-042](T-042-pmm-defensive-validation.md) | Harden PMM input validation (+ correct the false atomicity comment) | B.2-3 | In Review | — |
-| [T-043](T-043-user-access-hardening.md) | Harden the copy-user path (DEVICE exclusion, zero-length probe, top-page test) | B.2-3 | In Review | — |
-| [T-044](T-044-bootstrap-as-handle-invariant.md) | Reconcile the bootstrap address-space handle with the real allocation | B.2-3 | In Review | — |
+| [T-038](T-038-console-write-x2-clobber.md) | Mark `x2` as clobbered in the `console_write` syscall shim | B.2-3 | Done | T-037 |
+| [T-039](T-039-console-write-bounded-spin-and-length-cap.md) | Bound `console_write`'s per-byte spin and cap its length | B.2-3 | Done | — |
+| [T-040](T-040-mapperflush-asid-discriminant.md) | Add an AS/ASID discriminant to `MapperFlush` | B.2-3 | Done | — |
+| [T-041](T-041-blockmappedmmu-already-mapped.md) | Make `BlockMappedMmu::map` return `AlreadyMapped` | B.2-3 | Done | — |
+| [T-042](T-042-pmm-defensive-validation.md) | Harden PMM input validation (+ correct the false atomicity comment) | B.2-3 | Done | — |
+| [T-043](T-043-user-access-hardening.md) | Harden the copy-user path (DEVICE exclusion, zero-length probe, top-page test) | B.2-3 | Done | — |
+| [T-044](T-044-bootstrap-as-handle-invariant.md) | Reconcile the bootstrap address-space handle with the real allocation | B.2-3 | Done | — |
 | [T-045](T-045-docs-overview-taskloader-arch-index.md) | Refresh the entry-point architecture docs (overview, task-loader, architecture index) | B.2-2 | Done | — |
 | [T-046](T-046-docs-subsystem-chapters-refresh.md) | Refresh the subsystem architecture chapters (hal, scheduler, exceptions, security-model, memory-management, boot, ipc) | B.2-2 | Done | — |
 | [T-047](T-047-roadmap-state-and-phase-index-sync.md) | Synchronise roadmap live state and phase index | B.2-2 | Done | — |
@@ -80,26 +82,26 @@ All work stays on development. The maintainer explicitly authorized combined pub
 | [T-054](T-054-adr-ledger-renumbering-cascade.md) | Cascade the ADR ledger renumbering across phase files | B.2-2 | Done | — |
 | [T-055](T-055-adr-append-only-corrections.md) | Apply append-only corrections to Accepted ADRs | B.2-2 | Done | — |
 | [T-056](T-056-docs-consistency-automation.md) | Automate docs-corpus consistency checks *(polish; optional for exit)* | B.2-2 | Done | T-047, T-048, T-049, T-052, T-053, T-054, T-055 |
-| [T-057](T-057-typed-addresses-phys-virt.md) | Give `PhysAddr`/`VirtAddr` an audited API and use typed addresses at public boundaries | B.2-4 | In Review | T-042, T-043 |
-| [T-058](T-058-capability-table-on-arena.md) | Rebase `CapabilityTable` storage on the shared `Arena` | B.2-4 | In Review | — |
-| [T-059](T-059-capability-resolve-typed-primitive.md) | Introduce a single typed capability-resolution primitive | B.2-4 | In Review | T-058 |
-| [T-060](T-060-user-access-walk-helper-dedup.md) | Deduplicate the copy-user per-page walk | B.2-4 | In Review | T-043, T-057 |
-| [T-061](T-061-mechanical-dedup-bundle.md) | Remove mechanical duplication (object boilerplate, bitflag types, descriptor encoders, GIC enable/disable) | B.2-4 | In Review | T-057 |
-| [T-062](T-062-linker-and-boot-consistency-checks.md) | Add linker and boot consistency checks | B.2-4 | In Review | — |
-| [T-063](T-063-syscall-error-taxonomy-polish.md) | Polish the kernel `SyscallError` taxonomy | B.2-4 | In Review | — |
-| [T-064](T-064-tyrne-user-api-polish.md) | Polish the `tyrne-user` API (CapWord, error decode, docs) | B.2-4 (+B.2-5) | In Review | T-063, T-037, T-038 |
-| [T-065](T-065-debug-console-feature-flag.md) | Gate `console_write` on a dedicated `debug-console` feature | B.2-4 | In Review | T-030 |
-| [T-066](T-066-bsp-syscall-context-extraction.md) | Extract the BSP syscall-context selection into a host-testable function | B.2-4 | In Review | — |
-| [T-067](T-067-adversarial-el0-smoke-image.md) | Verify EL0 boundary checks and smoke evidence | B.2-4 | In Review | T-034, T-037, T-065, T-066 |
-| [T-068](T-068-kernel-tests-and-nits-bundle.md) | Close kernel test gaps and clean up nits | B.2-4 | In Review | — |
-| [T-069](T-069-unsafe-log-corrections.md) | Correct the unsafe audit log entries | B.2-5 | In Review | — |
-| [T-070](T-070-trap-frame-offset-assertions.md) | Pin trap-frame layouts with `offset_of!` assertions | B.2-5 | In Review | — |
-| [T-071](T-071-unsafe-contract-hardening.md) | Make unsafe preconditions enforceable (`FrameProvider::alloc_frame`, `add_user_task`) | B.2-5 | In Review | — |
-| [T-072](T-072-doc-comment-hygiene.md) | Correct stale doc comments across kernel, HAL, and BSP | B.2-5 | In Review | T-042, T-062 |
-| [T-073](T-073-console-write-copy-path-performance-decision.md) | Decide the `console_write` copy-path performance items | B.2-6 | In Review | T-039 |
-| [T-074](T-074-phase-c-readiness-sweep.md) | Run the Phase C readiness sweep | readiness | In Review | T-033, T-034, T-047, T-054 |
-| [T-075](T-075-phase-b2-closure.md) | Close Phase B.2 | closure | In Review | all non-polish tasks |
-| [T-076](T-076-v1-boot-audit-and-irq-comments.md) | Correct v1 boot audit tags and IRQ comments | B.2-5 | In Review | T-069, T-072 |
+| [T-057](T-057-typed-addresses-phys-virt.md) | Give `PhysAddr`/`VirtAddr` an audited API and use typed addresses at public boundaries | B.2-4 | Done | T-042, T-043 |
+| [T-058](T-058-capability-table-on-arena.md) | Rebase `CapabilityTable` storage on the shared `Arena` | B.2-4 | Done | — |
+| [T-059](T-059-capability-resolve-typed-primitive.md) | Introduce a single typed capability-resolution primitive | B.2-4 | Done | T-058 |
+| [T-060](T-060-user-access-walk-helper-dedup.md) | Deduplicate the copy-user per-page walk | B.2-4 | Done | T-043, T-057 |
+| [T-061](T-061-mechanical-dedup-bundle.md) | Remove mechanical duplication (object boilerplate, bitflag types, descriptor encoders, GIC enable/disable) | B.2-4 | Done | T-057 |
+| [T-062](T-062-linker-and-boot-consistency-checks.md) | Add linker and boot consistency checks | B.2-4 | Done | — |
+| [T-063](T-063-syscall-error-taxonomy-polish.md) | Polish the kernel `SyscallError` taxonomy | B.2-4 | Done | — |
+| [T-064](T-064-tyrne-user-api-polish.md) | Polish the `tyrne-user` API (CapWord, error decode, docs) | B.2-4 (+B.2-5) | Done | T-063, T-037, T-038 |
+| [T-065](T-065-debug-console-feature-flag.md) | Gate `console_write` on a dedicated `debug-console` feature | B.2-4 | Done | T-030 |
+| [T-066](T-066-bsp-syscall-context-extraction.md) | Extract the BSP syscall-context selection into a host-testable function | B.2-4 | Done | — |
+| [T-067](T-067-adversarial-el0-smoke-image.md) | Verify EL0 boundary checks and smoke evidence | B.2-4 | Done | T-034, T-037, T-065, T-066 |
+| [T-068](T-068-kernel-tests-and-nits-bundle.md) | Close kernel test gaps and clean up nits | B.2-4 | Done | — |
+| [T-069](T-069-unsafe-log-corrections.md) | Correct the unsafe audit log entries | B.2-5 | Done | — |
+| [T-070](T-070-trap-frame-offset-assertions.md) | Pin trap-frame layouts with `offset_of!` assertions | B.2-5 | Done | — |
+| [T-071](T-071-unsafe-contract-hardening.md) | Make unsafe preconditions enforceable (`FrameProvider::alloc_frame`, `add_user_task`) | B.2-5 | Done | — |
+| [T-072](T-072-doc-comment-hygiene.md) | Correct stale doc comments across kernel, HAL, and BSP | B.2-5 | Done | T-042, T-062 |
+| [T-073](T-073-console-write-copy-path-performance-decision.md) | Decide the `console_write` copy-path performance items | B.2-6 | Done | T-039 |
+| [T-074](T-074-phase-c-readiness-sweep.md) | Run the Phase C readiness sweep | readiness | Done | T-033, T-034, T-047, T-054 |
+| [T-075](T-075-phase-b2-closure.md) | Close Phase B.2 | closure | Done | all non-polish tasks |
+| [T-076](T-076-v1-boot-audit-and-irq-comments.md) | Correct v1 boot audit tags and IRQ comments | B.2-5 | Done | T-069, T-072 |
 
 ## Coverage
 

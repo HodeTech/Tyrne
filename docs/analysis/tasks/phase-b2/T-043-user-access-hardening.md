@@ -2,7 +2,8 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
-- **Status:** In Review
+- **Status:** Done
+- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -66,3 +67,7 @@ Beyond the acceptance criteria:
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Implementation and both independent review rounds | The device-marked fixture uses owned host RAM and checks both directions and whole-range rejection. The zero-length and top-page regressions pass with the rest of the suite. See the [code review](../../reviews/code-reviews/2026-12-12-phase-b2-step2.md) and [security review](../../reviews/security-reviews/2026-12-12-phase-b2-step2.md). Maintainer review and merge pending. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

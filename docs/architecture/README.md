@@ -4,7 +4,7 @@ This folder describes **how Tyrne is designed and implemented**. Decisions expla
 
 ## Status
 
-Nine indexed chapters are Accepted. Two planned chapters cover drivers and service composition. [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md) checked all nine existing chapters against the integrated B.2 candidate and updated their freshness markers. Phase B.2 remains active, with Phase C behind its exit gate. See [current focus](../roadmap/current.md).
+Nine indexed chapters are Accepted. Two planned chapters cover drivers and service composition. [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md) checked all nine existing chapters against the integrated B.2 candidate and updated their freshness markers. Phase B.2 closed on 2026-12-12. Phase C is active. See [current focus](../roadmap/current.md).
 
 ## Index
 

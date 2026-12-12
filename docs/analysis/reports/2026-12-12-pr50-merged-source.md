@@ -102,6 +102,12 @@ All 18 payloads passed independent recovery.
 The adjacent `pr50-merged-elf-ad62fca.tar.gz` contains four same-path rebuilds with identical digests to those observed at smoke time and their own SHA256SUMS.
 Its outer SHA-256 is `b33d28ded0c012f8adb713ff450c3a117c503aa36d5901e814bcfd9e77948a65`. The independent QMP observation uses its own debug build with the ELF digest in `qmp-observe.log`.
 
-[PR CI](https://github.com/HodeTech/Tyrne/actions/runs/48944279625) and [first main CI](https://github.com/HodeTech/Tyrne/actions/runs/48944313658) were queued at the local evidence checkpoint.
-The maintainer authorized closure on 2026-12-12 contingent on successful checks.
-Local passes alone do not discharge that condition.
+[PR CI at 331186d](https://github.com/HodeTech/Tyrne/actions/runs/48944279625) and [the first main push at ad62fca](https://github.com/HodeTech/Tyrne/actions/runs/48944313658) each completed successfully.
+All seven jobs passed on both runs. The job IDs matched GitHub Actions check runs from app 15368.
+The six required checks cover formatting, Clippy and host tests, the bare-metal build, stable host tests, Miri, ARM64 host checks including Miri and both QEMU profiles. Coverage is informational.
+The merge happened before these results arrived. These are observed outcomes, not evidence that protection blocked integration until the checks completed.
+
+The maintainer explicitly authorized B.2 closure on 2026-12-12 contingent on successful verification.
+This completes the remaining evidence in V8 of the independent audit. The historical merge and trailer exceptions in V7 remain recorded.
+All 47 task contracts close with their documented dispositions, including the two optional tasks previously completed.
+The first Phase C design comparison uses this exact merged tree. The bookkeeping on development does not move main.

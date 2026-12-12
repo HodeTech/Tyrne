@@ -2,7 +2,8 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Review
+- **Status:** Done
+- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -60,3 +61,7 @@ Add the `PROVIDE` and the `ASSERT`s to the linker script, read the symbol in the
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Delegated design decision | Use the `--defsym` route with one Rust source for the BSP values and fail at link time. Check the load entry and the page-rounded boot stack bound. |
 | 2026-12-12 | Implementation and both independent review rounds | The shared BSP extent drives the PMM, link and bootstrap RAM blocks. Verified exact image/stack bounds and diagnosed entry and section placement errors before boot. Matching profile image hashes, PMM counts, traces and paired timing are in the code report. [Code review](../../reviews/code-reviews/2026-12-12-phase-b2-step4.md), [security review](../../reviews/security-reviews/2026-12-12-phase-b2-step4.md). Maintainer review and merge pending. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

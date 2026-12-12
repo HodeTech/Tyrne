@@ -2,7 +2,8 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Review
+- **Status:** Done
+- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -72,3 +73,7 @@ Beyond the acceptance criteria:
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Delegated design decision | Keep the public handle representation and raw internal links. Let the arena own generation-checked access, free-list order and reuse. Validate the parent and stage the child value before allocation, then publish the link after success. |
 | 2026-12-12 | Implementation and both independent review rounds | Legacy characterization `1d816bf`, storage migration `415d6f4` and branching BFS test `3da0ae6` preserve handle values, allocation order and errors. [Code review](../../reviews/code-reviews/2026-12-12-phase-b2-step5.md), [security review](../../reviews/security-reviews/2026-12-12-phase-b2-step5.md). Maintainer review and merge pending. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

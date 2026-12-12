@@ -2,7 +2,8 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
-- **Status:** In Review
+- **Status:** Done
+- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-042](T-042-pmm-defensive-validation.md), [T-062](T-062-linker-and-boot-consistency-checks.md)
@@ -66,3 +67,7 @@ Work crate by crate in the order of the criteria. For every comment, verify the 
 | 2026-12-12 | Independent code and security reviewers | [Both code rounds](../../reviews/code-reviews/2026-12-12-phase-b2-step10.md) and [both security rounds](../../reviews/security-reviews/2026-12-12-phase-b2-step10.md) complete. Committed corrections verified through `cb2a1f3`. |
 
 The [Arm Architecture Reference Manual §D4.3.1](https://cs140e.sergio.bz/docs/ARMv8-Reference-Manual.pdf#page=2060) and [Arm's translation-table format guide](https://support.arm.com/documentation/101811/latest/Controlling-address-translation-Translation-table-format) confirm that the configured 4 KiB granule and 48-bit VA format supports block descriptors at L1 and L2. The wording applies to the deployed configuration with LPA2 disabled. The loader panic documentation links to the direct-map address check, whose restriction applies to bare-metal builds.
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

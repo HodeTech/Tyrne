@@ -2,7 +2,8 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Review
+- **Status:** Done
+- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-042](T-042-pmm-defensive-validation.md), [T-043](T-043-user-access-hardening.md)
@@ -72,3 +73,7 @@ Beyond the acceptance criteria:
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Delegated design decision | Use all three `VirtAddr` HAL arguments and preserve the scheduler input pointer and stack checks. Round up rejects invalid alignment and overflow. No raw direct-map alternative. |
 | 2026-12-12 | Implementation and both independent review rounds | Typed boundary and arithmetic tests, host, Miri and both QEMU profiles passed. The HAL stores three virtual register values. The scheduler retains its existing stack pointer and checks. [Code review](../../reviews/code-reviews/2026-12-12-phase-b2-step4.md), [security review](../../reviews/security-reviews/2026-12-12-phase-b2-step4.md). Maintainer review and merge pending. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.
