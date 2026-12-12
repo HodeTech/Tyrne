@@ -13,7 +13,7 @@
 
 ## What changed in the plan
 
-The interval only clarified D1. No phase or milestone moved. The following assessment compares the [starting plan](https://github.com/HodeTech/Tyrne/tree/d4640726e3cd44deb71178f13b8a72d91c78157a/docs/roadmap/phases) with the evidence. These are recommendations for the revision.
+The interval only clarified D1. No phase or milestone moved. The following assessment compares the starting plan (`git show d464072:docs/roadmap/phases/README.md` and its phase files) with the evidence. These are recommendations for the revision.
 
 | Phase | What to preserve | What needs a decision or better evidence |
 |---|---|---|
@@ -21,7 +21,7 @@ The interval only clarified D1. No phase or milestone moved. The following asses
 | B | [B6](2026-06-01-phase-b-closure.md) separately built EL0 program | Distinguish successful exit from optional debug output. A single fixed task says little about service recovery. |
 | B.2 | [All six tracks](../../reports/2026-12-12-pr50-merged-source.md) and their gates | Carry source identity, tests and evidence controls onto each new target. Keep the original backlog dispositions. |
 | C | C1–C5 on fixed QEMU workloads | Separate the ordinary demo from special qualification images. Reopen lifetime decisions before restart and DMA. |
-| D | Full physical parity on a named Pi 4 | First visibility came after the interrupt, timer, memory and parser work. Isolate boot, then add one observable at a time. |
+| D | Full physical parity on a named Pi 4 | The numeric list placed D7 late. It explicitly needed D3 output. Isolate boot before adding interrupts, timer and memory. |
 | E | Service stack and real devices | A board delay stalls even fixed userspace work. Bound that work separately and make device integration wait for D8. |
 | F | Hub interaction and a seven-day run | Prove update and recovery on a spare device before relying on the installed one. Require a real board transport. |
 | G | Measurement, TEE, crypto, protected transport, proof pilot and model revision | Bring deployment prerequisites forward. Preserve a final review with actual deployment feedback. |

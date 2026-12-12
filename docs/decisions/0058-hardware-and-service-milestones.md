@@ -6,7 +6,7 @@
 
 ## Context
 
-The [strategic review](../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md) found two long feedback delays after Phase C. A first physical observation came late in the Pi 4 plan. Even a fixed userspace service experiment then waited for full multicore parity. Farther out, the plan allowed a real home installation to precede demonstrated recovery.
+The [strategic review](../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md) found two long feedback delays after Phase C. The Pi 4 plan placed first physical output near the end of its numbered list despite needing only a bootable image and console. Even a fixed userspace service experiment then waited for full multicore parity. Farther out, the plan allowed a real home installation to precede demonstrated recovery.
 
 The project has one primary development target, QEMU `virt`, and one next hardware target, Pi 4. A solo maintainer needs one selected milestone at a time, useful alternatives when equipment is unavailable and unambiguous evidence for each claim.
 
@@ -25,12 +25,22 @@ The project has one primary development target, QEMU `virt`, and one next hardwa
 
 ## Decision outcome
 
-Choose **C**. Under [ADR-0013](0013-roadmap-and-planning.md), this supersedes the blanket D → E edge, the implied numeric execution orders in D and F, and the assumption that deployment protections can wait until after installation in the roadmap at `d464072`. All existing phases, mandatory exit criteria and Accepted decisions remain in force. Eligibility permits selecting work at a review. Only [current focus](../roadmap/current.md) records the actual selection.
+Choose **C**. Under [ADR-0013](0013-roadmap-and-planning.md), replace these roadmap statements at `d464072`. All existing phases, mandatory exit results and Accepted decisions remain in force.
+
+| Earlier section | Change |
+|---|---|
+| [Dependency sketch](../roadmap/phases/README.md#dependency-sketch) and [D closure](../roadmap/phases/phase-d.md#phase-d-closure) | Replace the blanket D → E dependency with the split below. |
+| [D4](../roadmap/phases/phase-d.md#milestone-d4--arm-generic-timer-on-pi-4) and [D7](../roadmap/phases/phase-d.md#milestone-d7--sd-card-boot) | Remove the D7 timer expectation. D7 now precedes D4, with integrated timer evidence at D8. |
+| [E scope](../roadmap/phases/phase-e.md) | Introduce E0, the fixed QEMU service contract and demonstration. Separate early service qualification from real device integration. |
+| [F4 and F5](../roadmap/phases/phase-f.md) and [G scope](../roadmap/phases/phase-g.md) | Remove the assumption of an installed F4 device for F5. Bring required protections forward. |
+| [J timing and hooks](../roadmap/phases/phase-j.md#prerequisites-and-hooks) | Make readiness specific to each optional feature. Preserve all four planned hooks. |
+
+Eligibility permits selecting work at a review. Only [current focus](../roadmap/current.md) records the actual selection.
 
 1. **First observation.** D1 settles the entry contract and builds a parked ELF. Prefer D3 bounded serial output next, then D7 a reproducible physical cold boot. Continue through D2 interrupts, D4 timer, D6 boot data, D5 translation and D8 parity. Host preparation can proceed during a board delay. D7 and later physical verdicts require the board. D8 independently repeats A6, B6 and all of C1–C5 against the [integrated baseline](../analysis/reports/2026-12-12-pr51-merged-source.md#hardware-handoff).
-2. **Software.** After D1 review and C closure, E0 can establish a fixed service contract and demonstration on `virt`. E1–E3 can follow there subject to their own authority, lifetime and restart decisions. If D1 itself is blocked on physical facts, a recorded planning review may select E0 against C alone. This exception shifts no hardware criterion. Prefer the short D7 experiment when its inputs are ready. Record the resume condition for any interrupted work. D8 has no dependency on E.
+2. **Software.** After D1 review and C closure, E0 can establish a fixed service contract and demonstration on `virt`. E1 can use a modeled interface with explicit grants. E2 needs bounded logging and E3 requires a real supervised restart on the guest after the lifetime and reclaim decisions. A scripted transcript cannot clear those gates. Physical device authority waits for integration. If D1 itself is blocked on physical facts, a recorded planning review may select E0 against C alone. This exception shifts no hardware criterion. Prefer the short D7 experiment when its inputs are ready. Record the resume condition for any interrupted work. D8 has no dependency on E.
 3. **Join.** D8 and E0–E3 are both required before E4–E6 device integration. Repeat the early software contract on Pi 4 at the join. A board service failure holds integration open even if D8 passed. Require a real transport before connected F trials.
-4. **Deployment.** After E, use F lab work and G deployment preparation together. Require a reviewed threat assessment and the applicable G primitives and channel before connected trials. Require verified activation and recovery on the device (F5) before the F4 field run. G5 closes with the field results. Neither the final G5 review nor the independent proof pilot is a prerequisite for collecting those results.
+4. **Deployment.** After E, use F lab work and G deployment preparation together. Decide the F3 protocol offline. Require a preliminary G5 assessment, reviewed G2 primitives, the protected channel selected for F3 (G3 when applicable) and any relied-on G1 evidence before a connected trial. Rehearse verified activation and recovery (F5) on the target configuration in the lab before the F4 field run. F4 assembly can precede F5. G5 closes with the field results. Neither the final G5 review nor the independent proof pilot is a prerequisite for collecting those results.
 5. **Expansion.** H can start after D8, with the tested E service subset required on each port before credit. I waits for F, G and H. J remains optional after E and G, with explicit opt-in and only the hooks each use case actually needs. No earlier phase depends on J.
 
 ### Simulation
@@ -41,7 +51,7 @@ Not applicable. This decision governs planning order.
 
 - [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md) cleared the shared gate for C and D under [ADR-0040](0040-phase-b2-consolidation-bridge.md).
 - [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md) established the exact comparison source and its fixed-workload limits.
-- [T-086](../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md) and [T-087](../analysis/tasks/phase-d/T-087-scaffold-pi4-bsp.md) identify the first decision and implementation boundary. Both are Draft. Their completion gates the normal branch point, not adoption of this planning decision.
+- [T-086](../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md) and [T-087](../analysis/tasks/phase-d/T-087-scaffold-pi4-bsp.md) identify the first decision and implementation boundary. Both are Draft. Their completion gates the normal branch point.\n- Activation requires separate Acceptance after review and consistent [phase plans](../roadmap/phases/README.md), [task indexes](../analysis/tasks/README.md) and [live selection](../roadmap/current.md). Until then, keep D1 selected and do not start dependent work.
 
 The decision changes milestone eligibility only. It creates no runtime interface, new tool, purchase, publication permission, platform support claim or task approval.
 
