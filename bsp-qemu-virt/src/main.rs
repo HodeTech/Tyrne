@@ -1186,6 +1186,11 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
         );
     }
 
+    // Both cooperative profiles enter EL0. Run images set and verify
+    // the same policy on each CPU during run::protect.
+    #[cfg(not(any(feature = "irq-check", feature = "preempt")))]
+    assert!(cpu::restrict_counters(), "EL0 counter policy failed");
+
     // ── Workload select (T-029): cooperative demo, OR the perf micro-bench ────
     // With `perf-bench` (off by default) this is a MEASUREMENT BUILD — it runs
     // the context-switch + IPC micro-benches and parks; the entire cooperative
@@ -1514,7 +1519,6 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
         startup::launch(count, cpu.frequency_hz(), target, console);
         #[cfg(feature = "irq-check")]
         run::launch(count, user_as_handle, loaded.entry_va, loaded.stack_top_va);
-        assert!(cpu::restrict_counters(), "EL0 counter policy failed");
         // ADR-0055 keeps ordinary EL1 and EL0 masked through idle.
         console.write_bytes(b"tyrne: starting cooperative scheduler\n");
 
@@ -1547,7 +1551,7 @@ fn panic(info: &PanicInfo) -> ! {
         run::panic_stop();
     }
     #[cfg(any(feature = "irq-check", feature = "preempt"))]
-    if startup::online() != 0 {
+    if startup::admitted() {
         run::abort_startup();
     }
     boot_panic(info)

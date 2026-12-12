@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class QemuCancellationTests(unittest.TestCase):
     def test_direct_term_reaps_qemu(self):
-        for case in ("smoke", "smp", "perf"):
+        for case in ("smoke", "smp", "smp-spawn", "perf"):
             with self.subTest(case=case), tempfile.TemporaryDirectory(prefix="tyrne-cancel-") as work:
                 work = Path(work)
                 target = work / "target"
@@ -36,10 +36,24 @@ exec /bin/sleep 30
                 env = dict(os.environ, PATH=str(work) + os.pathsep + os.environ["PATH"],
                            QEMU_CANCELLATION_PID=str(pid_file), TMPDIR=str(work),
                            CARGO_TARGET_DIR=str(target), QEMU_SMP="1")
+                if case == "smp-spawn":
+                    # Hold the observer inside Popen after the child is live.
+                    # The supervisor still signals only the outer wrapper.
+                    env["PYTHONPATH"] = str(work)
+                    (work / "sitecustomize.py").write_text("""
+import subprocess, time
+original = subprocess.Popen
+def delayed(command, *args, **kwargs):
+    child = original(command, *args, **kwargs)
+    if command[0] == "qemu-system-aarch64" and "-qmp" in command:
+        time.sleep(.4)
+    return child
+subprocess.Popen = delayed
+""")
                 if case == "perf":
                     argv = ["tools/perf-harness.sh", "--iterations=20", "--timeout=30"]
                 else:
-                    count = "2" if case == "smp" else "1"
+                    count = "2" if case.startswith("smp") else "1"
                     digest = hashlib.sha256(elf.read_bytes()).hexdigest()
                     argv = ["tools/smoke.sh", "--timeout", "30", "--smp", count,
                             "--expect-sha256", digest, str(elf)]

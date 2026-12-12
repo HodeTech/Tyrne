@@ -14,7 +14,17 @@ use tyrne_kernel::mm::AddressSpaceError;
 
 type Store = Isolated<Driver>;
 
+/// Only Tree::create can mint this non-copyable witness in the owner module.
+/// Copied Space identities, including RETIRED, cannot serve as candidates.
+pub struct FreshRoot(Space);
+
 impl tyrne_kernel::mm::address_space::isolated::IsolatedDriver for Driver {
+    type Candidate = FreshRoot;
+
+    fn into_empty(candidate: FreshRoot) -> Option<Space> {
+        Some(candidate.0)
+    }
+
     fn generation(space: &Space) -> u32 {
         space.generation
     }
@@ -111,7 +121,9 @@ impl Tree {
         // and binding to an authorized command. All seven remain owned.
         let space = Space { root, generation };
         let id = store
-            .register(&Driver::new(), root, || space)
+            // take(here, None) verified every word in this exclusively
+            // owned L0. No table write or publication has intervened.
+            .register(&Driver::new(), root, || FreshRoot(space))
             .unwrap_or_else(|_| crate::run::fail());
         let tree = Self { id, space, pages };
         let mut tables = Tables([Some(l1), Some(l2), Some(l3)]);

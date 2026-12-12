@@ -34,6 +34,11 @@ fn claim_boot_domain() -> Result<(), Error> {
 /// The isolated driver extends the ordinary local MMU completion contract.
 /// Its invalidations must synchronize every admitted user of a shared root.
 pub trait IsolatedDriver: Mmu {
+    /// Driver-specific construction witness, consumed once at registration.
+    type Candidate;
+    /// Return a fresh, exclusively owned root with zero leaves. A driver may
+    /// establish this by construction or validate it here before handoff.
+    fn into_empty(candidate: Self::Candidate) -> Option<Self::AddressSpace>;
     /// Read the immutable allocation generation. Ordinary roots return zero.
     fn generation(space: &Self::AddressSpace) -> u32;
     /// Check the live command, detach every owner and complete the final
@@ -91,18 +96,18 @@ impl<M: IsolatedDriver> Isolated<M> {
 
     /// Construct and record a root after checking capacity and root uniqueness.
     ///
-    /// The constructor must return a space at `root`. The caller keeps
+    /// The constructor must supply an empty private root at `root`. The caller keeps
     /// responsibility for the physical inventory throughout.
     ///
     /// # Errors
     ///
     /// Reject a duplicate root or exhausted storage before calling `create`.
-    /// Reject a constructor result whose root differs from `root`.
+    /// Reject a nonempty candidate, a different root or a stale generation.
     pub fn register(
         &mut self,
         mmu: &M,
         root: PhysFrame,
-        create: impl FnOnce() -> M::AddressSpace,
+        create: impl FnOnce() -> M::Candidate,
     ) -> Result<Registration, Error> {
         if self
             .arena
@@ -117,7 +122,7 @@ impl<M: IsolatedDriver> Isolated<M> {
         if self.table.is_full() {
             return Err(Error::CapError(super::CapError::CapsExhausted));
         }
-        let inner = create();
+        let inner = M::into_empty(create()).ok_or(Error::InvalidLeafCount)?;
         if mmu.address_space_root(&inner) != root {
             return Err(Error::RootMismatch);
         }

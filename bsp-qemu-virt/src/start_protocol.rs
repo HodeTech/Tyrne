@@ -113,9 +113,13 @@ impl Rendezvous {
             && self.slots[id].load(Ordering::Acquire) == ENTERING
     }
 
+    pub(crate) fn admitted(&self) -> bool {
+        self.phase.load(Ordering::Acquire) == COMPLETE
+    }
+
     pub(crate) fn masks(&self) -> (u32, u32) {
         let count = self.count.load(Ordering::Acquire);
-        membership(count, self.phase.load(Ordering::Acquire) == COMPLETE)
+        membership(count, self.admitted())
     }
 
     /// CPU 0 permanently rejects a start that has not completed.

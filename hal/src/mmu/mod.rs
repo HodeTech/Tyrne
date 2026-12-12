@@ -632,11 +632,9 @@ pub unsafe trait Mmu: Send + Sync {
     ///   into `as_` and are not returned to the caller; `pa` itself
     ///   (the leaf frame) is unchanged per (2).
     /// - [`MmuError::InvalidFlags`] if `flags` requests an unrepresentable
-    ///   combination. In v1 the only such case is any mapping with **both
-    ///   [`MappingFlags::DEVICE`] and [`MappingFlags::EXECUTE`]** set,
-    ///   because MMIO is never executable (ADR-0027 §Decision outcome (b);
-    ///   `flags_to_descriptor_bits` forces `PXN = UXN = 1` for DEVICE).
-    ///   Both shipped implementors reject exactly this combination.
+    ///   combination. Both shipped implementations reject [`MappingFlags::DEVICE`]
+    ///   with either [`MappingFlags::EXECUTE`] or [`MappingFlags::USER`].
+    ///   MMIO is privileged and never executable (ADR-0027).
     fn map(
         &self,
         as_: &mut Self::AddressSpace,

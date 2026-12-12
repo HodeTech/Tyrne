@@ -264,8 +264,17 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
     def expired(*_):
         raise TimeoutError("independent boot deadline exceeded")
 
+    q = None
+    interruption = None
+    cleaning = False
+
     def interrupted(signum, _):
-        raise SystemExit(128 + signum)
+        nonlocal interruption
+        if interruption is None:
+            interruption = 128 + signum
+            # During Popen, defer exit until the guest belongs to us.
+            if q is not None and not cleaning:
+                raise SystemExit(interruption)
 
     with tempfile.TemporaryDirectory(prefix="tyrne-smp-") as work:
         uart, trace = (Path(work) / name for name in ("uart", "trace"))
@@ -277,7 +286,6 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
                    "-serial", f"file:{uart}", "-d", debug, "-D", str(trace), "-qmp", "stdio", "-S", "-no-reboot",
                    "-kernel", str(args.elf)]
         digest = hashlib.sha256(Path(args.elf).read_bytes()).hexdigest()
-        q = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
         def request(name, **params):
             print(json.dumps({"execute": name, "arguments": params}), file=q.stdin, flush=True)
@@ -293,6 +301,11 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
             for sig, handler in ((signal.SIGALRM, expired), (signal.SIGINT, interrupted),
                                  (signal.SIGTERM, interrupted)):
                 handlers[sig] = signal.signal(sig, handler)
+            if interruption is not None:
+                raise SystemExit(interruption)
+            q = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            if interruption is not None:
+                raise SystemExit(interruption)
             signal.alarm(args.timeout)
             greeting = q.stdout.readline()
             require(greeting, "early emulator exit before QMP greeting")
@@ -337,14 +350,17 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
             require(hashlib.sha256(Path(args.elf).read_bytes()).hexdigest() == digest, "ELF changed during run")
             verify(uart.read_text(), trace.read_text(), args.smp, args.debug_console, symbols, cpus, args.failure)
         finally:
+            cleaning = True
             signal.alarm(0)
             try:
-                if q.poll() is None:
+                if q is not None and q.poll() is None:
                     q.kill()
                     q.wait(timeout=2)
             finally:
                 for sig, handler in handlers.items():
                     signal.signal(sig, handler)
+                if interruption is not None:
+                    raise SystemExit(interruption)
             for path in (uart, trace):
                 if path.exists():
                     if artifact_prefix is not None:

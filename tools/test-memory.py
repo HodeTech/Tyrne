@@ -338,23 +338,45 @@ def claim_bound(dis):
             body[int(match[1], 16)] = match[2], match[3]
     for op in ("ldxrb", "stxrb"):
         require(sum(m == op for m, _ in body.values()) == 16, f"unexpected {op} count")
-    for pc, (op, args) in body.items():
+    # Follow the pinned frame save/restore, including the debug tail call.
+    # Every reachable return must use the restored link register.
+    depth = {min(body): 0}
+    for pc, (op, args) in sorted(body.items()):
+        require(pc in depth, "unreachable instruction in boot claim")
+        saved = depth[pc]
+        edges = [] if op in ("b", "ret") else [pc + 4]
+        operands = " ".join(args.split())
         if op in ("b", "cbnz", "cbz", "tbnz", "tbz") or op.startswith("b."):
             target = re.search(r"(?:^|\s)0x([a-f0-9]+)\s+<", args)
             require(target and int(target[1], 16) in body and int(target[1], 16) > pc,
                     "back edge or escape in boot claim")
+            edges.append(int(target[1], 16))
+        elif op == "stp":
+            require(not saved and operands == "x29, x30, [sp, #-0x10]!", "unexpected claim prologue")
+            saved = 1
+        elif op == "ldp":
+            require(saved and operands == "x29, x30, [sp], #0x10", "unexpected claim epilogue")
+            saved = 0
+        elif op == "ret":
+            require(not operands and not saved, "unexpected boot claim return")
         else:
-            require(op in ("adr", "adrp", "add", "stp", "ldp", "ldxrb", "stxrb", "cmp",
-                           "csel", "csetm", "tst", "clrex", "mov", "nop", "ret"),
-                    f"unrecognized boot claim instruction {op}")
-        require(op in ("b", "ret") or pc + 4 in body, "claim fallthrough outside checked code")
-    return next(pc for pc, (op, _) in body.items() if op == "stxrb")
+            require(op in ("adr", "adrp", "add", "ldxrb", "stxrb", "cmp", "csel", "csetm",
+                           "tst", "clrex", "mov", "nop"), f"unrecognized boot claim instruction {op}")
+            require(not re.match(r"(?:[wx]30|lr|w?sp)\b", operands) and "[sp" not in operands,
+                    "unexpected claim frame or link register access")
+        for dest in edges:
+            require(dest in body and depth.setdefault(dest, saved) == saved, "invalid boot claim path")
+    return tuple(next(pc for pc, (op, _) in body.items() if op == wanted)
+                 for wanted in ("stxrb", "ret"))
 
 
 def check_image(dis, elf, console):
-    store = claim_bound(dis)
+    store, exit_pc = claim_bound(dis)
     back_edge = re.sub(rf"^{store+4:x}:.*$", f"{store+4:x}: b 0x{store:x} <retry>", dis, flags=re.M)
     irq.reject(claim_bound, back_edge)
+    for instruction in ("ret x12", "mov x30, x8", "mov sp, x8"):
+        altered = re.sub(rf"^{exit_pc:x}:.*$", f"{exit_pc:x}: {instruction}", dis, flags=re.M)
+        irq.reject(claim_bound, altered)
     print("PASS bounded exclusive claim", elf.name)
     remote["check_remote_frame"](dis)
     maintenance(dis)

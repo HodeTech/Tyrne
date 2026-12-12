@@ -144,7 +144,7 @@ impl FakeAddressSpace {
 ///   `BlockMapped` from `NotMapped`.
 ///
 /// Everything `FakeMmu` *does* model is bit-for-bit faithful to the real
-/// impl (VA-alignment rejection, `DEVICE | EXECUTE` rejection, double-map
+/// impl (VA-alignment rejection, device flag checks, double-map
 /// → `AlreadyMapped`, unmap-missing → `NotMapped`, the `MapperFlush`
 /// token discipline). The injecting decorators above wrap a `FakeMmu` and
 /// add exactly one failure mode each, delegating the success path
@@ -239,7 +239,9 @@ fn validate_map_input(va: VirtAddr, flags: MappingFlags) -> Result<(), MmuError>
     if !va.0.is_multiple_of(PAGE_SIZE) {
         return Err(MmuError::MisalignedAddress);
     }
-    if flags.contains(MappingFlags::DEVICE) && flags.contains(MappingFlags::EXECUTE) {
+    if flags.contains(MappingFlags::DEVICE)
+        && (flags.contains(MappingFlags::EXECUTE) || flags.contains(MappingFlags::USER))
+    {
         return Err(MmuError::InvalidFlags);
     }
     Ok(())
@@ -737,6 +739,18 @@ impl FakeUserMem {
         mem
     }
 
+    /// Model an existing descriptor independently of map-time validation.
+    /// This changes only translation flags, preserving the owned host frame.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the page index is outside this fixture.
+    pub fn inject_translation_flags(&mut self, index: usize, flags: MappingFlags) {
+        assert!(index < self.npages);
+        let va = VirtAddr(self.base_va + index * PAGE_SIZE);
+        self.as_.mappings.get_mut(&va).expect("mapped fixture").1 = flags;
+    }
+
     /// Write `bytes` into the backing region at byte offset `off`.
     ///
     /// # Panics
@@ -1187,23 +1201,25 @@ mod tests {
     }
 
     #[test]
-    fn map_rejects_device_plus_execute() {
+    fn map_rejects_executable_or_user_device_pages() {
         let mmu = FakeMmu::new();
         // SAFETY: page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
         let mut fp = VecFrameProvider::default();
 
-        let err = mmu
-            .map(
-                &mut as_,
-                VirtAddr(0x0900_0000),
-                frame(0x0900_0000),
-                MappingFlags::DEVICE | MappingFlags::EXECUTE,
-                &mut fp,
-            )
-            .expect_err("DEVICE + EXECUTE must be rejected");
-        assert_eq!(err, MmuError::InvalidFlags);
-        assert_eq!(as_.mapping_count(), 0);
+        for forbidden in [MappingFlags::EXECUTE, MappingFlags::USER] {
+            let err = mmu
+                .map(
+                    &mut as_,
+                    VirtAddr(0x0900_0000),
+                    frame(0x0900_0000),
+                    MappingFlags::DEVICE | forbidden,
+                    &mut fp,
+                )
+                .expect_err("device mappings must be privileged and non-executable");
+            assert_eq!(err, MmuError::InvalidFlags);
+            assert_eq!(as_.mapping_count(), 0);
+        }
     }
 
     // ── Failure-injecting decorators ──────────────────────────────────────────

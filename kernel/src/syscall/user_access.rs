@@ -560,17 +560,8 @@ mod tests {
             (allowed | MappingFlags::DEVICE, false, false),
             (allowed | MappingFlags::DEVICE, true, false),
         ] {
-            let mem = FakeUserMem::with_page_flags(
-                UVA,
-                2,
-                |page| {
-                    if page == 0 {
-                        allowed
-                    } else {
-                        flags
-                    }
-                },
-            );
+            let mut mem = FakeUserMem::new(UVA, 2, allowed);
+            mem.inject_translation_flags(1, flags);
             let mut runs = Vec::new();
             let result = walk_user_pages(
                 mem.mmu(),
@@ -683,13 +674,8 @@ mod tests {
     #[test]
     fn both_copy_directions_reject_device_pages_without_partial_copy() {
         let normal = MappingFlags::USER | MappingFlags::WRITE;
-        let mem = FakeUserMem::with_page_flags(UVA, 2, |page| {
-            if page == 0 {
-                normal
-            } else {
-                normal | MappingFlags::DEVICE
-            }
-        });
+        let mut mem = FakeUserMem::new(UVA, 2, normal);
+        mem.inject_translation_flags(1, normal | MappingFlags::DEVICE);
         let window = whole_window(&mem);
         for offset in [PAGE_SIZE, PAGE_SIZE - 2] {
             let original = [1, 2, 3, 4];

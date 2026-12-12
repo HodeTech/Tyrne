@@ -59,6 +59,12 @@ type Report = [u64; 11];
 static REPORTS: [[AtomicU64; 11]; MAX] = [const { [const { AtomicU64::new(0) }; 11] }; MAX];
 
 #[cfg(any(feature = "irq-check", feature = "preempt"))]
+pub(crate) fn admitted() -> bool {
+    // The panic path needs only the phase. Avoid all mask arithmetic.
+    TYRNE_BOOT.admitted()
+}
+
+#[cfg(any(feature = "irq-check", feature = "preempt"))]
 pub(crate) fn online() -> u32 {
     TYRNE_BOOT.masks().1
 }

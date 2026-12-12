@@ -241,7 +241,7 @@ pub enum AddressSpaceError {
     IsolatedClaimExhausted,
     /// An isolated root must carry a fresh, strictly increasing tag.
     InvalidGeneration,
-    /// Isolated leaf accounting cannot represent another installation.
+    /// A candidate already has leaves or the next installation would overflow.
     InvalidLeafCount,
     /// A live leaf or rejected detach still prevents retirement.
     IncompleteRetirement,
@@ -780,6 +780,12 @@ mod tests {
     }
 
     impl super::isolated::IsolatedDriver for FakeMmu {
+        type Candidate = Self::AddressSpace;
+
+        fn into_empty(space: Self::Candidate) -> Option<Self::AddressSpace> {
+            (space.mapping_count() == 0).then_some(space)
+        }
+
         fn generation(space: &Self::AddressSpace) -> u32 {
             space.isolated_generation
         }
@@ -797,6 +803,31 @@ mod tests {
         let mut space = fake_inner(mmu, root);
         space.isolated_generation = generation;
         space
+    }
+
+    #[test]
+    fn isolated_rejects_populated_candidate_before_committing_generation() {
+        let mmu = FakeMmu::new();
+        let root = frame(0x4000);
+        let mut store = simulated(1);
+        let mut initial = tagged(&mmu, root, 1);
+        mmu.map(
+            &mut initial,
+            VirtAddr(0x1000),
+            frame(0x2000),
+            MappingFlags::USER,
+            &mut VecFrameProvider::default(),
+        )
+        .unwrap()
+        .ignore();
+        assert!(matches!(
+            store.register(&mmu, root, || initial),
+            Err(AddressSpaceError::InvalidLeafCount)
+        ));
+        let id = store
+            .register(&mmu, root, || tagged(&mmu, root, 1))
+            .unwrap();
+        store.retire(&mmu, id).unwrap();
     }
 
     #[test]
