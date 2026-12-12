@@ -57,9 +57,9 @@ pub enum PmmError {
     /// per-BSP `R` const-generic capacity of the cached
     /// `[Option<PhysFrameRange>; R]` array.
     TooManyReservedRanges,
-    /// `Pmm::new` rejected a reserved-list whose entries overlap
-    /// pairwise. Overlap is detected as `a.start < b.end && b.start
-    /// < a.end` over every (i, j) pair with `i < j`. Without this
+    /// `Pmm::new` rejected two non-empty reservations that overlap.
+    /// Overlap is detected as `a.start < b.end && b.start < a.end`
+    /// for pairs of non-empty ranges. Without this
     /// check, overlapping ranges would double-count `reserved_count`
     /// vs. the bitmap (each overlapping frame contributes once to
     /// the bit-set but twice to the cached counter), leaving
@@ -240,7 +240,7 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
             }
         }
 
-        // Validation (iv): pairwise overlap check. Two half-open
+        // Validation (iv): pairwise overlap check. Two non-empty half-open
         // ranges `[a, b)` and `[c, d)` overlap iff `a < d && c <
         // b`. O(R²) but R ≤ 8 in v1 → ≤ 28 comparisons; trivial cost
         // and prevents the bitmap-vs-counter drift PR #26 review-

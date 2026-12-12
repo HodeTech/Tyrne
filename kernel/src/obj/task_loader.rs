@@ -2380,13 +2380,13 @@ mod tests {
         );
     }
 
-    // ── MR-018: mid-walk `Mmu::map` failure clauses (OutOfFrames / BlockMapped) ──
+    // ── MR-018: `Mmu::map` failure clauses for page-table structure ──
     //
     // The two tests above (`rolls_back_on_pmm_exhausted_mid_image_loop` and the
     // `FailingMapMmu` pair) drive the loader's *own* `pmm.alloc_frame() -> None`
     // path and a fake `AlreadyMapped`. They do **not** exercise the real
-    // `Mmu::map` failure-split for the two variants the flat `FakeMmu` cannot
-    // produce: mid-walk intermediate-table `OutOfFrames` and `BlockMapped`.
+    // `Mmu::map` failure paths for intermediate-table `OutOfFrames`
+    // and a block descriptor occupying the requested VA (`AlreadyMapped`).
     // These tests use the shared `tyrne_test_hal::{OutOfFramesMmu, BlockMappedMmu}`
     // decorators (which inject those variants *before* any AS mutation,
     // honouring the `Mmu::map` failure-semantics contract clause 2: `pa` not

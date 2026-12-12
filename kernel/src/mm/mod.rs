@@ -30,10 +30,9 @@ use tyrne_hal::{PhysAddr, PAGE_SIZE};
 /// the bounds before mutating any bitmap state per [ADR-0035 §Simulation
 /// §Step 0][adr-0035].
 ///
-/// `start <= end` is a soft invariant — `Pmm::new` treats an
-/// inverted range as zero-length (no frames covered) rather than
-/// panicking; the validation layer at the BSP is the canonical
-/// source for "well-formed range".
+/// This type can represent arbitrary endpoints. [`Pmm::new`] rejects
+/// inverted extents and reservations and accepts empty ones when their
+/// bounds meet the other checks.
 ///
 /// [adr-0035]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0035-physical-memory-manager.md#simulation
 /// [`Pmm::new`]: pmm::Pmm::new

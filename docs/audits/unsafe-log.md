@@ -784,7 +784,7 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Second review completion (2026-10-12):** fresh independent reviewer `b21_step1_round2_security` approves the narrowing and `69a4109` recording follow-up, with [the full second-round checklist](../analysis/reviews/security-reviews/2026-10-12-t037-target-boundary.md#round-2). The changed compilation-boundary reasoning is approved; the complete existing register-discipline claim remains expressly excluded under T-038. Independent probes cover 17 target-environment cases, host/bare-metal expansion, local hosted-stub panics and a fresh isolated 117-byte image matching the baseline SHA. No new finding. This completes the two required security rounds for T-037, not maintainer review or Done promotion.
 
-**Amendment (2026-12-12, commit pending): declare the x2 return clobber.**
+**Amendment (2026-12-12, commit `52731bf`): declare the x2 return clobber.**
 
 - **Location / operation:** [T-038](../analysis/tasks/phase-b2/T-038-console-write-x2-clobber.md) changes the `console_write` length operand in [`tyrne-user`](../../userland/tyrne-user/src/lib.rs) to `inout("x2") buf.len() as u64 => _`. The BSP writes payload word 1 to the saved `x2` before the return trampoline reloads it. The compiler now accounts for every clobber in `x2..x7`; `x0` and `x1` retain their existing input and output roles.
 - **Invariants:** the buffer stays borrowed for reading only, and the existing SVC and register-preservation contract remains in effect. `task_exit` still passes its exit value through `x0` and has no return path. Both shims remain limited to bare-metal AArch64 under T-037 and have been exercised by the Phase B userspace smoke path since T-028.

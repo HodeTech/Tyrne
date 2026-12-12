@@ -286,9 +286,9 @@ impl Mmu for FakeMmu {
 
 // ── Failure-injecting decorator MMUs ──────────────────────────────────────────
 //
-// `FakeMmu`'s flat-HashMap design cannot reproduce two `MmuError` variants the
-// real `QemuVirtMmu` returns: `OutOfFrames` (mid-walk intermediate-table
-// allocation failure) and `BlockMapped` (walk hits a 2 MiB block descriptor).
+// `FakeMmu`'s flat-HashMap design cannot distinguish intermediate-table
+// allocation failure (`OutOfFrames`) or a block descriptor hit
+// (`AlreadyMapped` on map, `BlockMapped` on unmap or translate).
 // Kernel rollback logic (`load_image`, `cap_map`, `cap_unmap`) rides those
 // clauses, so the two decorators below let host tests drive both failure paths.
 // Each wraps a `FakeMmu`, reuses `FakeAddressSpace`, and delegates the success

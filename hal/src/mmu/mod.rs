@@ -507,10 +507,10 @@ pub trait Mmu: Send + Sync {
     ///
     /// On every `Err` return, the implementation **must** guarantee:
     ///
-    /// 1. **No mapping at `va`.** The translation walk for `va` returns
-    ///    the *same* result as it would have before the call (either
-    ///    unmapped or, for [`MmuError::AlreadyMapped`] /
-    ///    [`MmuError::BlockMapped`], the *pre-existing* mapping).
+    /// 1. **No mapping change at `va`.** The translation walk for `va`
+    ///    returns the same result as before the call. This includes an
+    ///    unmapped VA, an existing page mapping or a block descriptor.
+    ///    An occupied VA causes [`MmuError::AlreadyMapped`] from `map`.
     /// 2. **`pa` is not consumed.** The caller retains ownership of
     ///    `pa` and may safely return it to its [`FrameProvider`] or
     ///    install it at a different `va` without risk of double-use.
