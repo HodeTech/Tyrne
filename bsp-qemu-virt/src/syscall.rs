@@ -160,6 +160,9 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
         }
     };
 
+    #[cfg(feature = "perf-bench")]
+    let bench_is_bound;
+
     // SAFETY: build the dispatch context from the **running EL0 task's**
     // bindings, sourced from the scheduler (gate #3 / T-026), or the FAIL-CLOSED
     // default when the running-task syscall context is incomplete. `SCHED` /
@@ -180,7 +183,12 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
         let space = current_as
             .and_then(|handle| tyrne_kernel::mm::get_address_space(arena, handle))
             .map(tyrne_kernel::mm::AddressSpace::inner);
-        let caller = match select_task_bindings(current_table, current_window, space) {
+        let selected = select_task_bindings(current_table, current_window, space);
+        #[cfg(feature = "perf-bench")]
+        {
+            bench_is_bound = selected.is_some();
+        }
+        let caller = match selected {
             Some((table_ptr, window, space)) => {
                 SyscallCaller::bound(&mut *table_ptr, window, space)
             }
@@ -204,7 +212,7 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
     // bench EL0 task (handing off to the ctx/IPC benches). Feature-gated, so
     // production `syscall_entry` is byte-identical. See `perf_bench`.
     #[cfg(feature = "perf-bench")]
-    let effect = crate::perf_bench::el0_roundtrip_tick(effect);
+    let effect = crate::perf_bench::el0_roundtrip_tick(effect, bench_is_bound);
 
     match effect {
         SyscallEffect::Resume(r) => {

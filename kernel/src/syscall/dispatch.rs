@@ -652,24 +652,29 @@ mod tests {
 
     #[test]
     fn incomplete_binding_context_fails_closed_on_both_planes() {
-        // Exercise both planes using the real fail-closed constructor.
+        // A live table without a window is incomplete.
         let mut ep_arena = EndpointArena::default();
         let mut queues = IpcQueues::new();
-        let mut table = FailClosedTable::default();
+        let (mut task_table, task_cap) = table_with_console_cap();
+        let mut fallback = FailClosedTable::default();
         let console = FakeConsole::new();
         let (mmu, task_as) = empty_mmu_as();
+        let caller = match select_task_bindings(Some(&mut task_table), None, Some(&task_as)) {
+            Some((table, window, space)) => SyscallCaller::bound(table, window, space),
+            None => SyscallCaller::fail_closed(&mut fallback, &task_as),
+        };
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::fail_closed(&mut table, &task_as),
+            caller,
             console: &console,
             mmu: &mmu,
         };
 
-        let bogus = encode_cap_handle(Some(CapHandle::from_raw(0, 0)));
+        let cap_word = encode_cap_handle(Some(task_cap));
         for number in [SyscallNumber::Send, SyscallNumber::Recv] {
             assert_eq!(
-                dispatch(&mut ctx, call(number, [bogus, 0, 0, 0, 0, 0])),
+                dispatch(&mut ctx, call(number, [cap_word, 0, 0, 0, 0, 0])),
                 SyscallEffect::Resume(SyscallReturn::error(SyscallError::Ipc(
                     IpcError::StaleHandle
                 ))),
@@ -681,7 +686,10 @@ mod tests {
             // gate rejects before the window / translate is ever consulted).
             match dispatch(
                 &mut ctx,
-                call(SyscallNumber::ConsoleWrite, [bogus, 0x40_0000, 5, 0, 0, 0]),
+                call(
+                    SyscallNumber::ConsoleWrite,
+                    [cap_word, 0x40_0000, 5, 0, 0, 0],
+                ),
             ) {
                 SyscallEffect::Resume(r) => assert_eq!(
                     r.status,

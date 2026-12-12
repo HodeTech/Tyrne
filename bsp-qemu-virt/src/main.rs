@@ -306,20 +306,10 @@ static MMU: StaticCell<mmu::QemuVirtMmu> = StaticCell::new();
 static AS_ARENA: StaticCell<tyrne_kernel::mm::AddressSpaceArena<mmu::QemuVirtMmu>> =
     StaticCell::new();
 
-/// A BSP-local copy of the bootstrap [`QemuVirtAddressSpace`][mmu::QemuVirtAddressSpace]
-/// for [`syscall_entry`][crate::syscall::syscall_entry] to pass as the
-/// `SyscallContext`'s `task_as` (the translation regime gate #1's per-page
-/// `Mmu::translate` resolves user pointers through, [ADR-0038]). `QemuVirtAddressSpace`
-/// is `Copy` (it carries only the root `PhysFrame`), so this is a copy of the
-/// same root the kernel arena's bootstrap AS wraps — the kernel's
-/// `AddressSpace<M>::inner` is `pub(crate)`, so the BSP keeps its own handle
-/// rather than reach through the wrapper. **B5/dormant only:** the EL1 stub
-/// runs in this bootstrap AS, whose low-identity table maps no `USER` page —
-/// so a stub `console_write` of a kernel VA is correctly rejected by gate #1
-/// (the demonstration in [`syscall_boundary_smoke`]). B6 (gate #3 / T-026)
-/// sources the *running EL0 task's* AS from the scheduler instead.
+/// Bootstrap translation context supplied to the typed syscall fallback.
 ///
-/// [ADR-0038]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0038-mmu-translate-and-user-access.md
+/// The fallback has an empty user-access window. Only a complete running
+/// task's context supplies translations for a user-memory access.
 static BOOTSTRAP_AS: StaticCell<mmu::QemuVirtAddressSpace> = StaticCell::new();
 
 /// The bootstrap "AS authority" cap. Kernel-init's parent cap for any
@@ -1207,8 +1197,10 @@ extern "C" fn kernel_main_high() -> ! {
     // rights over the bootstrap AS; future per-AS caps land via
     // cap_create_address_space with narrowed rights.
     //
-    // SAFETY: BOOTSTRAP_AS_TABLE in `.bss`; write installs the
-    // default-constructed table. Audit: UNSAFE-2026-0010.
+    // SAFETY: Raw writes through UnsafeCell initialize both StaticCells
+    // before references to their contents can exist. Bootstrap is the
+    // only writer and has exclusive access before either task dispatch
+    // path starts. Audit: UNSAFE-2026-0010.
     unsafe {
         (*BOOTSTRAP_AS_TABLE.0.get()).write(CapabilityTable::new());
         // Both boot paths can enter syscall_entry. Publish the empty

@@ -148,7 +148,7 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 - **Reviewed by:** @cemililik.
 - **Status:** Active.
 
-  **Amendment (2026-12-12, commit `77b5799`): initialize the syscall fallback in shared boot (T-066).** The `FAILCLOSED_TABLE` write now takes place during shared high-half initialization before normal or benchmark dispatch. The wrapper contains one freshly initialized empty capability table. Exclusive boot ownership and write-once publication govern the access. UNSAFE-2026-0010 is the canonical static-cell coordinate for this write.
+  **Amendment (2026-12-12, commit `77b5799`): initialize the syscall fallback in shared boot (T-066).** The `FAILCLOSED_TABLE` write now takes place during shared high-half initialization before normal or benchmark dispatch. The wrapper contains one freshly initialized empty capability table. Exclusive boot ownership and write-once publication govern the access. Constructing an empty table per fallback would put a full table on the SVC stack. Shared static storage permits a short borrow and one initialization. UNSAFE-2026-0010 is the canonical static-cell coordinate for this write.
 
 ### UNSAFE-2026-0011 — `unsafe impl Sync for TaskStack`
 

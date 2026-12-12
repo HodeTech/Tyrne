@@ -519,10 +519,12 @@ fn partner_recv(cpu: &QemuVirtCpu) {
 /// [`SyscallEffect::Terminate`] — which ends the EL0 bench (`task_exit_current`)
 /// and hands off to the driver/partner ctx+IPC benches. Otherwise returns
 /// `effect` unchanged (the rejected `svc`'s `Resume`), so the EL0 task loops.
+/// The first entry checks that the BSP selected the task's binding, before
+/// the warm-up ends and timed samples start.
 ///
 /// `Relaxed` atomics: single-core and `syscall_entry` runs with IRQs masked, so
 /// entries are strictly serial — there is no concurrent access to order.
-pub fn el0_roundtrip_tick(effect: SyscallEffect) -> SyscallEffect {
+pub fn el0_roundtrip_tick(effect: SyscallEffect, is_bound: bool) -> SyscallEffect {
     // SAFETY: `CPU` / `CONSOLE` are initialised before `start()`; single-core
     // cooperative, IRQs masked in the SVC handler. Audit: UNSAFE-2026-0010.
     let cpu = unsafe { (*crate::CPU.0.get()).assume_init_ref() };
@@ -533,7 +535,11 @@ pub fn el0_roundtrip_tick(effect: SyscallEffect) -> SyscallEffect {
     // n == 0: first entry — no previous timestamp, so no delta yet.
     // 1..=EL0_WARMUP: warm-up deltas (skipped).
     // EL0_WARMUP+1 ..= EL0_WARMUP+N: the N timed deltas.
-    if n == 0 || n <= EL0_WARMUP {
+    if n <= EL0_WARMUP {
+        assert!(
+            n != 0 || is_bound,
+            "perf-bench: the initial EL0 entry must select the benchmark task's complete binding"
+        );
         return effect;
     }
     EL0_ACCUM_NS.fetch_add(now.saturating_sub(prev), Ordering::Relaxed);
