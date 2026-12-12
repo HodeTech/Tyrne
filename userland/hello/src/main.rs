@@ -50,8 +50,9 @@ pub extern "C" fn _start() -> ! {
 }
 
 /// Panic handler (required for `#![no_std]`). Unwinding is disabled
-/// (`panic=abort` for the bare-metal target), so this just exits the task with
-/// a distinct non-zero code rather than attempting to unwind.
+/// (`panic=abort` on bare metal). The handler requests exit with code 101.
+/// Normal execution requests code 0. The kernel currently ignores both
+/// codes and does not expose exit status to userspace.
 #[cfg(all(target_arch = "aarch64", target_os = "none"))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
