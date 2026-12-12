@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -23,7 +23,7 @@ The phase item asks for the discriminant to land as a prerequisite for, or toget
 
 ## Acceptance criteria
 
-- [ ] Decision recorded, per Open decisions below: the representation of the discriminant, what `flush` compares it against, and the failure mode. The record is an append-only ADR-0009 revision-note rider (or a new ADR if the public `Mmu` shape changes beyond the token) and it is Accepted before the code lands.
+- [x] Decision recorded, per Open decisions below: the representation of the discriminant, what `flush` compares it against, and the failure mode. The record is an append-only ADR-0009 revision-note rider (or a new ADR if the public `Mmu` shape changes beyond the token) and it is Accepted before the code lands.
 - [ ] `MapperFlush` carries the discriminant, and every token minter is updated: `QemuVirtMmu::map`/`unmap` (`bsp-qemu-virt/src/mmu.rs:296,323`), the `test-hal` fakes (`FakeMmu`, `OutOfFramesMmu` and `BlockMappedMmu`, `test-hal/src/mmu.rs:178,358,512`), and the test `FailingMapMmu` in `kernel/src/obj/task_loader.rs` (`:2115,2148,2165`).
 - [ ] A token can only be flushed against the address space it was minted for: with a compile-time brand a mismatch is a type error; with a stored identity `MapperFlush::flush` rejects a mismatched token using the chosen failure mode. The kernel's `cap_map` and `cap_unmap` flush sites (`kernel/src/mm/address_space.rs:744,788`) keep working unchanged in behaviour for matching tokens.
 - [ ] Tests follow the chosen representation. **Compile-time brand:** a `compile_fail` doctest (or equivalent) shows that flushing a token minted for address space A against address space B does not compile. **Stored identity (a token can reach a flush for another address space):** a `test-hal` test shows the mismatched flush is rejected with the chosen failure mode and invalidates nothing. In both cases a test shows a matching flush still invalidates; the existing token tests (`test-hal/src/mmu.rs:868-905`) are updated; a kernel address-space test exercises two distinct address spaces through `cap_map` (extending `cap_map_installs_mapping_and_flushes_tlb`, `address_space.rs:1161`).
@@ -69,3 +69,4 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
+| 2026-12-12 | Delegated design decision | Accepted ADR-0009 rider records root identity, recoverable mismatch and local full invalidation for a committed mutation. |
