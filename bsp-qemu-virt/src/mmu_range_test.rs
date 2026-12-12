@@ -64,6 +64,8 @@ pub(crate) fn run(pmm: &mut BspPmm, console: &dyn Console) {
             PhysFrame::from_aligned(PhysAddr(IPS_END - PAGE_SIZE)).expect("aligned final IPS page");
         let flags = MappingFlags::WRITE;
 
+        check_frozen(&mmu, &mut space, data, &mut frames);
+
         // The final representable PA is a descriptor witness only. This root
         // is never activated and no leaf address is dereferenced.
         for (va, frame) in [(low, data), (last, last_pa)] {
@@ -135,4 +137,46 @@ pub(crate) fn run(pmm: &mut BspPmm, console: &dyn Console) {
     }
     assert_eq!(frames.pmm.stats(), before);
     console.write_bytes(b"tyrne: MMU address range regression passed\n");
+}
+
+#[allow(clippy::expect_used, reason = "linker invariant in the EL1 fixture")]
+fn check_frozen(
+    mmu: &QemuVirtMmu,
+    space: &mut crate::mmu::QemuVirtAddressSpace,
+    data: PhysFrame,
+    frames: &mut ScratchFrames<'_>,
+) {
+    // ADR-0050. Reject through copies of *both* physical roots.
+    // A cold branch would allocate, a shared branch would reach L2.
+    unsafe extern "C" {
+        static __boot_pt_l0_hh: u8;
+    }
+    let unused = VirtAddr(1 << 39);
+    let flags = MappingFlags::WRITE;
+    let requests = frames.requests;
+    for root_va in [
+        core::ptr::addr_of!(crate::__boot_pt_l0) as usize,
+        core::ptr::addr_of!(__boot_pt_l0_hh) as usize,
+    ] {
+        let frame = PhysFrame::from_aligned(tyrne_hal::kernel_va_to_phys(VirtAddr(root_va)))
+            .expect("aligned bootstrap root");
+        // SAFETY: Both linker-reserved roots were populated by bootstrap
+        // and remain live. Only this constructor preserves the populated
+        // descriptors. Audit: UNSAFE-2026-0034.
+        let frozen = unsafe { crate::mmu::QemuVirtAddressSpace::from_existing_root(frame) };
+        let mut copy = frozen;
+        assert_eq!(
+            mmu.map(&mut copy, unused, data, flags, frames).err(),
+            Some(MmuError::ProtectedTable)
+        );
+        assert_eq!(
+            mmu.unmap(&mut copy, VirtAddr(0x4000_0000)).err(),
+            Some(MmuError::ProtectedTable)
+        );
+        assert_eq!(
+            mmu.map(space, unused, frame, flags, frames).err(),
+            Some(MmuError::ProtectedTable)
+        );
+    }
+    assert_eq!(frames.requests, requests);
 }

@@ -199,26 +199,8 @@ impl PanicClass {
     reason = "deliberate fatal abort after EOI for an unhandled IRQ; not a recoverable syscall error"
 )]
 pub unsafe extern "C" fn irq_entry(_frame: *mut TrapFrame) {
-    // SAFETY: producing a stable `&QemuVirtGic` from the static
-    // `MaybeUninit<QemuVirtGic>` in `GIC` requires `unsafe` because Rust
-    // cannot statically prove the cell is initialised in IRQ context.
-    // Invariants relied on: (a) `kernel_entry` writes the
-    // `MaybeUninit` cell *before* unmasking `DAIF.I`, so an IRQ cannot
-    // arrive while it is uninit; (b) `GIC` is never moved or
-    // reinitialised after that point — the `StaticCell` wrapper in
-    // `main.rs` is set-once; (c) no kernel path takes a `&mut
-    // QemuVirtGic` aliasing this `&` for the lifetime of the ISR, so
-    // `assume_init_ref` produces a reference that is valid and
-    // exclusive-of-`&mut` for the duration of `irq_entry`. Rejected
-    // alternatives: a `Mutex<QemuVirtGic>` would block the ISR on a
-    // contention path that v1 cannot tolerate (single-CPU, IRQ taken
-    // with `DAIF.I` masked, no sleep primitive); a `RefCell` is
-    // `!Sync` and unusable from a static; an `Option<QemuVirtGic>`
-    // wrapped in a `OnceCell`-style guard would still need `unsafe`
-    // for the static-mut access pattern Tyrne uses (heap-free, no
-    // global allocator), giving identical safety surface for more
-    // boilerplate. Audit: UNSAFE-2026-0020.
-    let gic: &QemuVirtGic = unsafe { (*GIC.0.get()).assume_init_ref() };
+    // C1 admits only the primary here, after one-shot GIC initialization.
+    let gic: &QemuVirtGic = GIC.get();
 
     // Acknowledge the top-pending IRQ. The GIC marks it active and
     // returns its ID; spurious returns yield `None`.

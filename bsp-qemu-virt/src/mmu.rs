@@ -57,6 +57,18 @@ const DESC_VALID_BIT: u64 = 1 << 0;
 const DESC_TABLE_OR_PAGE_BIT: u64 = 1 << 1;
 const DESC_AF_BIT: u64 = 1 << 10;
 
+// Both roots reference the same L2 frames. Identity follows the backing
+// even when an address-space handle is copied. Fresh trees have only
+// zeroed, exclusive PMM children outside this reserved extent.
+fn bootstrap_table(frame: PhysFrame) -> bool {
+    let start = tyrne_hal::kernel_va_to_phys(VirtAddr(
+        core::ptr::addr_of!(crate::__boot_pt_start) as usize
+    ));
+    let end =
+        tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(crate::__boot_pt_end) as usize));
+    (start..end).contains(&frame.addr())
+}
+
 /// Address-space representation for [`QemuVirtMmu`].
 ///
 /// Carries the L0 frame used by [`Mmu::activate`] for `TTBR0_EL1`.
@@ -97,14 +109,11 @@ impl QemuVirtAddressSpace {
     /// its boot-created low identity mappings. The wrapper stores its
     /// `PhysFrame` for later address-space operations and can wrap it
     /// while it is uninstalled.
-    /// Subsequent operations on the resulting
-    /// `QemuVirtAddressSpace` (e.g., [`Mmu::map`] / [`Mmu::unmap`])
-    /// perform `volatile` reads + writes through this root's descriptor
-    /// chain; passing an arbitrary `PhysFrame` would dereference
-    /// garbage bytes as descriptors and produce undefined behaviour at
-    /// the page-table walker level. Keep every reached table page live
-    /// and kernel-owned in the QEMU RAM direct map. Leaves use the
-    /// supported v1 address widths and attributes.
+    /// The caller must supply one of the two linker-reserved bootstrap
+    /// roots. The populated descriptor chain and shared L2s remain live,
+    /// immutable and direct-mapped for the boot lifetime. A translation
+    /// reads descriptors through raw pointers, so arbitrary frames cannot
+    /// be wrapped safely. Map and unmap reject both physical trees.
     ///
     /// This contract is **distinct** from [`Mmu::create_address_space`]'s:
     /// `create_address_space` requires a zero-filled root from the
@@ -266,6 +275,10 @@ unsafe impl Mmu for QemuVirtMmu {
             return Err(MmuError::InvalidFlags);
         }
 
+        if bootstrap_table(as_.root) || bootstrap_table(pa) {
+            return Err(MmuError::ProtectedTable);
+        }
+
         // Walk L0 → L1 → L2, allocating intermediate tables when needed,
         // then write the L3 page descriptor for the (va, pa, flags)
         // tuple.
@@ -302,6 +315,9 @@ unsafe impl Mmu for QemuVirtMmu {
         }
         if !ttbr0_contains(va) {
             return Err(MmuError::AddressOutOfRange);
+        }
+        if bootstrap_table(as_.root) {
+            return Err(MmuError::ProtectedTable);
         }
         // SAFETY: same argument as `map`, but on the unmap path: walk
         // to the L3 leaf, capture the frame the descriptor pointed at,

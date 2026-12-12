@@ -111,23 +111,40 @@ pub trait Cpu: Send + Sync {
 /// // critical section: interrupts are masked here
 /// // `_g` drops at end of scope; interrupts restored to previous state
 /// ```
-pub struct IrqGuard<'a, C: Cpu> {
+///
+/// The guard must end before a context switch. It can neither move to
+/// another thread nor be shared across threads.
+///
+/// ```compile_fail
+/// fn require_send<T: Send>() {}
+/// require_send::<tyrne_hal::IrqGuard<'static, dyn tyrne_hal::Cpu>>();
+/// ```
+/// ```compile_fail
+/// fn require_sync<T: Sync>() {}
+/// require_sync::<tyrne_hal::IrqGuard<'static, dyn tyrne_hal::Cpu>>();
+/// ```
+pub struct IrqGuard<'a, C: Cpu + ?Sized> {
     cpu: &'a C,
     prev: IrqState,
+    local: core::marker::PhantomData<*mut ()>,
 }
 
-impl<'a, C: Cpu> IrqGuard<'a, C> {
+impl<'a, C: Cpu + ?Sized> IrqGuard<'a, C> {
     /// Enter a critical section by masking interrupts on the current core.
     ///
     /// The interrupt state at the moment of construction is remembered and
     /// restored when the returned guard is dropped.
     pub fn new(cpu: &'a C) -> Self {
         let prev = cpu.disable_irqs();
-        Self { cpu, prev }
+        Self {
+            cpu,
+            prev,
+            local: core::marker::PhantomData,
+        }
     }
 }
 
-impl<C: Cpu> Drop for IrqGuard<'_, C> {
+impl<C: Cpu + ?Sized> Drop for IrqGuard<'_, C> {
     fn drop(&mut self) {
         self.cpu.restore_irq_state(self.prev);
     }

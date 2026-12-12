@@ -47,8 +47,10 @@
 use core::arch::global_asm;
 use core::cell::UnsafeCell;
 use core::fmt::Write;
-use core::mem::MaybeUninit;
+mod primary;
 use core::panic::PanicInfo;
+use primary::{Owned, Primary};
+use tyrne_kernel::sync::IrqLock;
 
 use tyrne_hal::mmu::vmsav8::TCR_EL1_EPD0_BIT;
 use tyrne_hal::{Console, Cpu, FmtWriter, Timer};
@@ -146,68 +148,6 @@ const _: () = assert!(
     "BSP and kernel debug-console features must match; use the BSP debug-console feature"
 );
 
-// ─── StaticCell ───────────────────────────────────────────────────────────────
-//
-// Task entry functions are `fn() -> !` — they cannot capture environment.
-// The scheduler, CPU, console, and IPC infrastructure are stored as immutable
-// statics wrapping `UnsafeCell<MaybeUninit<T>>` so all tasks can reach them
-// without `static mut`. All accesses remain `unsafe`; safety is ensured by the
-// single-core, cooperative execution model (no two tasks run simultaneously).
-
-/// `Sync` wrapper around `UnsafeCell<MaybeUninit<T>>` for write-once globals.
-///
-/// Written exactly once from `kernel_entry` (before `start()` is called).
-/// Tasks then access the value through `assume_init_ref` / `assume_init_mut`.
-/// All accesses are `unsafe`; this type only satisfies the `Sync` bound that
-/// `static` requires.
-struct StaticCell<T>(UnsafeCell<MaybeUninit<T>>);
-
-// SAFETY: Tyrne v1 is single-core and cooperative; no two tasks ever run
-// simultaneously, so there are no data races on `StaticCell` contents.
-// Rejected alternatives: `Mutex` / `RwLock` require a runtime (heap, OS) or
-// a spin implementation that itself relies on `unsafe` and adds overhead
-// inappropriate for a bare-metal `static`. `OnceCell` / `LazyCell` from
-// `core` are not available in `no_std` without an allocator in A5/A6.
-// Audit: UNSAFE-2026-0010.
-unsafe impl<T> Sync for StaticCell<T> {}
-
-impl<T> StaticCell<T> {
-    const fn new() -> Self {
-        Self(UnsafeCell::new(MaybeUninit::uninit()))
-    }
-
-    /// Return a raw `*mut T` pointer to the cell's storage without
-    /// materialising a `&mut` to the underlying `MaybeUninit<T>`.
-    ///
-    /// Used by the raw-pointer scheduler bridge per [ADR-0021]: the BSP
-    /// hands `*mut T` to the kernel's `ipc_send_and_yield` /
-    /// `ipc_recv_and_yield` / `yield_now` entry points so that no `&mut`
-    /// reference to any shared kernel state is alive across
-    /// `cpu.context_switch`.
-    ///
-    /// The implementation is a plain pointer cast (`UnsafeCell::get()`
-    /// returns `*mut MaybeUninit<T>`, then `cast::<T>` is a zero-cost
-    /// reinterpretation permitted because `MaybeUninit<T>` shares `T`'s
-    /// layout), so no borrow of any kind is produced here.
-    ///
-    /// # Safety
-    ///
-    /// The caller must ensure the cell has been initialised via a prior
-    /// `(*cell.0.get()).write(...)` before dereferencing the returned pointer,
-    /// and must not use the pointer to create a `&mut T` that outlives a
-    /// cooperative context switch (ADR-0021). Audit: UNSAFE-2026-0013.
-    ///
-    /// [ADR-0021]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0021-raw-pointer-scheduler-ipc-bridge.md
-    #[inline]
-    #[allow(
-        clippy::mut_from_ref,
-        reason = "returns a raw pointer, not a reference; aliasing discipline documented in ADR-0021"
-    )]
-    const fn as_mut_ptr(&self) -> *mut T {
-        self.0.get().cast::<T>()
-    }
-}
-
 // ─── Task-stack storage ───────────────────────────────────────────────────────
 
 /// Aligned storage for one task's call stack.
@@ -218,8 +158,8 @@ impl<T> StaticCell<T> {
 #[repr(C, align(16))]
 struct TaskStack(UnsafeCell<[u8; 4096]>);
 
-// SAFETY: single-core cooperative kernel; only one task touches each stack at
-// a time, and no task can interrupt another (cooperative scheduling).
+// SAFETY: Only CPU 0 registers these disjoint stacks, once per task.
+// Secondary entry cannot name a task stack or resume a primary context.
 // Rejected alternatives: wrapping in `Mutex` would add lock overhead and
 // require a runtime or spin implementation. Making the static `mut` would
 // expose the interior to safe code via `static mut` aliasing, which is
@@ -239,6 +179,7 @@ impl TaskStack {
     ///
     /// The caller must ensure this `TaskStack` outlives every task that uses it.
     unsafe fn top(&self) -> *mut u8 {
+        primary::require_primary();
         // SAFETY: UnsafeCell deref is sound under the caller's
         // outlives-task contract (see `# Safety`) and single-core
         // cooperative scheduling; `add(4096)` is a one-past-end
@@ -271,57 +212,49 @@ static USER_TASK_STACK: TaskStack = TaskStack::new();
 // ─── Global kernel state ──────────────────────────────────────────────────────
 
 /// The cooperative scheduler, concrete over the QEMU BSP CPU type.
-static SCHED: StaticCell<Scheduler<QemuVirtCpu>> = StaticCell::new();
+static SCHED: Owned<Scheduler<QemuVirtCpu>> = Owned::new();
 
 /// The CPU handle — needed by `yield_now` and IPC bridge to mask IRQs.
-static CPU: StaticCell<QemuVirtCpu> = StaticCell::new();
+static CPU: Primary<QemuVirtCpu> = Primary::new();
 
 /// The GIC v2 controller handle. Constructed once in `kernel_entry`
 /// and accessed via `&` from `irq_entry` (the asm-trampoline-side
 /// dispatcher in `src/exceptions.rs`). Pre-T-012 v1 had no IRQ source;
 /// T-012 lights this up alongside the vector-table install.
-static GIC: StaticCell<QemuVirtGic> = StaticCell::new();
+static GIC: Primary<QemuVirtGic> = Primary::new();
 
 /// The PL011 console — used by task functions for diagnostic output.
-static CONSOLE: StaticCell<Pl011Uart> = StaticCell::new();
+static CONSOLE: Primary<Pl011Uart> = Primary::new();
 
 /// Boot-time `now_ns()` snapshot, written once by `kernel_main_high` after the
 /// CPU is constructed and read by `task_a` to compute the boot-to-end
 /// elapsed time. T-009 measurement scaffold; replaced by a richer
 /// instrumentation surface when the first hypothesis-driven performance
 /// review is conducted.
-static BOOT_NS: StaticCell<u64> = StaticCell::new();
+static BOOT_NS: Primary<u64> = Primary::new();
 
-/// Physical Memory Manager (T-017 / ADR-0035). Constructed once in
-/// `kernel_entry` immediately after `mmu_bootstrap()` returns, before
-/// GIC init, so any post-bootstrap `Mmu::map` caller can pull frames
-/// for intermediate page tables. v1's cooperative IPC demo never
-/// calls `alloc_frame`, but the PMM is published so future B3+ work
-/// (`AddressSpace` bring-up — ADR-0028 placeholder + T-018) can layer
-/// on top without further BSP-side change. The static is sized
-/// 4 KiB bitmap + 8 reserved-range slots + cached counters ≈ 4.1 KiB
-/// of `.bss` per ADR-0035 §Consequences §Bounded metadata.
-static PMM: StaticCell<BspPmm> = StaticCell::new();
+/// Complete allocation and loader transactions use one lock after
+/// publication. Pre-publication fixtures have exclusive stack ownership.
+static PMM: Primary<IrqLock<BspPmm>> = Primary::new();
 
 // ─── AddressSpace infrastructure (T-018 / ADR-0028) ──────────────────────────
 
 /// The `QemuVirtMmu` instance the activation hook + future cap-gated
 /// `Mmu::map`/`unmap` paths invoke. `QemuVirtMmu` is zero-sized today
-/// (`QemuVirtMmu::new()` is `const`); storing it in a `StaticCell`
+/// (`QemuVirtMmu::new()` is `const`); storing it in a `primary slot`
 /// here gives the activation closure a stable address it can reach
-/// from inside the scheduler's `IrqGuard` scope.
-static MMU: StaticCell<mmu::QemuVirtMmu> = StaticCell::new();
+/// from inside the scheduler's masked window.
+static MMU: Primary<mmu::QemuVirtMmu> = Primary::new();
 
 /// The address-space arena. v1 capacity `ADDRESS_SPACE_ARENA_CAPACITY`
 /// (= 8) — bootstrap AS + headroom for future B5+ userspace ASes.
-static AS_ARENA: StaticCell<tyrne_kernel::mm::AddressSpaceArena<mmu::QemuVirtMmu>> =
-    StaticCell::new();
+static AS_ARENA: Owned<tyrne_kernel::mm::AddressSpaceArena<mmu::QemuVirtMmu>> = Owned::new();
 
 /// Bootstrap translation context supplied to the typed syscall fallback.
 ///
 /// The fallback has an empty user-access window. Only a complete running
 /// task's context supplies translations for a user-memory access.
-static BOOTSTRAP_AS: StaticCell<mmu::QemuVirtAddressSpace> = StaticCell::new();
+static BOOTSTRAP_AS: Primary<mmu::QemuVirtAddressSpace> = Primary::new();
 
 /// The bootstrap "AS authority" cap. Kernel-init's parent cap for any
 /// `cap_create_address_space` invocation that wants to mint a new AS.
@@ -336,14 +269,14 @@ static BOOTSTRAP_AS: StaticCell<mmu::QemuVirtAddressSpace> = StaticCell::new();
 /// `#[allow(dead_code)]` covering the "v1 demo creates no second AS"
 /// state was removed when T-019 turned the cap into the live parent
 /// authority for the loader's mint.
-static BOOTSTRAP_AS_CAP: StaticCell<CapHandle> = StaticCell::new();
+static BOOTSTRAP_AS_CAP: Primary<CapHandle> = Primary::new();
 
 /// Kernel-init's capability table. Mirrors `TABLE_A`/`TABLE_B`'s
 /// pattern but for the kernel-init context — holds the bootstrap AS
 /// authority cap and (post-T-019) the loaded-image AS cap minted by
 /// `task_loader::load_image`. B5+ will grow this with the kernel-init's
 /// untyped / memory-region authority caps.
-static BOOTSTRAP_AS_TABLE: StaticCell<CapabilityTable> = StaticCell::new();
+static BOOTSTRAP_AS_TABLE: Owned<CapabilityTable> = Owned::new();
 
 // ─── Userland image (ADR-0029 format / ADR-0039 build pipeline) ───────────────
 
@@ -396,48 +329,38 @@ const USERSPACE_STACK_PAGES: usize = 1;
 /// `task_address_space_handles` array stores only handles minted
 /// through the AS arena, so a stale hit indicates a use-after-free
 /// in scheduler state that no recovery here can fix; logging /
-/// panic would compound the failure inside an `IrqGuard` scope.
+/// panic would compound the failure during masked activation.
 ///
 /// In v1 every task runs on the bootstrap AS, so the scheduler's
 /// `address_space_activation_target` helper short-circuits before
 /// ever invoking this function. The wiring is in place so future
 /// B5+ multi-AS userspace tasks slot in additively.
 fn activate_address_space(handle: tyrne_kernel::mm::AddressSpaceHandle) {
-    // SAFETY: `AS_ARENA` and `MMU` are written exactly once in
-    // `kernel_entry` before `start()` is called; the activation hook
-    // runs inside the scheduler's `IrqGuard` scope (after the
-    // `&mut Scheduler<C>` borrow drops) so no peer can race. The
-    // shared `&` reborrows below do not alias any live `&mut`. Audit:
-    // UNSAFE-2026-0010 (StaticCell pattern) + UNSAFE-2026-0014
-    // (momentary `&` across cooperative switches).
-    unsafe {
-        let arena = (*AS_ARENA.0.get()).assume_init_ref();
-        let mmu = (*MMU.0.get()).assume_init_ref();
-        tyrne_kernel::mm::activate_address_space_handle(arena, handle, mmu);
-    }
+    let arena = AS_ARENA.borrow();
+    tyrne_kernel::mm::activate_address_space_handle(&arena, handle, MMU.get());
 }
 
 // ─── IPC infrastructure ───────────────────────────────────────────────────────
 
 /// Endpoint arena — the kernel-object pool backing the IPC demo endpoint.
-static EP_ARENA: StaticCell<EndpointArena> = StaticCell::new();
+static EP_ARENA: Owned<EndpointArena> = Owned::new();
 
 /// IPC queue state for all endpoint slots.
-static IPC_QUEUES: StaticCell<IpcQueues> = StaticCell::new();
+static IPC_QUEUES: Owned<IpcQueues> = Owned::new();
 
 /// Task A's capability table — contains Task A's cap on the demo endpoint.
-static TABLE_A: StaticCell<CapabilityTable> = StaticCell::new();
+static TABLE_A: Owned<CapabilityTable> = Owned::new();
 
 /// Task B's capability table — contains Task B's cap on the demo endpoint.
-static TABLE_B: StaticCell<CapabilityTable> = StaticCell::new();
+static TABLE_B: Owned<CapabilityTable> = Owned::new();
 
 /// Task A's endpoint capability handle (index into `TABLE_A`).
 #[cfg(not(feature = "perf-bench"))]
-static EP_CAP_A: StaticCell<CapHandle> = StaticCell::new();
+static EP_CAP_A: Primary<CapHandle> = Primary::new();
 
 /// Task B's endpoint capability handle (index into `TABLE_B`).
 #[cfg(not(feature = "perf-bench"))]
-static EP_CAP_B: StaticCell<CapHandle> = StaticCell::new();
+static EP_CAP_B: Primary<CapHandle> = Primary::new();
 
 // ─── Syscall-boundary fail-closed fallback table (T-026 / gate #3) ────────────
 
@@ -452,7 +375,7 @@ static EP_CAP_B: StaticCell<CapHandle> = StaticCell::new();
 /// by `syscall_entry`. Distinct from `TABLE_A` / `TABLE_B` (the IPC-demo tables).
 ///
 /// [ADR-0014]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0014-capability-representation.md
-static FAILCLOSED_TABLE: StaticCell<tyrne_kernel::syscall::FailClosedTable> = StaticCell::new();
+static FAILCLOSED_TABLE: Owned<tyrne_kernel::syscall::FailClosedTable> = Owned::new();
 
 /// The first EL0 userspace task's own capability table (T-028). An enabled
 /// `debug-console` feature seeds the hello capability at slot 0, generation 0.
@@ -462,7 +385,7 @@ static FAILCLOSED_TABLE: StaticCell<tyrne_kernel::syscall::FailClosedTable> = St
 /// kernel-side `BOOTSTRAP_AS_TABLE` (which holds the AS + Task management caps).
 /// Under `perf-bench` (T-029 Phase 2) it is the EL0 bench task's table, seeded
 /// **empty** — the bench's rejected no-op `svc` touches no capability.
-static USER_TASK_TABLE: StaticCell<CapabilityTable> = StaticCell::new();
+static USER_TASK_TABLE: Owned<CapabilityTable> = Owned::new();
 
 /// Task kernel-object arena — global per [ADR-0016]. Although the v1 demo
 /// never reads this arena after `create_task` has returned the two
@@ -472,7 +395,7 @@ static USER_TASK_TABLE: StaticCell<CapabilityTable> = StaticCell::new();
 /// when task destruction / status-query APIs arrive in later Phase B work.
 ///
 /// [ADR-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
-static TASK_ARENA: StaticCell<TaskArena> = StaticCell::new();
+static TASK_ARENA: Owned<TaskArena> = Owned::new();
 
 // ─── Idle task ────────────────────────────────────────────────────────────────
 
@@ -511,9 +434,9 @@ static TASK_ARENA: StaticCell<TaskArena> = StaticCell::new();
 )]
 fn idle_entry() -> ! {
     // SAFETY: CPU is fully initialised in `kernel_entry` before `start()`;
-    // single-core cooperative scheduling prevents concurrent access.
+    // the handle is immutable after publication.
     // Audit: UNSAFE-2026-0010.
-    let cpu = unsafe { (*CPU.0.get()).assume_init_ref() };
+    let cpu = CPU.get();
     loop {
         // T-012 step 5: idle waits for an interrupt instead of busy-
         // spinning. `wait_for_interrupt` issues a `WFI` instruction
@@ -530,8 +453,8 @@ fn idle_entry() -> ! {
         // keeps at least one of them Ready at every step, so this
         // `WFI` remains structurally unreachable in the demo path.
         cpu.wait_for_interrupt();
-        // SAFETY: per ADR-0021 — `SCHED.as_mut_ptr()` is a pure pointer
-        // cast (UNSAFE-2026-0013); idle's stack frame holds no `&mut` to
+        // SAFETY: per ADR-0021 — `SCHED.as_mut_ptr()` uses stable storage
+        // (UNSAFE-2026-0013); idle's stack frame holds no `&mut` to
         // any shared state across the cooperative switch. `yield_now`
         // can only return `Err(NoCurrentTask)`, which is impossible once
         // the scheduler has started. Audit: UNSAFE-2026-0014.
@@ -558,9 +481,9 @@ fn idle_entry() -> ! {
 )]
 fn task_b() -> ! {
     // SAFETY: CONSOLE is fully initialised in `kernel_entry` before `start()`;
-    // single-core cooperative scheduling prevents concurrent access.
+    // the handle is immutable after publication.
     // Audit: UNSAFE-2026-0010.
-    let console = unsafe { (*CONSOLE.0.get()).assume_init_ref() };
+    let console = CONSOLE.get();
     let mut w = FmtWriter(console);
     let _ = writeln!(w, "tyrne: task B \u{2014} waiting for IPC");
 
@@ -568,8 +491,7 @@ fn task_b() -> ! {
     // yields to Task A. Resumes when Task A delivers a message.
     //
     // SAFETY: per ADR-0021 — every `*mut` here is produced by
-    // `StaticCell::as_mut_ptr()`, which is a pure pointer cast and never
-    // materialises a `&mut`. `ipc_recv_and_yield` itself takes raw pointers
+    // `Owned::as_mut_ptr()`, which is a checked pointer to stable storage. `ipc_recv_and_yield` itself takes raw pointers
     // and only creates momentary `&mut`s strictly outside its
     // `cpu.context_switch` window (per the scheduler module's shared safety
     // contract). The four statics (`SCHED`, `EP_ARENA`, `IPC_QUEUES`,
@@ -580,11 +502,11 @@ fn task_b() -> ! {
     let recv_outcome = unsafe {
         ipc_recv_and_yield(
             SCHED.as_mut_ptr(),
-            (*CPU.0.get()).assume_init_ref(),
+            CPU.get(),
             EP_ARENA.as_mut_ptr(),
             IPC_QUEUES.as_mut_ptr(),
             TABLE_B.as_mut_ptr(),
-            *(*EP_CAP_B.0.get()).assume_init_ref(),
+            *EP_CAP_B.get(),
             activate_address_space,
         )
         .expect("task B: ipc_recv failed")
@@ -594,8 +516,8 @@ fn task_b() -> ! {
         panic!("task B: expected Received outcome from ipc_recv_and_yield")
     };
 
-    // SAFETY: CONSOLE initialised in kernel_entry; single-core cooperative. Audit: UNSAFE-2026-0010.
-    let console = unsafe { (*CONSOLE.0.get()).assume_init_ref() };
+    // SAFETY: CONSOLE initialised in kernel_entry; primary-only cooperative. Audit: UNSAFE-2026-0010.
+    let console = CONSOLE.get();
     let mut w = FmtWriter(console);
     let _ = writeln!(
         w,
@@ -617,11 +539,11 @@ fn task_b() -> ! {
     unsafe {
         ipc_send_and_yield(
             SCHED.as_mut_ptr(),
-            (*CPU.0.get()).assume_init_ref(),
+            CPU.get(),
             EP_ARENA.as_mut_ptr(),
             IPC_QUEUES.as_mut_ptr(),
             TABLE_B.as_mut_ptr(),
-            *(*EP_CAP_B.0.get()).assume_init_ref(),
+            *EP_CAP_B.get(),
             reply,
             None,
             activate_address_space,
@@ -633,12 +555,8 @@ fn task_b() -> ! {
         // run (cooperative scheduling; B never blocks again after the send).
         // `yield_now` only errors with `NoCurrentTask`, which cannot happen
         // once the scheduler has started.
-        yield_now(
-            SCHED.as_mut_ptr(),
-            (*CPU.0.get()).assume_init_ref(),
-            activate_address_space,
-        )
-        .expect("task B: yield_now after reply failed");
+        yield_now(SCHED.as_mut_ptr(), CPU.get(), activate_address_space)
+            .expect("task B: yield_now after reply failed");
     }
 
     // Unreachable in the v1 single-round demo — see the task_b doc comment.
@@ -663,9 +581,9 @@ fn task_b() -> ! {
     reason = "trusted one-round IPC demo aborts on violated static capability/scheduler setup or protocol invariants"
 )]
 fn task_a() -> ! {
-    // SAFETY: CONSOLE initialised in kernel_entry; single-core cooperative.
+    // SAFETY: CONSOLE initialised in kernel_entry; primary-only cooperative.
     // Audit: UNSAFE-2026-0010.
-    let console = unsafe { (*CONSOLE.0.get()).assume_init_ref() };
+    let console = CONSOLE.get();
     console.write_bytes(b"tyrne: task A -- sending IPC\n");
 
     let msg = Message {
@@ -683,11 +601,11 @@ fn task_a() -> ! {
     unsafe {
         ipc_send_and_yield(
             SCHED.as_mut_ptr(),
-            (*CPU.0.get()).assume_init_ref(),
+            CPU.get(),
             EP_ARENA.as_mut_ptr(),
             IPC_QUEUES.as_mut_ptr(),
             TABLE_A.as_mut_ptr(),
-            *(*EP_CAP_A.0.get()).assume_init_ref(),
+            *EP_CAP_A.get(),
             msg,
             None,
             activate_address_space,
@@ -704,11 +622,11 @@ fn task_a() -> ! {
     let reply_outcome = unsafe {
         ipc_recv_and_yield(
             SCHED.as_mut_ptr(),
-            (*CPU.0.get()).assume_init_ref(),
+            CPU.get(),
             EP_ARENA.as_mut_ptr(),
             IPC_QUEUES.as_mut_ptr(),
             TABLE_A.as_mut_ptr(),
-            *(*EP_CAP_A.0.get()).assume_init_ref(),
+            *EP_CAP_A.get(),
             activate_address_space,
         )
         .expect("task A: ipc_recv (reply) failed")
@@ -718,8 +636,8 @@ fn task_a() -> ! {
         panic!("task A: expected Received outcome from reply ipc_recv_and_yield")
     };
 
-    // SAFETY: CONSOLE initialised in kernel_entry; single-core cooperative. Audit: UNSAFE-2026-0010.
-    let console = unsafe { (*CONSOLE.0.get()).assume_init_ref() };
+    // SAFETY: CONSOLE initialised in kernel_entry; primary-only cooperative. Audit: UNSAFE-2026-0010.
+    let console = CONSOLE.get();
     let mut w = FmtWriter(console);
     let _ = writeln!(
         w,
@@ -736,11 +654,11 @@ fn task_a() -> ! {
     // hazards.
     //
     // SAFETY: CPU and BOOT_NS were both initialised in `kernel_entry`
-    // before `start()`; single-core cooperative scheduling prevents any
+    // before `start()`; primary-only cooperative scheduling prevents any
     // concurrent writer. Audit: UNSAFE-2026-0010.
-    let elapsed_ns = unsafe {
-        let cpu = (*CPU.0.get()).assume_init_ref();
-        let boot_ns = *(*BOOT_NS.0.get()).assume_init_ref();
+    let elapsed_ns = {
+        let cpu = CPU.get();
+        let boot_ns = *BOOT_NS.get();
         cpu.now_ns().saturating_sub(boot_ns)
     };
     let _ = writeln!(w, "tyrne: boot-to-end elapsed = {elapsed_ns} ns",);
@@ -765,12 +683,11 @@ extern "C" {
     /// boot.
     static tyrne_vectors: u8;
 
-    /// Symbol exported by `linker.ld`; resolves to one byte past the
-    /// top of the boot stack (i.e. the highest PA the kernel image
-    /// occupies in `.bss` + 64 KiB stack). Used by T-017's PMM-init
-    /// to compute the kernel-reserved range. Per `linker.ld` the
-    /// symbol is 16-byte-aligned (post-`ALIGN(16); . = . + 64K`),
-    /// so the BSP rounds it up to 4 KiB at PMM-init time.
+    /// Permanent reservation spanning all boot tables and stacks.
+    static __boot_pt_start: u8;
+    static __boot_pt_end: u8;
+    static __secondary_stacks: u8;
+    static __stack_bottom: u8;
     static __stack_top: u8;
 
     /// L0 root translation-table frame, reserved in `linker.ld`'s
@@ -824,7 +741,7 @@ fn high_half_alias(addr: usize) -> usize {
 /// Only PC-relative-safe, identity-mapped work happens here (early
 /// diagnostics via a throwaway low-MMIO console, the MMU bring-up, the
 /// migration asm). Everything that takes a `&'static`/function-pointer
-/// address (the `StaticCell` publishes, `create_task`, the scheduler) lives
+/// address (the `primary slot` publishes, `create_task`, the scheduler) lives
 /// in [`kernel_main_high`] so those absolute addresses resolve HIGH and stay
 /// reachable once `TTBR0_EL1` is freed for userspace.
 ///
@@ -835,7 +752,7 @@ pub extern "C" fn kernel_entry() -> ! {
     // ── Early diagnostics (low identity) ──────────────────────────────────────
     //
     // A throwaway console at the LOW PL011 MMIO base (identity-mapped while
-    // the migration has not yet run). The persistent `CONSOLE` StaticCell is
+    // the migration has not yet run). The persistent `CONSOLE` primary slot is
     // constructed with the HIGH device-MMIO alias only after the migration,
     // in `kernel_main_high`.
     //
@@ -925,7 +842,7 @@ pub extern "C" fn kernel_entry() -> ! {
     // mapped handler), rebase SP to the high stack alias, and branch the PC
     // into the high-half image (`kernel_main_high`). The low identity stays
     // live (TTBR0 is freed inside `kernel_main_high`), DAIF is masked (since
-    // `_start`), and no `StaticCell` holds a low VA yet, so the few pre-`br`
+    // `_start`), and no `primary slot` holds a low VA yet, so the few pre-`br`
     // instructions cannot brick. The high targets are derived by masking the
     // (PC-relative-resolved) address to its physical part and OR-ing the
     // high-half offset, so the computation is correct regardless of how the
@@ -1023,20 +940,18 @@ extern "C" fn kernel_main_high() -> ! {
     // device, exclusively owned in v1. Audit: UNSAFE-2026-0001.
     let console =
         unsafe { Pl011Uart::new(tyrne_hal::phys_to_kernel_va(PhysAddr(PL011_UART_BASE)).0) };
-    // SAFETY: constructed exactly once; single-core v1; we are at EL1 (the EL
+    // SAFETY: constructed exactly once; primary only; we are at EL1 (the EL
     // drop completed in boot.s). See QemuVirtCpu::new # Safety. Audit: UNSAFE-2026-0006.
     let cpu = unsafe { QemuVirtCpu::new() };
 
     // SAFETY: single-core; no concurrent writer exists before `start()`.
     // Audit: UNSAFE-2026-0010.
-    unsafe {
-        (*CONSOLE.0.get()).write(console);
-        (*CPU.0.get()).write(cpu);
-    }
+    CONSOLE.init(console);
+    CPU.init(cpu);
     // SAFETY: CONSOLE / CPU written just above. Audit: UNSAFE-2026-0010.
-    let console = unsafe { (*CONSOLE.0.get()).assume_init_ref() };
+    let console = CONSOLE.get();
     // SAFETY: as above. Audit: UNSAFE-2026-0010.
-    let cpu = unsafe { (*CPU.0.get()).assume_init_ref() };
+    let cpu = CPU.get();
 
     console.write_bytes(b"tyrne: high-half active\n");
 
@@ -1053,9 +968,24 @@ extern "C" fn kernel_main_high() -> ! {
     let boot_ns = cpu.now_ns();
     // SAFETY: single-core; no concurrent writer exists before `start()`.
     // Audit: UNSAFE-2026-0010.
-    unsafe {
-        (*BOOT_NS.0.get()).write(boot_ns);
+    BOOT_NS.init(boot_ns);
+
+    // SAFETY: The primary owns the board's GICv2 MMIO windows, now
+    // available through the high device mapping. These addresses cannot
+    // be checked by the type system. Audit: UNSAFE-2026-0019.
+    let gic = unsafe {
+        QemuVirtGic::new(
+            tyrne_hal::phys_to_kernel_va(PhysAddr(QEMU_VIRT_GIC_DISTRIBUTOR_BASE)).0,
+            tyrne_hal::phys_to_kernel_va(PhysAddr(QEMU_VIRT_GIC_CPU_INTERFACE_BASE)).0,
+        )
+    };
+    // No secondary admission in T-078. Measurement and scratch images
+    // stay single-core even after coordinator support is introduced.
+    if gic.cpu_count() != 1 {
+        console.write_bytes(b"tyrne: unsupported CPU topology\n");
+        cpu::park();
     }
+    GIC.init(gic);
 
     // ── PMM init — T-017 / ADR-0035 ──────────────────────────────────────────
     //
@@ -1089,16 +1019,28 @@ extern "C" fn kernel_main_high() -> ! {
         pmm
     };
 
-    // SAFETY: single-core; no concurrent writer exists before `start()`.
-    // Audit: UNSAFE-2026-0010.
-    unsafe {
-        (*PMM.0.get()).write(pmm_value);
-    }
-
-    // Banner with stats. SAFETY: PMM was just written above; the
-    // `&` reference does not outlive the `writeln!` borrow.
-    // Audit: UNSAFE-2026-0010.
-    let pmm_stats = unsafe { (*PMM.0.get()).assume_init_ref().stats() };
+    // Verify the actual PMM exclusion, including the two shared L2s and
+    // all stacks. Ownership transfers once, after exclusive scratch use.
+    let tables =
+        tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__boot_pt_start) as usize));
+    let table_end =
+        tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__boot_pt_end) as usize));
+    let stacks =
+        tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__secondary_stacks) as usize));
+    let primary_bottom =
+        tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__stack_bottom) as usize));
+    assert!(
+        table_end.0.checked_sub(tables.0) == Some(6 * PAGE_SIZE)
+            && tables.0 >= KERNEL_IMAGE_START
+            && table_end <= stacks
+            && stacks.0.is_multiple_of(PAGE_SIZE)
+            && primary_bottom.0.checked_sub(stacks.0) == Some(3 * 16384)
+            && stack_top_addr.0.checked_sub(primary_bottom.0) == Some(65536)
+            && stack_top_addr.0 <= PMM_EXTENT_END
+            && !pmm_value.could_yield_pa_overlapping(tables..stack_top_addr)
+    );
+    let pmm_stats = pmm_value.stats();
+    PMM.init(IrqLock::new(pmm_value));
     {
         let mut w = FmtWriter(console);
         let _ = writeln!(
@@ -1116,17 +1058,8 @@ extern "C" fn kernel_main_high() -> ! {
     // existing-root wrapper preserves the descriptors for the retained
     // kernel-init address space.
 
-    // SAFETY: MMU is a zero-sized type; writing through the StaticCell
-    // is bookkeeping only. Audit: UNSAFE-2026-0010.
-    unsafe {
-        (*MMU.0.get()).write(mmu::QemuVirtMmu::new());
-    }
-
-    // SAFETY: AS_ARENA is in `.bss` (zero-init'd by _start); the write
-    // here installs the default-constructed arena. Audit: UNSAFE-2026-0010.
-    unsafe {
-        (*AS_ARENA.0.get()).write(tyrne_kernel::mm::AddressSpaceArena::<mmu::QemuVirtMmu>::new());
-    }
+    MMU.init(mmu::QemuVirtMmu::new());
+    AS_ARENA.init(tyrne_kernel::mm::AddressSpaceArena::new());
 
     // Recover the retained L0 frame's physical address from its high-half
     // linker symbol. mmu_bootstrap populated this frame before switching
@@ -1150,12 +1083,6 @@ extern "C" fn kernel_main_high() -> ! {
     // `kernel/src/mm/address_space.rs::tests`.
     let bootstrap_root_pa = l0_root.as_usize();
     // SAFETY:
-    // - AS_ARENA was just written above; the momentary &mut to the
-    //   just-initialised arena (the `assume_init_mut()` line) drops at
-    //   scope end. Audit: UNSAFE-2026-0010 (StaticCell pattern) +
-    //   UNSAFE-2026-0014 (momentary &mut to the just-initialised arena).
-    //   These two entries cover ONLY the StaticCell/arena publish
-    //   mechanics, not the `from_existing_root` wrap below.
     // - `QemuVirtAddressSpace::from_existing_root(l0_root)` requires
     //   `l0_root` to be a valid, **populated** VMSAv8 L0 translation table
     //   (see its `# Safety` doc). `mmu_bootstrap` populated this exact frame
@@ -1171,12 +1098,12 @@ extern "C" fn kernel_main_high() -> ! {
     //   zero-fill `create_address_space`. Audit: UNSAFE-2026-0028 (+ its
     //   2026-05-30 T-022 Amendment refining "live" → "populated").
     let bootstrap_as_handle = unsafe {
-        let arena = (*AS_ARENA.0.get()).assume_init_mut();
+        let arena = &mut *AS_ARENA.borrow_mut();
         let inner = mmu::QemuVirtAddressSpace::from_existing_root(l0_root);
         // Stash a copy for `syscall_entry`'s `task_as` (gate #1 translation
         // source). `QemuVirtAddressSpace` is `Copy` — the same root the kernel
-        // arena's bootstrap AS wraps below. Audit: UNSAFE-2026-0010 (StaticCell).
-        (*BOOTSTRAP_AS.0.get()).write(inner);
+        // arena's bootstrap AS wraps below. Audit: UNSAFE-2026-0010 (primary slot).
+        BOOTSTRAP_AS.init(inner);
         let address_space = tyrne_kernel::mm::AddressSpace::wrap_bootstrap(inner);
         tyrne_kernel::mm::create_address_space(arena, address_space)
             .expect("bootstrap AS allocation in empty arena cannot fail")
@@ -1192,21 +1119,10 @@ extern "C" fn kernel_main_high() -> ! {
     // rights over the bootstrap AS; future per-AS caps land via
     // cap_create_address_space with narrowed rights.
     //
-    // SAFETY: Raw writes through UnsafeCell initialize both StaticCells
-    // before references to their contents can exist. Bootstrap is the
-    // only writer and has exclusive access before either task dispatch
-    // path starts. In-place static initialization avoids building a full
-    // capability table on the trap stack when falling back. Audit: UNSAFE-2026-0010.
-    unsafe {
-        (*BOOTSTRAP_AS_TABLE.0.get()).write(CapabilityTable::new());
-        // Both boot paths can enter syscall_entry. Publish the empty
-        // fallback while static storage is still exclusive.
-        (*FAILCLOSED_TABLE.0.get()).write(tyrne_kernel::syscall::FailClosedTable::default());
-    }
-    // SAFETY: BOOTSTRAP_AS_TABLE just written; momentary &mut for the
-    // insert_root call drops at scope end. Audit: UNSAFE-2026-0014.
-    let bootstrap_as_cap = unsafe {
-        let table = (*BOOTSTRAP_AS_TABLE.0.get()).assume_init_mut();
+    BOOTSTRAP_AS_TABLE.init(CapabilityTable::new());
+    FAILCLOSED_TABLE.init(tyrne_kernel::syscall::FailClosedTable::default());
+    let bootstrap_as_cap = {
+        let table = &mut *BOOTSTRAP_AS_TABLE.borrow_mut();
         let cap = Capability::new(
             CapRights::DUPLICATE | CapRights::DERIVE | CapRights::REVOKE | CapRights::TRANSFER,
             CapObject::AddressSpace(bootstrap_as_handle),
@@ -1217,9 +1133,7 @@ extern "C" fn kernel_main_high() -> ! {
     };
     // SAFETY: BOOTSTRAP_AS_CAP write installs the just-minted handle.
     // Audit: UNSAFE-2026-0010.
-    unsafe {
-        (*BOOTSTRAP_AS_CAP.0.get()).write(bootstrap_as_cap);
-    }
+    BOOTSTRAP_AS_CAP.init(bootstrap_as_cap);
 
     {
         let mut w = FmtWriter(console);
@@ -1254,61 +1168,11 @@ extern "C" fn kernel_main_high() -> ! {
         // the introducing site for UNSAFE-2026-0027 (the loader's
         // copy_nonoverlapping byte-copy).
         //
-        // SAFETY:
-        // **Why unsafe is required.** The block materialises momentary
-        // `&mut`/`&` references to the five write-once static cells
-        // `PMM` / `MMU` / `AS_ARENA` / `BOOTSTRAP_AS_TABLE` /
-        // `BOOTSTRAP_AS_CAP` via `assume_init_{mut,ref}` on
-        // `MaybeUninit<T>`. The compiler cannot prove these cells are
-        // already initialised at this point, nor that no concurrent peer
-        // holds an alias — that reasoning lives in the BSP boot flow's
-        // initialisation order and the v1 single-core cooperative model.
-        //
-        // **Invariants upheld.**
-        // (1) **Initialisation order.** All five cells are written exactly
-        //     once earlier in `kernel_entry`, before this block runs:
-        //     `PMM` (post-`mmu_bootstrap` PMM-init step); `MMU` and
-        //     `AS_ARENA` (T-018 AS-arena init step); `BOOTSTRAP_AS_TABLE`
-        //     and `BOOTSTRAP_AS_CAP` (bootstrap-AS-cap mint step). Each
-        //     `assume_init_*` therefore satisfies `MaybeUninit`'s
-        //     initialised-payload contract.
-        // (2) **No concurrent aliasing.** v1 is single-core + cooperative
-        //     and the scheduler has not been started yet (`SCHED` is not
-        //     written and `start()` not invoked until far below this
-        //     block), so no peer task or interrupt handler can observe
-        //     the cells while this block runs.
-        // (3) **Scope-limited &mut.** The four `&mut`s (`pmm`, `table`,
-        //     `arena`, plus the `&` for `mmu` and the by-value copy for
-        //     `parent_cap`) are local `let` bindings inside the
-        //     `unsafe { ... }` expression. They drop at the closing
-        //     brace and do **not** cross any cooperative switch — the
-        //     borrow lifetimes are bounded by the single `load_image`
-        //     call inside this same block per ADR-0021's no-`&mut`-
-        //     across-switch discipline.
-        // (4) **Audit IDs.** Pattern is covered by UNSAFE-2026-0010
-        //     (`StaticCell`'s `Sync` marker + write-once contract) and
-        //     UNSAFE-2026-0014 (momentary `&mut` to just-initialised
-        //     state across the cooperative-switch boundary).
-        //
-        // **Why safer alternatives were rejected.** A `Box<Mutex<T>>` /
-        // `RwLock<T>` would require either a heap allocator (v1's
-        // bare-metal kernel has none) or a spin lock that is itself
-        // `unsafe` to construct + adds boot-time overhead with no
-        // soundness win under single-core cooperative semantics.
-        // `OnceCell` / `LazyCell` from `core` require a constructor
-        // closure invoked at access time, which cannot express the
-        // boot-flow ordering constraints this block depends on (PMM
-        // must be initialised before MMU before AS arena before
-        // cap-table). The `StaticCell` + write-once pattern is the
-        // minimal `Sync` shape that matches the actual boot semantics;
-        // every access path is `unsafe` so the audit log can name
-        // exactly which invariants each call site relies on.
-        let loaded = unsafe {
-            let pmm = (*PMM.0.get()).assume_init_mut();
-            let mmu = (*MMU.0.get()).assume_init_ref();
-            let table = (*BOOTSTRAP_AS_TABLE.0.get()).assume_init_mut();
-            let arena = (*AS_ARENA.0.get()).assume_init_mut();
-            let parent_cap = *(*BOOTSTRAP_AS_CAP.0.get()).assume_init_ref();
+        let loaded = {
+            let mmu = MMU.get();
+            let table = &mut *BOOTSTRAP_AS_TABLE.borrow_mut();
+            let arena = &mut *AS_ARENA.borrow_mut();
+            let parent_cap = *BOOTSTRAP_AS_CAP.get();
             // `new_rights = CapRights::empty()` is intentional in v1: the
             // address-space cap-rights model is **kind-only** today, not
             // per-operation. `resolve_address_space_cap`'s doc-comment
@@ -1324,18 +1188,22 @@ extern "C" fn kernel_main_high() -> ! {
             // loader exercises on the new cap: `cap_map` for installs +
             // `cap_unmap` for rollback); the change is purely additive at
             // this site.
-            load_image(
-                USERSPACE_IMAGE,
-                pmm,
-                mmu,
-                table,
-                arena,
-                parent_cap,
-                CapRights::empty(),
-                VirtAddr(USERSPACE_IMAGE_BASE_VA),
-                USERSPACE_STACK_PAGES,
-            )
-            .expect("task_loader::load_image failed on BSP smoke")
+            PMM.get()
+                .try_with(cpu, |pmm| {
+                    load_image(
+                        USERSPACE_IMAGE,
+                        pmm,
+                        mmu,
+                        table,
+                        arena,
+                        parent_cap,
+                        CapRights::empty(),
+                        VirtAddr(USERSPACE_IMAGE_BASE_VA),
+                        USERSPACE_STACK_PAGES,
+                    )
+                })
+                .expect("PMM busy during exclusive boot")
+                .expect("task_loader::load_image failed on BSP smoke")
         };
 
         // `loaded` is consumed by the EL0 task wire-up below (T-028): it is turned
@@ -1343,54 +1211,13 @@ extern "C" fn kernel_main_high() -> ! {
         // (`add_user_task`) after `TASK_ARENA` is published. (B4/B5 only printed +
         // discarded it; B6 runs it.)
 
-        // ── GIC init + DAIF unmask — T-012 (now post-MMU) ─────────────────────────
-        //
-        // Sequence (per docs/architecture/exceptions.md §"Implementation map"):
-        //   1. Construct + init the GIC v2 controller. `init` disables every
-        //      SPI, sets default priorities, routes SPIs to CPU 0, then
-        //      enables the distributor + CPU interface. No IRQ source is
-        //      enabled at this point — `enable(IrqNumber)` is a separate call.
-        //      MMIO writes go through the device-nGnRnE mapping installed
-        //      by `mmu_bootstrap`.
-        //   2. Unmask DAIF.I (clear the I bit only — D, A, F stay masked).
-        //      With nothing enabled at the GIC, this is a no-op for IRQ
-        //      delivery; future `enable` calls will deliver IRQs through the
-        //      now-installed vector table.
-
-        // SAFETY: QEMU virt's GICv2 distributor + CPU interface live at
-        // their well-known MMIO bases (per ADR-0011 references and the
-        // QemuVirtGic module-level docs); single-core v1 means no
-        // concurrent writer exists. The construction itself does no MMIO.
-        // Audit: UNSAFE-2026-0019.
-        let gic = unsafe {
-            QemuVirtGic::new(
-                tyrne_hal::phys_to_kernel_va(PhysAddr(QEMU_VIRT_GIC_DISTRIBUTOR_BASE)).0,
-                tyrne_hal::phys_to_kernel_va(PhysAddr(QEMU_VIRT_GIC_CPU_INTERFACE_BASE)).0,
-            )
-        };
-        // SAFETY: single-core; no concurrent writer to GIC static yet.
-        // Audit: UNSAFE-2026-0010 (StaticCell pattern) + UNSAFE-2026-0019.
-        unsafe { (*GIC.0.get()).write(gic) };
-
-        // SAFETY: GIC was just published. `init` performs the boot-time
+        // Program the controller now. IRQ admission follows object setup.
+        // SAFETY: GIC was published before PMM initialization. `init` performs the boot-time
         // MMIO programming sequence per its doc; DAIF still masked, so no
         // IRQ can fire mid-init. Audit: UNSAFE-2026-0019.
         unsafe {
-            let gic_ref = (*GIC.0.get()).assume_init_ref();
+            let gic_ref = GIC.get();
             gic_ref.init();
-        }
-
-        // SAFETY: With the vector table installed and the GIC initialised
-        // (but no IRQ enabled at the GIC), unmasking DAIF.I is safe — no
-        // IRQ source can fire until a later `gic.enable(...)` call. The
-        // other DAIF bits (D, A, F) stay masked.
-        //
-        // `MSR DAIFClr, #0x2` clears the I bit specifically (bit value
-        // matches PSTATE.DAIF[1]; cf. ARM ARM §C5.2.7). `options(nostack,
-        // nomem)` is correct.
-        // Audit: UNSAFE-2026-0020.
-        unsafe {
-            core::arch::asm!("msr daifclr, #0x2", options(nostack, nomem),);
         }
 
         // ── Timer banner — T-009 (now post-MMU) ──────────────────────────────────
@@ -1416,18 +1243,14 @@ extern "C" fn kernel_main_high() -> ! {
 
         // ── Kernel-object setup ───────────────────────────────────────────────────
 
-        // Publish the Task arena before any `create_task` call — subsequent
-        // access is via raw pointer per the ADR-0021 discipline, even though
-        // the arena sees no post-setup use in the v1 demo.
+        // The arena borrow ends before scheduler publication.
         // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
-        unsafe {
-            (*TASK_ARENA.0.get()).write(TaskArena::default());
-        }
+        TASK_ARENA.init(TaskArena::default());
         // SAFETY: `TASK_ARENA` was just written above; momentary `&mut` is
         // scoped to these three `create_task` calls and drops before any task
         // runs. Audit: UNSAFE-2026-0014.
-        let (handle_a, handle_b, handle_idle, user_task_handle, user_as_handle) = unsafe {
-            let arena = &mut *TASK_ARENA.as_mut_ptr();
+        let (handle_a, handle_b, handle_idle, user_task_handle, user_as_handle) = {
+            let arena = &mut *TASK_ARENA.borrow_mut();
             let ha = create_task(arena, Task::new(0, bootstrap_as_handle))
                 .expect("create_task A failed");
             let hb = create_task(arena, Task::new(1, bootstrap_as_handle))
@@ -1448,7 +1271,7 @@ extern "C" fn kernel_main_high() -> ! {
             // far above; v1 is single-core + the scheduler is not yet started, so
             // this momentary `&mut` is unaliased and drops at this block's end (no
             // cross-switch). Audit: UNSAFE-2026-0010 + UNSAFE-2026-0014.
-            let bootstrap_table = (*BOOTSTRAP_AS_TABLE.0.get()).assume_init_mut();
+            let bootstrap_table = &mut *BOOTSTRAP_AS_TABLE.borrow_mut();
             let user_as_handle = {
                 let cap = bootstrap_table
                     .lookup(loaded.as_cap)
@@ -1527,17 +1350,15 @@ extern "C" fn kernel_main_high() -> ! {
 
         // Publish IPC state before the scheduler starts.
         // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
-        unsafe {
-            (*EP_ARENA.0.get()).write(ep_arena);
-            (*IPC_QUEUES.0.get()).write(IpcQueues::new());
-            (*TABLE_A.0.get()).write(table_a);
-            (*TABLE_B.0.get()).write(table_b);
-            (*EP_CAP_A.0.get()).write(ep_cap_a);
-            (*EP_CAP_B.0.get()).write(ep_cap_b);
-            // The EL0 task's own table — published before `add_user_task` records
-            // its `*mut` (gate #3) and before `start()`.
-            (*USER_TASK_TABLE.0.get()).write(user_task_table);
-        }
+        EP_ARENA.init(ep_arena);
+        IPC_QUEUES.init(IpcQueues::new());
+        TABLE_A.init(table_a);
+        TABLE_B.init(table_b);
+        EP_CAP_A.init(ep_cap_a);
+        EP_CAP_B.init(ep_cap_b);
+        // The EL0 task's own table — published before `add_user_task` records
+        // its `*mut` (gate #3) and before `start()`.
+        USER_TASK_TABLE.init(user_task_table);
 
         // ── Scheduler setup ───────────────────────────────────────────────────────
 
@@ -1618,9 +1439,7 @@ extern "C" fn kernel_main_high() -> ! {
 
         // Publish the scheduler before transferring control.
         // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
-        unsafe {
-            (*SCHED.0.get()).write(sched);
-        }
+        SCHED.init(sched);
 
         // The B5 `+0x200` EL1-stub fail-closed smoke (T-026) is **retired** here:
         // a real EL0 task (`add_user_task` above) now exercises the syscall boundary
@@ -1628,10 +1447,15 @@ extern "C" fn kernel_main_high() -> ! {
         // no-current-task fail-closed property the stub demonstrated is covered by
         // the host dispatcher tests (`*_with_no_current_task_fails_closed`).
 
+        // SAFETY: Only after publishing all objects and the initialized
+        // GIC may the primary accept IRQs. DAIFClr has no safe intrinsic.
+        // Keep a compiler memory barrier at admission. Audit: UNSAFE-2026-0020.
+        unsafe { core::arch::asm!("msr daifclr, #0x2", options(nostack)) };
+
         console.write_bytes(b"tyrne: starting cooperative scheduler\n");
 
         // Transfer control to Task B (the first ready task). Does not return.
-        // SAFETY: per ADR-0021 — `SCHED.as_mut_ptr()` is a pure pointer cast
+        // SAFETY: per ADR-0021 — `SCHED.as_mut_ptr()` is a checked raw access
         // (UNSAFE-2026-0013); `SCHED` was written above and no other code path
         // holds a `&mut Scheduler` at this point. `start` honours the raw-pointer
         // discipline: no `&mut` is live across the initial context switch.
@@ -1654,6 +1478,7 @@ extern "C" fn kernel_main_high() -> ! {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
+    primary::require_primary();
     // Pick the UART MMIO alias for the regime we panicked in, so the panic
     // prints in BOTH the early-boot (pre-migration, low identity) and the
     // steady-state (post-migration, high half) windows — rather than silently

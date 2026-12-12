@@ -391,23 +391,9 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
 
         let total_frames = self.extent.frame_count();
 
-        // Forward scan from `hint`. v1 single-core cooperative
-        // discipline keeps `hint <= lowest-free-index` (per the
-        // free_frame rewind below); the wrap pass is forward-compat
-        // scaffolding for SMP per-core-caches, which v1 doesn't
-        // need but we leave the wrap in place to keep the
-        // future-extension path one-line clean.
-        //
-        // Complexity (X2-002): the forward pass is O(total_frames -
-        // hint) and the wrap pass is O(hint), so the combined scan is
-        // O(total_frames) worst-case (max 32 768 frames per ADR-0035
-        // §Simulation §Step 1). The wrap pass is dead in v1's
-        // single-core cooperative model — `free_frame`'s `hint =
-        // min(hint, idx)` rewind keeps `hint <= lowest-free-index`, so
-        // a free frame is always found on the forward pass — and is
-        // preserved only for future SMP free-then-alloc interleaving;
-        // do not remove it as a "simplification" without restoring an
-        // equivalent fallback.
+        // Under exclusive ownership free rewinds hint to the lowest
+        // released index. Keep a bounded wrap pass for a stale hint.
+        // Both passes together inspect at most total_frames entries.
         let mut idx_opt: Option<usize> =
             (self.hint..total_frames).find(|&idx| !read_bit(&self.bitmap, idx));
         if idx_opt.is_none() && self.hint > 0 {
@@ -475,10 +461,9 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
         // (4) PAGE_SIZE = 4096 is well within isize::MAX on aarch64;
         //     `write_bytes` cannot overflow any intermediate
         //     arithmetic.
-        // (5) v1 is single-core + cooperative; no peer reader can
-        //     observe the partially-written frame. Bitmap updates are
-        //     non-atomic. SMP will need cross-core synchronization
-        //     to reserve a frame exclusively before zero-filling it.
+        // (5) C1 uses either pre-publication ownership or a single
+        // IRQ-masked transaction spanning scan through zero and handoff.
+        // No reader may retain access across free. Audit: UNSAFE-2026-0035.
         //
         // **Why safer alternatives were rejected.**
         // - `core::slice::from_raw_parts_mut(pa_ptr, PAGE_SIZE)` +
@@ -1096,6 +1081,103 @@ mod tests {
             .collect();
         // SAFETY: The caller provides the aligned, exclusive backing extent.
         unsafe { Pmm::new(extent, &reserved_ranges) }.expect("Pmm::new must succeed")
+    }
+
+    #[test]
+    fn serialized_claims_survive_contention_exhaustion_wrap_and_reuse() {
+        use super::PmmStats;
+        use crate::sync::{Busy, IrqLock};
+        use tyrne_hal::PAGE_SIZE;
+        use tyrne_test_hal::FakeCpu;
+
+        let (_buf, ptr) = aligned_backing(16);
+        // SAFETY: Backing is live and exclusively transferred through the
+        // lock until all threads join and claims end. A physical address
+        // alone cannot establish this. Audit: UNSAFE-2026-0026.
+        let pmm = unsafe { pmm_over_backing(ptr, 16, &[(0, 2), (7, 9)]) };
+        let lock = IrqLock::new(pmm);
+        let cpu = FakeCpu::new();
+        let base = ptr as usize;
+        let mut claims = Vec::new();
+        std::thread::scope(|scope| {
+            // Force one bounded failure from another CPU.
+            lock.try_with(&cpu, |_| {
+                scope
+                    .spawn(|| {
+                        let peer = FakeCpu::with_core_id(1);
+                        assert_eq!(lock.try_with(&peer, Pmm::alloc_frame), Err(Busy));
+                        assert!(peer.irqs_enabled());
+                    })
+                    .join()
+                    .expect("peer");
+            })
+            .expect("exclusive");
+            let mut workers = Vec::new();
+            for id in 0..4 {
+                let lock = &lock;
+                workers.push(scope.spawn(move || {
+                    let local = FakeCpu::with_core_id(id);
+                    let mut held = Vec::new();
+                    loop {
+                        match lock.try_with(&local, Pmm::alloc_frame) {
+                            Err(Busy) => std::thread::yield_now(),
+                            Ok(Some(frame)) => held.push(frame),
+                            Ok(None) => break,
+                        }
+                    }
+                    assert!(local.irqs_enabled());
+                    held
+                }));
+            }
+            for worker in workers {
+                claims.extend(worker.join().expect("worker"));
+            }
+        });
+        claims.sort_by_key(|frame| frame.as_usize());
+        let indices: Vec<_> = claims
+            .iter()
+            .map(|frame| (frame.as_usize() - base) / PAGE_SIZE)
+            .collect();
+        assert_eq!(indices, [2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15]);
+        lock.try_with(&cpu, |pmm| {
+            assert_eq!(
+                pmm.stats(),
+                PmmStats {
+                    total_frames: 16,
+                    reserved_frames: 4,
+                    allocated_frames: 12,
+                    free_frames: 0
+                }
+            );
+            let first = claims.remove(0);
+            let address = first.as_usize() as *mut u8;
+            // SAFETY: The unique live frame belongs to this test. Poison
+            // it before relinquishing every client and mapping. The PMM
+            // cannot infer last use. Audit: UNSAFE-2026-0026.
+            unsafe {
+                address.write_bytes(0xab, PAGE_SIZE);
+                pmm.free_frame(first).expect("last use");
+            }
+            assert_eq!(pmm.hint, 2);
+            // Force the otherwise defensive wrap branch.
+            pmm.hint = 15;
+            assert_eq!(pmm.alloc_frame(), Some(first));
+            // SAFETY: The entire initialized page is exclusively reclaimed.
+            // Raw examination verifies the zero-fill. Audit: UNSAFE-2026-0026.
+            let page = unsafe { core::slice::from_raw_parts(address, PAGE_SIZE) };
+            assert!(page.iter().all(|byte| *byte == 0));
+            claims.push(first);
+            for frame in claims {
+                // SAFETY: Distinct claims, all workers joined, no live
+                // mappings or readers. Free requires this witness.
+                // Audit: UNSAFE-2026-0026.
+                unsafe { pmm.free_frame(frame) }.expect("release");
+            }
+            assert_eq!(pmm.stats().free_frames, 12);
+            assert_eq!(pmm.stats().allocated_frames, 0);
+            assert_eq!(pmm.bitmap, [0b1000_0011, 1]);
+        })
+        .expect("exclusive");
     }
 
     #[test]

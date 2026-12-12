@@ -28,7 +28,7 @@
 //! common bench uses the existing audited scheduler/IPC bridge entry
 //! points (`yield_now` / `ipc_*_and_yield` / `start` / `add_task`), under the
 //! exact [ADR-0021] no-`&mut`-across-switch discipline the demo tasks use
-//! (**UNSAFE-2026-0014** + the `StaticCell` mechanics UNSAFE-2026-0010/0013).
+//! (**UNSAFE-2026-0014** + the `primary slot` mechanics UNSAFE-2026-0010/0013).
 //! The console measurement reads published boot state and uses the checked
 //! copy boundary under UNSAFE-2026-0010 and UNSAFE-2026-0030.
 //! No new register access and no exposure of `CNTVCT_EL0` to EL0 (T-029 AC#4 /
@@ -161,40 +161,37 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
     }
 
     // Task arena.
-    // SAFETY: `.bss`-resident StaticCell; single-core and the scheduler is not
+    // SAFETY: `.bss`-resident primary slot; single-core and the scheduler is not
     // started, so this write-once publish is unaliased. Audit: UNSAFE-2026-0010.
-    unsafe {
-        (*crate::TASK_ARENA.0.get()).write(TaskArena::default());
-    }
+    crate::TASK_ARENA.init(TaskArena::default());
 
     // Load the EL0 bench image into a fresh address space, reusing the
     // bootstrap-AS loader path — PMM / MMU / AS arena / the bootstrap AS
     // authority cap are all initialised before `kernel_main_high`'s workload
     // fork. The image just loops a rejected `svc` (see `BENCH_EL0_IMAGE`); the
     // kernel times consecutive `syscall_entry` entries and terminates it.
-    // SAFETY: those five statics are written before the fork (single-core, no
-    // task running); the momentary `&mut`/`&`s drop at this block's end and
-    // never cross a switch ([ADR-0021]). Audit: UNSAFE-2026-0010 +
-    // UNSAFE-2026-0014 (+ the loader's own UNSAFE-2026-0025/0026/0027 for the
-    // page-table writes / frame zero-fill / image byte-copy).
-    let loaded = unsafe {
-        let pmm = (*crate::PMM.0.get()).assume_init_mut();
-        let mmu = (*crate::MMU.0.get()).assume_init_ref();
-        let table = (*crate::BOOTSTRAP_AS_TABLE.0.get()).assume_init_mut();
-        let arena = (*crate::AS_ARENA.0.get()).assume_init_mut();
-        let parent_cap = *(*crate::BOOTSTRAP_AS_CAP.0.get()).assume_init_ref();
-        load_image(
-            &BENCH_EL0_IMAGE,
-            pmm,
-            mmu,
-            table,
-            arena,
-            parent_cap,
-            CapRights::empty(),
-            VirtAddr(crate::USERSPACE_IMAGE_BASE_VA),
-            crate::USERSPACE_STACK_PAGES,
-        )
-        .expect("perf-bench: load EL0 bench image failed")
+    let loaded = {
+        let mmu = crate::MMU.get();
+        let table = &mut *crate::BOOTSTRAP_AS_TABLE.borrow_mut();
+        let arena = &mut *crate::AS_ARENA.borrow_mut();
+        let parent_cap = *crate::BOOTSTRAP_AS_CAP.get();
+        crate::PMM
+            .get()
+            .try_with(cpu, |pmm| {
+                load_image(
+                    &BENCH_EL0_IMAGE,
+                    pmm,
+                    mmu,
+                    table,
+                    arena,
+                    parent_cap,
+                    CapRights::empty(),
+                    VirtAddr(crate::USERSPACE_IMAGE_BASE_VA),
+                    crate::USERSPACE_STACK_PAGES,
+                )
+            })
+            .expect("PMM busy during exclusive boot")
+            .expect("perf-bench: load EL0 bench image failed")
     };
 
     // The three kernel task handles (driver, partner, idle) + the EL0 bench task
@@ -206,8 +203,8 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
     // measures its dedicated, initialized image/stack pages before tasks
     // can change the tables. Audit: UNSAFE-2026-0010 + UNSAFE-2026-0014 +
     // UNSAFE-2026-0030.
-    let (driver_h, partner_h, idle_h, el0_task_h, el0_as_h) = unsafe {
-        let arena = &mut *crate::TASK_ARENA.as_mut_ptr();
+    let (driver_h, partner_h, idle_h, el0_task_h, el0_as_h) = {
+        let arena = &mut *crate::TASK_ARENA.borrow_mut();
         let d = create_task(arena, Task::new(0, bootstrap_as_handle))
             .expect("perf-bench: create driver task failed");
         let p = create_task(arena, Task::new(1, bootstrap_as_handle))
@@ -215,7 +212,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
         let i = create_task(arena, Task::new(2, bootstrap_as_handle))
             .expect("perf-bench: create idle task failed");
 
-        let bootstrap_table = (*crate::BOOTSTRAP_AS_TABLE.0.get()).assume_init_mut();
+        let bootstrap_table = &mut *crate::BOOTSTRAP_AS_TABLE.borrow_mut();
         let el0_as_h = {
             let cap = bootstrap_table
                 .lookup(loaded.as_cap)
@@ -247,11 +244,14 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
             // Both boot statics are published above. The newly loaded task
             // owns the mapped image and stack. No task is running or can
             // change the mappings. Audit: UNSAFE-2026-0010 + UNSAFE-2026-0030.
-            let mmu = *(*crate::MMU.0.get()).assume_init_ref();
-            let as_arena = (*crate::AS_ARENA.0.get()).assume_init_ref();
+            let mmu = *crate::MMU.get();
+            let as_arena = &*crate::AS_ARENA.borrow();
             let space = tyrne_kernel::mm::get_address_space(as_arena, el0_as_h)
                 .expect("perf user copy: loaded address space must be live");
-            crate::perf_user_copy::run(cpu, console, mmu, space, &loaded);
+            // SAFETY: The image exclusively owns every copied user page.
+            // The actual direct-map read requires physical backing and no
+            // task can run yet. Audit: UNSAFE-2026-0030.
+            unsafe { crate::perf_user_copy::run(cpu, console, mmu, space, &loaded) };
         }
         (d, p, i, el0_task_h, el0_as_h)
     };
@@ -279,15 +279,13 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
 
     // Publish the IPC state + the two tables + the EL0 task's own (empty) table.
     // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
-    unsafe {
-        (*crate::EP_ARENA.0.get()).write(ep_arena);
-        (*crate::IPC_QUEUES.0.get()).write(IpcQueues::new());
-        (*crate::TABLE_A.0.get()).write(table_d);
-        (*crate::TABLE_B.0.get()).write(table_p);
-        // Gate #3 sources this for the EL0 bench task; left empty — the rejected
-        // no-op `svc` (number 0 → BadSyscallNumber) looks up no capability.
-        (*crate::USER_TASK_TABLE.0.get()).write(CapabilityTable::new());
-    }
+    crate::EP_ARENA.init(ep_arena);
+    crate::IPC_QUEUES.init(IpcQueues::new());
+    crate::TABLE_A.init(table_d);
+    crate::TABLE_B.init(table_p);
+    // Gate #3 sources this for the EL0 bench task; left empty — the rejected
+    // no-op `svc` (number 0 → BadSyscallNumber) looks up no capability.
+    crate::USER_TASK_TABLE.init(CapabilityTable::new());
 
     // Scheduler: the EL0 bench task is added FIRST so `start` dispatches it
     // first; it monopolises the CPU (its rejected `svc` is `Resume`, never
@@ -342,9 +340,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
         );
     }
     // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
-    unsafe {
-        (*crate::SCHED.0.get()).write(sched);
-    }
+    crate::SCHED.init(sched);
 
     {
         let mut w = FmtWriter(console);
@@ -354,7 +350,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
         );
     }
 
-    // SAFETY: per [ADR-0021] — `SCHED.as_mut_ptr()` is a pure pointer cast
+    // SAFETY: per [ADR-0021] — `SCHED.as_mut_ptr()` is a checked raw access
     // (UNSAFE-2026-0013); `SCHED` was just written and no `&mut Scheduler` is
     // live across the initial switch. `start` is `-> !`. Audit: UNSAFE-2026-0014.
     unsafe {
@@ -371,9 +367,9 @@ fn bench_driver() -> ! {
     // SAFETY: `CPU` / `CONSOLE` are initialised in `kernel_entry` before
     // `start()`; single-core cooperative scheduling prevents concurrent access.
     // Audit: UNSAFE-2026-0010.
-    let cpu = unsafe { (*crate::CPU.0.get()).assume_init_ref() };
+    let cpu = crate::CPU.get();
     // SAFETY: as above. Audit: UNSAFE-2026-0010.
-    let console = unsafe { (*crate::CONSOLE.0.get()).assume_init_ref() };
+    let console = crate::CONSOLE.get();
 
     // ── Context-switch micro-bench ────────────────────────────────────────────
     for _ in 0..WARMUP {
@@ -437,7 +433,7 @@ fn bench_driver() -> ! {
 fn bench_partner() -> ! {
     // SAFETY: `CPU` is initialised before `start()`; single-core cooperative.
     // Audit: UNSAFE-2026-0010.
-    let cpu = unsafe { (*crate::CPU.0.get()).assume_init_ref() };
+    let cpu = crate::CPU.get();
     loop {
         match PHASE.load(Ordering::Relaxed) {
             PHASE_CTX => driver_yield(cpu),
@@ -457,7 +453,7 @@ fn bench_partner() -> ! {
     reason = "trusted benchmark tasks yield only after scheduler start; NoCurrentTask is an invariant violation"
 )]
 fn driver_yield(cpu: &QemuVirtCpu) {
-    // SAFETY: per [ADR-0021] — `SCHED.as_mut_ptr()` is a pure pointer cast
+    // SAFETY: per [ADR-0021] — `SCHED.as_mut_ptr()` is a checked raw access
     // (UNSAFE-2026-0013); no `&mut` to shared kernel state is live across the
     // cooperative switch. `yield_now` can only error with `NoCurrentTask`,
     // impossible once the scheduler has started. Audit: UNSAFE-2026-0014.
@@ -482,7 +478,7 @@ fn driver_send(cpu: &QemuVirtCpu) {
         label: 0xBE0C,
         params: [0; 3],
     };
-    // SAFETY: per [ADR-0021] — every `*mut` is a `StaticCell::as_mut_ptr` pure
+    // SAFETY: per [ADR-0021] — every `*mut` is a `Owned::as_mut_ptr` pure
     // cast (UNSAFE-2026-0013); `ipc_send_and_yield` materialises momentary
     // `&mut`s strictly outside its switch window per the scheduler module's
     // shared contract; `SCHED` / `EP_ARENA` / `IPC_QUEUES` / `TABLE_A` are
@@ -544,7 +540,7 @@ fn partner_recv(cpu: &QemuVirtCpu) {
 pub fn el0_roundtrip_tick(effect: SyscallEffect, is_bound: bool) -> SyscallEffect {
     // SAFETY: `CPU` / `CONSOLE` are initialised before `start()`; single-core
     // cooperative, IRQs masked in the SVC handler. Audit: UNSAFE-2026-0010.
-    let cpu = unsafe { (*crate::CPU.0.get()).assume_init_ref() };
+    let cpu = crate::CPU.get();
     let now = cpu.now_ns();
     let prev = EL0_PREV_NS.swap(now, Ordering::Relaxed);
     let n = EL0_ENTRY_COUNT.fetch_add(1, Ordering::Relaxed);
@@ -567,7 +563,7 @@ pub fn el0_roundtrip_tick(effect: SyscallEffect, is_bound: bool) -> SyscallEffec
     if n >= EL0_WARMUP + N_EL0_ROUNDTRIPS {
         let total = EL0_ACCUM_NS.load(Ordering::Relaxed);
         // SAFETY: as above — `CONSOLE` initialised before `start()`. UNSAFE-2026-0010.
-        let console = unsafe { (*crate::CONSOLE.0.get()).assume_init_ref() };
+        let console = crate::CONSOLE.get();
         let mut w = FmtWriter(console);
         let _ = writeln!(
             w,

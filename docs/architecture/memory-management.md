@@ -109,7 +109,7 @@ Initialization runs high after TTBR0 is disabled. [`phys_to_kernel_va`](../../ha
 
 **Historical evidence (2026-05-14).** T-019-era `tyrne: image loaded (...)` output described the then-placeholder image and first PMM/AS/map composition. That banner is absent today. [Fresh retained debug/release evidence](../analysis/reports/2026-10-13-t045-architecture-verification.md) instead shows real hello/exit, with 175 debug versus 170 release reserved frames at those exact builds. These values and bootstrap-root addresses vary with layout/profile, not the allocator contract.
 
-The PMM's current bitmap access is single-core. Its non-atomic operations cannot be assumed safe when a second core starts; Phase C owns that gate.
+After exclusive setup, [IrqLock](../../kernel/src/sync.rs) masks local interrupts before trying one acquire operation. A busy owner prevents entry and remains distinct from allocation exhaustion. The loader retains the lock through allocation, zeroing, mapping and rollback. Release precedes mask restoration. A free also requires the last-use proof in [ADR-0047](../decisions/0047-frame-provider-ownership-contract.md). The shared bootstrap L2 tables and both roots are permanently reserved. A physical-range check rejects editing a frozen root through any copy or mapping a protected table as a leaf. Fresh editable roots own independent children.
 
 ## Address-space objects
 
@@ -133,7 +133,7 @@ Both kernel and non-SVC EL0 synchronous faults reach panic-class handling. No de
 
 - Bootstrap table reservations are aligned and zeroed before activation. Kernel PC, SP and VBAR are high before disabling TTBR0 walks and clearing stale translations. The low bootstrap root remains reserved for later EL1 use.
 - Trusted USER mappings are separate from privileged TTBR1; current activation flushes ASID-0 translations before task execution.
-- PMM allocation excludes configured reservations and zeroes returned frames under its current single-core ownership contract.
+- PMM allocation excludes configured reservations and zeroes returned frames under exclusive ownership contract.
 - AS creation checks authority/depth/capacity before root allocation; map/unmap's narrower current enforcement is explicit.
 - Mapping mutation needs an intentional flush decision; successful smoke is not a substitute for reviewing that obligation.
 
@@ -143,7 +143,7 @@ Shared L2 bootstrap blocks keep tables small while leaving kernel RAM permission
 
 ## Open questions
 
-The Accepted C1 design freezes the shared bootstrap trees and serializes complete PMM transactions before the first secondary starts. See [ADR-0050](../decisions/0050-qemu-secondary-start.md) for the design and its verification obligations. This chapter still describes the measured single-core implementation.
+C1 has installed bootstrap ownership and transaction checks. Peer startup still needs guest qualification. See [ADR-0050](../decisions/0050-qemu-secondary-start.md) for the design and its verification obligations. This chapter still describes the measured single-core implementation.
 
 Physical ownership/derive correlation, AS/object destruction and hostile fault handling precede untrusted memory services. Kernel section permissions, hardware break-before-make/cache maintenance and trap state require their dedicated Phase D work. ASIDs, shootdown and bitmap synchronization belong with Phase C concurrency. T-040 owns token identity; no status is promoted by this refresh.
 

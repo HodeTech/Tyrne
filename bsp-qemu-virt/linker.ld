@@ -108,11 +108,17 @@ SECTIONS {
         __bss_end = .;
     }
 
-    . = ALIGN(16);
+    /* ADR-0050: one permanent 16 KiB stack for each possible peer. */
+    . = ALIGN(4096);
+    __secondary_stacks = .;
+    . = . + 3 * 16K;
     __stack_bottom = .;
     . = . + 64K;
     __stack_top = .;
 
+    ASSERT(__boot_pt_end <= __secondary_stacks && (__secondary_stacks & 4095) == 0 &&
+        __stack_bottom - __secondary_stacks == 49152 && (__stack_top & 4095) == 0,
+        "kernel: bootstrap tables and aligned stacks must be disjoint")
     /* Low physical address of `_start`, used as the forced-low ELF entry. */
     _start_phys = _start - KERNEL_HH_OFFSET;
     ASSERT(_start_phys == KERNEL_IMAGE_PHYS_BASE,
@@ -128,7 +134,7 @@ SECTIONS {
     ASSERT(KERNEL_IMAGE_PHYS_BASE >= PMM_EXTENT_START,
         "kernel: image starts below the PMM RAM window")
     /* The kernel sections must fit in the physical reservation before the stack. */
-    KERNEL_IMAGE_PHYS_LIMIT = __stack_bottom - KERNEL_HH_OFFSET;
+    KERNEL_IMAGE_PHYS_LIMIT = __secondary_stacks - KERNEL_HH_OFFSET;
     BOOT_STACK_PHYS_END = __stack_top - KERNEL_HH_OFFSET;
     ASSERT(KERNEL_IMAGE_PHYS_LIMIT >= KERNEL_IMAGE_PHYS_BASE &&
         BOOT_STACK_PHYS_END >= KERNEL_IMAGE_PHYS_LIMIT,

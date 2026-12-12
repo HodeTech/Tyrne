@@ -46,6 +46,15 @@ _start:
     /* (1) K3-12: mask DAIF immediately at reset. */
     msr     daifset, #0xf
 
+    /* Only affinity zero may use the primary stack or clear shared BSS.
+     * Ignore non-affinity fields including the uniprocessor bit.
+     * Audit: UNSAFE-2026-0017. */
+    mrs     x1, mpidr_el1
+    ubfx    x2, x1, #32, #8
+    cbnz    x2, halt_unsupported_el
+    tst     x1, #0xffffff
+    b.ne    halt_unsupported_el
+
     /* (2a) Read CurrentEL into x0; mask to bits[3:2] (the EL field). */
     mrs     x0, CurrentEL
     and     x0, x0, #(3 << 2)

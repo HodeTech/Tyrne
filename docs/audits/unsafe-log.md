@@ -40,6 +40,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 - **Reviewed by:** @cemililik.
 - **Status:** Active.
 
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** The panic handler checks full affinity before selecting a UART alias. Other CPUs enter a terminal masked wait to avoid concurrent diagnostics.
+
 ### UNSAFE-2026-0003 — `unsafe impl Send for Pl011Uart`
 
 - **Introduced:** 2026-04-20, Phase 4c bring-up commit.
@@ -112,6 +114,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 - **Reviewed by:** @cemililik.
 - **Status:** Active.
 
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** In `bsp-qemu-virt/src/cpu.rs`, affinity reads all four MPIDR fields. The terminal park masks DAIF and repeats WFE. Disable, restore and wait retain compiler ordering. No safe intrinsic supplies these privileged accesses.
+
 ### UNSAFE-2026-0008 — context-switch assembly in `context_switch_asm` and callers
 
 - **Introduced:** 2026-04-21, T-004 / A5 context-switch implementation.
@@ -135,6 +139,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 - **Reviewed by:** implementing agent. Independent security review required before merge.
 
 **Review recording (2026-12-12, PR #50):** Independent approvals for the live scheduler handles and slot lifetime amendments in this entry are recorded by [Step 10](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) `b2step10_r2_security` at `a1c3a34`. These are scoped agent verdicts.
+
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** In `kernel/src/sched/mod.rs`, start, yield and receive mask directly before activation. Only the returning task restores its saved value on its pinned CPU. Keeping an owning guard on a suspended or abandoned stack would extend exclusion across a switch.
 
 ### UNSAFE-2026-0009 — context initialisation in `QemuVirtCpu::init_context` and callers
 
@@ -174,6 +180,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Review recording (2026-12-12, PR #50):** Independent approvals for the boot storage and diagnostic entry amendments in this entry are recorded by [Step 9](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step9.md) `b2step9_r2_security` at `6551167`, [Step 11](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step11.md) `b2step11_r2_security` at `981ab5c`. These are scoped agent verdicts.
 
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** The original blanket StaticCell and its unchecked uses were removed. `bsp-qemu-virt/src/primary.rs` implements Sync only behind an affinity-zero gate on static storage. Only masked boot initializes a OnceCell. Access checks initialization. Mutable slots use RefCell and IRQ entry reads only the immutable initialized GIC. A bare OnceCell cannot establish this ownership.
+
 ### UNSAFE-2026-0011 — `unsafe impl Sync for TaskStack`
 
 - **Introduced:** 2026-04-21, T-004 / A5 BSP bootstrap.
@@ -192,6 +200,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
   - **Additional invariant:** `add(4096)` on a `[u8; 4096]` produces a one-past-end pointer, which is defined behaviour; out-of-bounds dereference responsibility lives with `init_context`'s `# Safety` contract.
   - **Additional rejected alternative:** safe slice indexing (`&self.0[4096..]`) cannot produce a one-past-end raw pointer without materialising a `&mut [u8]`, which would violate ADR-0021 by carrying a live `&mut` into task setup.
   - Third task stack (`TASK_IDLE_STACK`) added by T-007 (2026-04-22, commit `25cfaf4`) is also covered by this entry.
+
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** TaskStack::top verifies affinity zero before deriving the pointer. Each statically distinct task stack is registered once and remains reserved. A shared boot stack would alias the active frame.
 
 ### UNSAFE-2026-0012 — `&mut` aliasing on shared kernel state across cooperative yields
 
@@ -220,6 +230,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 - **Rejected alternatives:** Returning a `&mut T` is the bug UNSAFE-2026-0012 describes. Returning an `Option<*mut T>` with a runtime-checked initialised flag would add a per-access branch and violate the "zero-runtime-cost" framing of `StaticCell`'s use as a `static` construct. Exposing `self.0.get()` raw and letting callers `cast::<T>()` themselves would scatter the cast across every call site; centralising the cast makes the aliasing contract a single documented helper.
 - **Reviewed by:** @cemililik (+ Claude Opus 4.7 agent).
 - **Status:** Active — this helper is the foundation on which UNSAFE-2026-0012's retirement rests.
+
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** Owned::as_mut_ptr in `bsp-qemu-virt/src/primary.rs` replaces the unchecked cast. It checks primary affinity, publication and absence of outstanding checked borrows. The pointer names the stable RefCell payload. All dereferences still need ADR-0021 non-overlap. A checked guard cannot live across the switch.
 
 ### UNSAFE-2026-0014 — Scheduler free-function momentary `&mut` pattern
 
@@ -295,6 +307,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 - **Reviewed by:** implementing agent. Independent security review required before merge.
 
 **Review recording (2026-12-12, PR #50):** Independent approvals for the scheduler bridge ownership amendments in this entry are recorded by [Step 10](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) `b2step10_r2_security` at `a1c3a34`. These are scoped agent verdicts.
+
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** The ordinary and perf bridges retain raw switch pointers. Task registration uses bounded borrows. BSP syscall entry drops scheduler, address-space, endpoint, queue and fallback borrows before interpreting the effect. Only the selected task table uses a registered raw pointer. An exclusive borrow across dispatch effects would alias a resumed task.
 
 ### UNSAFE-2026-0015 — generic-timer system-register reads (`CNTPCT_EL0`, `CNTFRQ_EL0`)
 
@@ -377,6 +391,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
   Both occurrences are corrected to *"halt via `halt_unsupported_el: wfe ; b halt_unsupported_el`"* / *"`wfe ; b halt_unsupported_el` is the visible silence"*. The behaviour the audit describes is unchanged; only the prose's asm rendering was wrong. The original body is left intact above per `unsafe-policy.md §3`; this rider is the canonical correction. The actual `boot.s` source has always used the named-label form.
 
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** `boot.s` masks DAIF then rejects nonzero Aff3–Aff0 before SP, BSS or Rust. Rust cannot safely perform this first check on an unowned stack.
+
 ### UNSAFE-2026-0018 — `tyrne_hal::cpu::current_el` safe wrapper around `MRS CurrentEL`
 
 - **Introduced:** 2026-04-27, T-013. Provides a safe-Rust entry point for code that needs to read the Exception Level — formalises the inline-asm pattern UNSAFE-2026-0016 introduced inside `QemuVirtCpu::new`.
@@ -428,6 +444,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Review recording (2026-12-12, PR #50):** Independent approvals for the shared distributor writes amendments in this entry are recorded by [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`. These are scoped agent verdicts.
 
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** `QemuVirtGic::cpu_count` performs a volatile read of the read-only GICD_TYPER through the already mapped high device window before PMM and fixture selection. Only QEMU GICv2 supplies the assumed topology contract. A normal load could be optimized away.
+
 ### UNSAFE-2026-0020 — EL1 exception vector table install + asm trampolines
 
 - **Introduced:** 2026-04-28, T-012. The vector table assembled in [`bsp-qemu-virt/src/vectors.s`](../../bsp-qemu-virt/src/vectors.s) plus the Rust handlers in [`bsp-qemu-virt/src/exceptions.rs`](../../bsp-qemu-virt/src/exceptions.rs) (`irq_entry`, `panic_entry`, `TrapFrame`) plus the `MSR VBAR_EL1` + `MSR DAIFClr` blocks in [`bsp-qemu-virt/src/main.rs`](../../bsp-qemu-virt/src/main.rs)'s `kernel_entry`.
@@ -470,6 +488,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 - **Reviewed by:** implementing agent. Independent security review required before merge.
 
 **Review recording (2026-12-12, PR #50):** Independent approvals for the EL0 and IRQ annotations amendments in this entry are recorded by [Step 11](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step11.md) `b2step11_r2_security` at `981ab5c`. These are scoped agent verdicts.
+
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** `kernel_main_high` now clears DAIF.I only after GIC and all primary objects are published. The instruction has compiler memory effects. The IRQ handler obtains GIC through the checked accessor. An earlier unmask exposes incomplete state.
 
 ### UNSAFE-2026-0021 — EL1 virtual generic-timer compare-register writes
 
@@ -655,6 +675,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Review recording (2026-12-12, PR #50):** Independent approvals for the mapper geometry and trusted provider contract amendments in this entry are recorded by [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`. These are scoped agent verdicts.
 
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** `bsp-qemu-virt/src/mmu.rs` rejects edits to bootstrap roots and leaf aliases of reserved tables before walking or allocation. Both roots reach the same L2s. A mutable handle alone cannot establish physical exclusivity.
+
 ### UNSAFE-2026-0026 — PMM frame-zeroing via `core::ptr::write_bytes` in `Pmm::alloc_frame`
 
 - **Introduced:** 2026-05-10, [T-017 — Physical Memory Manager](../analysis/tasks/phase-b/T-017-physical-memory-manager.md) commit 2 (`kernel/src/mm/pmm.rs`'s `alloc_frame` body). New entry rather than an Amendment of UNSAFE-2026-0001 per the [ADR-0035 §Dependency chain step 5](../decisions/0035-physical-memory-manager.md#dependency-chain) adjudication-deferred verdict — UNSAFE-2026-0001's original scope ("`Pl011Uart::new(PL011_UART_BASE)` — wraps the MMIO base of the QEMU virt PL011 in the BSP's concrete `Console` type") is semantically distant from PMM frame-zeroing (writing 4 KiB of zeros to a PA derived from a freshly-allocated frame). The two operations share the surface-level shape "kernel-static / identity-mapped raw-pointer access" but differ on what they touch (typed MMIO base wrapper vs. RAM zero-fill), what they prove ownership through (well-known QEMU virt PL011 MMIO base address vs. just-set bitmap bit), and what their failure mode is (MMIO write to a wrong base = silent firmware confusion vs. RAM write to a wrong PA = bitmap-or-extent corruption). The honest record is a fresh entry with its own Operation / Invariants / Rejected-alternatives shape.
@@ -694,6 +716,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 - **Reviewed by:** implementing agent, following `b2step7_r2_code` and `b2step7_r2_security`. Independent second security reviewer required before merge.
 
 **Review recording (2026-12-12, PR #50):** Independent approvals for the PMM extent and reclamation amendments in this entry are recorded by [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`. These are scoped agent verdicts.
+
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** The only live PMM reserves the new stack extent as well as all six tables. Exclusive scratch use precedes publication. Both loaders own an IRQ-masked transaction through scan, zeroing, accounting, transfer and rollback. Atomic bitmap updates alone would leave the other state unsynchronized.
 
 ### UNSAFE-2026-0027 — task-loader frame byte-copy via `core::ptr::copy_nonoverlapping` in `task_loader::load_image`
 
@@ -769,6 +793,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Reviewed by:** implementing agent. Independent second security reviewer required before merge.
 
 **Review recording (2026-12-12, PR #50):** Independent approvals for the retained bootstrap root amendments in this entry are recorded by [Step 10](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) `b2step10_r2_security` at `a1c3a34`. These are scoped agent verdicts.
+
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** `from_existing_root` now requires one of the two live reserved bootstrap roots. A copied handle is still frozen by physical identity. Wrapping an arbitrary tree would bypass the fresh-child invariant.
 
 ### UNSAFE-2026-0029 — `SVC` sync trap trampoline + `syscall_entry` register-frame access
 
@@ -986,3 +1012,16 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Status:** Active.
 
 **Review recording (2026-12-12, PR #50):** Independent security reviewer `pr50_r2_security` approves the fixture at `679e9d6`. The recorded SAFETY proofs cover the unique PMM frames, never-installed root, descriptor-only numeric PA values and reclaim-after-unmap and local invalidation. [Review follow-up](../analysis/reports/2026-12-12-pr50-review-follow-up.md#independent-review-rounds)
+
+**Amendment (2026-12-12, T-078): Bootstrap ownership.** `check_frozen` wraps both populated linker roots, attempts edits through copies and verifies rejection before the first provider request. Only real reserved tables can exercise the BSP identity check.
+
+
+### UNSAFE-2026-0035 — scoped IRQ-masked exclusion
+
+- **Introduced:** 2026-12-12, T-078.
+- **Location:** `kernel/src/sync.rs`, `IrqLock<T>` Sync implementation and `try_with`.
+- **Operation:** A successful acquire permits one exclusive reference inside the callback.
+- **Invariants:** Only Send payloads may cross CPUs. One CAS excludes all competing access. The result cannot borrow the cell. Drop releases before restoring the previous mask on the same CPU. The caller must not switch, wait, log or acquire another shared lock. The BSP uses this for the complete loader transaction.
+- **Rejected alternatives:** A local interrupt mask leaves peers unsynchronized. RefCell has no inter-core exclusion. A spinning acquisition would lose bounded failure and an exported guard could outlive its execution context.
+- **Reviewed by:** Implementing agent. Independent reviews follow the source commit.
+- **Status:** Active.

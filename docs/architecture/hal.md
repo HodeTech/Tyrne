@@ -47,7 +47,7 @@ These are implemented interfaces, not provisional Phase-A sketches. Their exact 
 - `wait_for_interrupt()` provides WFI on the QEMU BSP.
 - `instruction_barrier()` provides ISB.
 
-`IrqGuard` pairs disable/restore through RAII. There is no secondary-core-start, online-core-count or dedicated enable-interrupts method. `IrqState(0)` represents the unmasked state in the current implementation. Boot/GIC setup remains BSP-owned; the trait does not initialize an interrupt controller.
+`IrqGuard` pairs disable/restore through RAII. It is neither Send nor Sync. The BSP keeps compiler memory ordering at both boundaries. The cooperative bridge saves only the previous mask across a returning switch. A task must resume on the same CPU. No lock or borrow guard may span that switch. There is no secondary-core-start, online-core-count or dedicated enable-interrupts method. `IrqState(0)` represents the unmasked state in the current implementation. Boot/GIC setup remains BSP-owned; the trait does not initialize an interrupt controller.
 
 #### `ContextSwitch`
 

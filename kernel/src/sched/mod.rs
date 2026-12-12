@@ -46,7 +46,7 @@
 //! [ADR-0019]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0019-scheduler-shape.md
 //! [ADR-0020]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0020-cpu-trait-v2-context-switch.md
 
-use tyrne_hal::{ContextSwitch, Cpu, IrqGuard, VirtAddr};
+use tyrne_hal::{ContextSwitch, Cpu, VirtAddr};
 
 use crate::cap::{CapHandle, CapObject, CapRights, CapabilityTable};
 use crate::ipc::{
@@ -703,9 +703,10 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
 //   `(*sched).contexts[current_idx]` vs `contexts[next_idx]` is sound because
 //   the scheduler never enqueues the running task twice; the two indices are
 //   therefore distinct, as already audited under UNSAFE-2026-0008.
-// - **Interrupts disabled.** An [`IrqGuard`] is held for the duration of the
-//   context-switch call; the guard is constructed before the switch and
-//   dropped on return.
+// - **Interrupts disabled.** Mask before activation. Only a saved value
+//   lives across a returning switch. The same task restores it on the same
+//   CPU. First dispatch abandons the boot context with interrupts masked.
+//   No exclusion or borrow guard is held during a switch.
 //
 // # Rejected safer alternatives
 //
@@ -894,20 +895,11 @@ unsafe fn start_prelude<C: ContextSwitch + Cpu>(sched: *mut Scheduler<C>) -> usi
 ///
 /// # IRQ state on task entry
 ///
-/// An `IrqGuard` is constructed on the bootstrap frame immediately before
-/// the context switch. Because that frame is never resumed, the guard's
-/// `Drop` never runs; tasks therefore begin executing with interrupts
-/// **masked** (DAIF = 0xF). In A5 this is acceptable because no interrupt
-/// sources are configured; a task that needs interrupts enabled must call
-/// `cpu.restore_irq_state(IrqState(0))` explicitly. Revisited when Phase B
-/// introduces a timer or other interrupt source.
-///
-/// Note (WFI vs mask): the idle task's body parks the CPU with
-/// `Cpu::wait_for_interrupt` (WFI) even though it boots masked. WFI exits on
-/// a *pending* IRQ regardless of the DAIF mask — the mask only gates whether
-/// the *handler* runs, not whether WFI wakes — and idle is reached via a
-/// `context_switch` whose own `IrqGuard` *does* drop on return, restoring the
-/// prior IRQ state. So a masked-on-entry idle still wakes correctly.
+/// First dispatch masks interrupts before activation. The boot context
+/// never resumes. A fresh EL1 context inherits the mask, while the EL0
+/// trampoline sets its return PSTATE separately. A suspended task restores
+/// its own saved mask on return, always on the same CPU under ADR-0050.
+/// No first-dispatch IRQ delivery is implied by an earlier boot unmask.
 ///
 /// **`IrqState(0)` convention (DAIF polarity).** The synthesised
 /// `IrqState(0)` token means **IRQs ENABLED**. This is the canonical
@@ -1003,7 +995,7 @@ pub unsafe fn task_exit_current<C: ContextSwitch + Cpu>(
 
 /// Shared dispatch tail for [`start`] (initial dispatch) and
 /// [`task_exit_current`] (terminate + dispatch): activate the selected task's
-/// address space **inside an [`IrqGuard`]**, then `context_switch` into it,
+/// address space **with IRQs masked**, then `context_switch` into it,
 /// **abandoning the caller's (throwaway) frame**. Never returns.
 ///
 /// `next_idx` is the slot the caller's `start_prelude` selected and set
@@ -1028,9 +1020,9 @@ unsafe fn run_dispatched<C: ContextSwitch + Cpu>(
         unsafe { (*sched).task_address_space_handles[next_idx] };
 
     let mut throwaway = <C::TaskContext as Default>::default();
-    let _guard = IrqGuard::new(cpu);
+    let _boot_mask = cpu.disable_irqs();
 
-    // Activate the dispatched task's AddressSpace **inside** the `IrqGuard`
+    // Activate the dispatched task's AddressSpace inside the masked
     // scope, matching the discipline `yield_now` / `ipc_recv_and_yield`
     // already follow per [ADR-0028 §Simulation row 3][adr-0028]. This fire is
     // unconditional — there is no "previous AS" to compare against (the
@@ -1038,7 +1030,7 @@ unsafe fn run_dispatched<C: ContextSwitch + Cpu>(
     // dispatched task's AS handle if one is known. If the slot has no recorded
     // AS, the closure is dropped without firing.
     //
-    // Holding `_guard` here closes the IRQ-window in which an interrupt taken
+    // Masking here closes the IRQ-window in which an interrupt taken
     // between `activate` and `cpu.context_switch` would run the handler under
     // the freshly-installed `TTBR0_EL1` — a forward-defensive correctness gate
     // for multi-AS userspace (e.g. the T-028 EL0 task: its `TTBR0` holds only
@@ -1053,7 +1045,7 @@ unsafe fn run_dispatched<C: ContextSwitch + Cpu>(
     }
 
     // SAFETY: `next_idx` is in range (written by `add_task` / `add_user_task`);
-    // interrupts are masked by `IrqGuard`; the throwaway current context lives
+    // interrupts are masked by `disable_irqs`; the throwaway current context lives
     // on the abandoned caller stack frame and is never restored. No `&mut
     // Scheduler<C>` is live — the context pointer is derived from the raw
     // `sched` pointer. Rejected alternatives: the context-switch primitive is
@@ -1172,7 +1164,7 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
         // Compute the activation-hook decision under the &mut Scheduler
         // borrow (which we're about to drop). We read both tasks' AS
         // handles here; the actual `activate` call fires below, inside
-        // the IrqGuard scope and after the borrow ends, so the closure
+        // the masked scope and after the borrow ends, so the closure
         // body can freely access BSP-side state (typically an
         // `AddressSpaceArena<M>` `StaticCell`) without aliasing the
         // scheduler's `&mut`.
@@ -1189,7 +1181,7 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
         current_idx, next_idx,
         "split-borrow invariant: current and next task indices must differ"
     );
-    let _guard = IrqGuard::new(cpu);
+    let prior_mask = cpu.disable_irqs();
 
     // Activation-on-context-switch hook per [ADR-0028 §Simulation row 3].
     // Fires only when the outgoing and incoming tasks have distinct
@@ -1202,7 +1194,7 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
     // SAFETY: `current_idx != next_idx` by construction (the running task is
     // never in the ready queue, so `next_handle != current_handle` → distinct
     // indices). Both indices are within [0, TASK_ARENA_CAPACITY). Interrupts
-    // are disabled by `IrqGuard`. Rejected alternatives: context-switch is
+    // are disabled by `disable_irqs`. Rejected alternatives: context-switch is
     // register-save assembly with no safe-Rust equivalent (see
     // UNSAFE-2026-0008); the split borrow uses raw-pointer arithmetic
     // because `&mut Scheduler` spanning the switch would violate the
@@ -1213,6 +1205,7 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
         let nxt_ctx = &*ctx_ptr.add(next_idx);
         cpu.context_switch(cur_ctx, nxt_ctx);
     }
+    cpu.restore_irq_state(prior_mask);
 
     Ok(())
 }
@@ -1495,7 +1488,7 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
             s.current = Some(next_handle);
             // Compute activation-hook decision under the &mut borrow
             // (mirrors yield_now's pattern; the `Mmu::activate` call
-            // fires after the borrow ends, inside the IrqGuard scope).
+            // fires after the borrow ends, inside the masked scope).
             let next_as = address_space_activation_target(
                 s.task_address_space_handles[current_idx],
                 s.task_address_space_handles[next_idx],
@@ -1548,7 +1541,7 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
         "split-borrow invariant: current and next task indices must differ"
     );
     {
-        let _guard = IrqGuard::new(cpu);
+        let prior_mask = cpu.disable_irqs();
 
         // Activation-on-context-switch hook per [ADR-0028 §Simulation
         // row 3]. Mirrors yield_now's hook: fires only when the
@@ -1575,6 +1568,7 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
             let nxt_ctx = &*ctx_ptr.add(next_idx);
             cpu.context_switch(cur_ctx, nxt_ctx);
         }
+        cpu.restore_irq_state(prior_mask);
     }
 
     // Phase 3 — resumed; collect the delivered message.
@@ -2211,7 +2205,7 @@ mod tests {
         assert!(sched.contexts[0].switched);
     }
 
-    /// `yield_now` masks IRQs across the `context_switch` (via the `IrqGuard`
+    /// `yield_now` masks IRQs across the `context_switch` (via the saved mask
     /// it constructs in the switch window) and restores them on return. This
     /// is only observable now that the scheduler tests use the shared
     /// DAIF-polarity `tyrne_test_hal::FakeCpu` (master-review MR-017): the old
@@ -2263,15 +2257,11 @@ mod tests {
             yield_now(core::ptr::from_mut(&mut sched), &cpu, |_| {}).unwrap();
         }
 
-        // A switch happened, and the `IrqGuard` that masked IRQs across it has
-        // dropped — IRQs are enabled again. With DAIF polarity, the guard's
-        // `disable_irqs` returns `IrqState(0)` (was-enabled) and its `Drop`
-        // restores `IrqState(0)` → re-enabled. Under the old no-op inline fake
-        // both halves were vacuous; here the round-trip is real and asserted.
+        // A returning switch restores the mask saved on this CPU.
         assert_eq!(cpu.switch_count(), 1, "exactly one context_switch occurred");
         assert!(
             cpu.irqs_enabled(),
-            "IrqGuard restored IRQs to enabled after the switch window"
+            "the switch bridge restored IRQs to enabled after the switch window"
         );
     }
 

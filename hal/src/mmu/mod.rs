@@ -345,6 +345,8 @@ crate::u32_flag_operations!(MappingFlags);
 #[non_exhaustive]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum MmuError {
+    /// The root belongs to a frozen tree or the leaf would alias a reserved table.
+    ProtectedTable,
     /// The target virtual address is already mapped in this address space.
     AlreadyMapped,
     /// The target virtual address is not mapped in this address space.
@@ -591,6 +593,7 @@ pub unsafe trait Mmu: Send + Sync {
     ///
     /// # Errors
     ///
+    /// - [`MmuError::ProtectedTable`] for an immutable tree or protected table PA.
     /// - [`MmuError::AlreadyMapped`] if `va` already has a mapping. Note
     ///   that a `va` falling inside an existing large block (e.g. a 2 MiB
     ///   block at L1/L2 from the bootstrap mapping) also returns
@@ -631,6 +634,7 @@ pub unsafe trait Mmu: Send + Sync {
     ///
     /// # Errors
     ///
+    /// - [`MmuError::ProtectedTable`] for an immutable tree.
     /// - [`MmuError::NotMapped`] if `va` has no mapping.
     /// - [`MmuError::MisalignedAddress`] if `va` is not
     ///   [`PAGE_SIZE`]-aligned.

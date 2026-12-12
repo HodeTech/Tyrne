@@ -116,11 +116,11 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 /// **Why `unsafe` is required.** The function reads and writes the saved
 /// register frame through a raw `*mut SyscallTrapFrame` (the asm calling
 /// convention passes a pointer, not a `&mut`), and it materialises momentary
-/// references to the write-once BSP statics via `assume_init_{mut,ref}`.
+/// references to the write-once BSP statics through checked accessors.
 /// **Invariants upheld.** (1) The statics it reaches (`SCHED` / `EP_ARENA` /
 /// `IPC_QUEUES` / `CONSOLE` / `MMU` / `AS_ARENA` / `FAILCLOSED_TABLE` /
 /// `BOOTSTRAP_AS`) are initialized before any task dispatch in both ordinary
-/// and benchmark boot. (2) v1 is single-core and the
+/// and benchmark boot. (2) only CPU 0 can dispatch and the
 /// `SVC` handler runs with interrupts masked (exception entry masks `DAIF`), so
 /// no peer aliases them mid-call; (3) the momentary `&mut`s are scoped to the
 /// single `dispatch` call and do not cross a context switch — the data-plane
@@ -139,10 +139,10 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 /// **Rejected alternatives.** Passing a `&mut
 /// SyscallTrapFrame` from the asm is impossible (asm has no Rust references);
 /// holding the BSP statics behind a lock would deadlock the interrupts-masked
-/// handler with no soundness gain under single-core cooperative semantics.
+/// handler with no soundness gain under primary-only cooperative scheduling.
 ///
 /// Audit: UNSAFE-2026-0029 (trap-frame asm + frame access) + UNSAFE-2026-0010
-/// (`StaticCell` pattern) + UNSAFE-2026-0014 (momentary `&mut` to kernel state,
+/// (`primary slot` pattern) + UNSAFE-2026-0014 (momentary `&mut` to kernel state,
 /// incl. the gate-#3 cap-table-pointer deref).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
     // default when the running-task syscall context is incomplete. `SCHED` /
     // `EP_ARENA` / `IPC_QUEUES` / `CONSOLE` / `MMU` / `AS_ARENA` /
     // `FAILCLOSED_TABLE` / `BOOTSTRAP_AS` are published before task dispatch
-    // in both ordinary and benchmark boot. Single-core plus masked interrupts
+    // in both ordinary and benchmark boot. Primary ownership plus masked interrupts
     // prevent aliasing. The references drop after `dispatch` and never cross
     // a switch. The `&mut *table_ptr` is the gate-#3 cap-table dereference
     // (M4 — UNSAFE-2026-0014 Amendment; see this fn's `# Safety`). The
@@ -176,12 +176,12 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
     // interrupts keep this proof valid through dispatch. Audit:
     // UNSAFE-2026-0010 + UNSAFE-2026-0014 + UNSAFE-2026-0029 + UNSAFE-2026-0030.
     let effect = unsafe {
-        let sched = (*crate::SCHED.0.get()).assume_init_ref();
+        let sched = &*crate::SCHED.borrow();
         let current_table = sched.current_user_table();
         let current_as = sched.current_address_space_handle();
         let current_window = sched.current_user_window();
 
-        let arena = (*crate::AS_ARENA.0.get()).assume_init_ref();
+        let arena = &*crate::AS_ARENA.borrow();
         let space = current_as
             .and_then(|handle| tyrne_kernel::mm::get_address_space(arena, handle))
             .map(tyrne_kernel::mm::AddressSpace::inner);
@@ -190,21 +190,19 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
         {
             bench_is_bound = selected.is_some();
         }
-        let caller = match selected {
-            Some((table_ptr, window, space)) => {
-                SyscallCaller::bound(&mut *table_ptr, window, space)
-            }
-            None => SyscallCaller::fail_closed(
-                (*crate::FAILCLOSED_TABLE.0.get()).assume_init_mut(),
-                (*crate::BOOTSTRAP_AS.0.get()).assume_init_ref(),
-            ),
+        let mut fallback;
+        let caller = if let Some((table_ptr, window, space)) = selected {
+            SyscallCaller::bound(&mut *table_ptr, window, space)
+        } else {
+            fallback = crate::FAILCLOSED_TABLE.borrow_mut();
+            SyscallCaller::fail_closed(&mut fallback, crate::BOOTSTRAP_AS.get())
         };
         let mut ctx = SyscallContext {
-            ep_arena: (*crate::EP_ARENA.0.get()).assume_init_mut(),
-            queues: (*crate::IPC_QUEUES.0.get()).assume_init_mut(),
+            ep_arena: &mut crate::EP_ARENA.borrow_mut(),
+            queues: &mut crate::IPC_QUEUES.borrow_mut(),
             caller,
-            console: (*crate::CONSOLE.0.get()).assume_init_ref(),
-            mmu: (*crate::MMU.0.get()).assume_init_ref(),
+            console: crate::CONSOLE.get(),
+            mmu: crate::MMU.get(),
         };
         dispatch(&mut ctx, args)
     };
@@ -246,12 +244,12 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
             // this cooperative path (UNSAFE-2026-0032).
             //
             // SAFETY: `SCHED` + `CPU` are published before `start()`; the SVC
-            // handler runs single-core with IRQs masked (exception entry), so no
+            // handler runs on CPU 0 with IRQs masked (exception entry), so no
             // peer aliases them. `yield_now` honours the [ADR-0021] no-`&mut`-
             // across-switch discipline and resumes this frame on re-dispatch.
             // Audit: UNSAFE-2026-0008 + UNSAFE-2026-0014 + UNSAFE-2026-0029.
             unsafe {
-                let cpu = (*crate::CPU.0.get()).assume_init_ref();
+                let cpu = crate::CPU.get();
                 let res = tyrne_kernel::sched::yield_now(
                     crate::SCHED.as_mut_ptr(),
                     cpu,
@@ -280,14 +278,14 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
             // The exit code is unused in v1 (the scheduler tracks no exit status).
             //
             // SAFETY: `SCHED` + `CPU` + `CONSOLE` are published before `start()`;
-            // single-core + IRQs masked in the SVC handler; `task_exit_current`
+            // primary-only + IRQs masked in the SVC handler; `task_exit_current`
             // honours the [ADR-0021] discipline and abandons this frame (its
             // throwaway context is never restored). Audit: UNSAFE-2026-0008 +
             // UNSAFE-2026-0014 + UNSAFE-2026-0029.
             unsafe {
-                let console = (*crate::CONSOLE.0.get()).assume_init_ref();
+                let console = crate::CONSOLE.get();
                 console.write_bytes(b"tyrne: userspace task exited\n");
-                let cpu = (*crate::CPU.0.get()).assume_init_ref();
+                let cpu = crate::CPU.get();
                 tyrne_kernel::sched::task_exit_current(
                     crate::SCHED.as_mut_ptr(),
                     cpu,

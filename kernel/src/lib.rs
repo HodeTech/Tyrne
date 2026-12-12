@@ -62,4 +62,5 @@ pub mod ipc;
 pub mod mm;
 pub mod obj;
 pub mod sched;
+pub mod sync;
 pub mod syscall;

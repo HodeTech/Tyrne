@@ -222,20 +222,36 @@ unsafe impl Send for QemuVirtCpu {}
 // Audit: UNSAFE-2026-0006 (post-T-009 scope under the 2026-04-23 Amendment).
 unsafe impl Sync for QemuVirtCpu {}
 
+/// Full affinity, excluding non-affinity MPIDR fields.
+pub(crate) fn affinity() -> u64 {
+    let raw: u64;
+    // SAFETY: EL1 can read its own MPIDR without touching memory. No
+    // safe intrinsic exposes the affinity. Audit: UNSAFE-2026-0007.
+    unsafe { asm!("mrs {}, mpidr_el1", out(reg) raw, options(nostack)) };
+    raw & 0x00ff_00ff_ffff
+}
+
+/// Terminal path. Does not access any shared state or device.
+pub(crate) fn park() -> ! {
+    // SAFETY: Privileged DAIF and WFE lack safe Rust equivalents. At EL1
+    // all masks may be set and a spurious wake only repeats the wait.
+    // Audit: UNSAFE-2026-0007.
+    unsafe {
+        asm!(
+            "msr daifset, #0xf",
+            "2: wfe",
+            "b 2b",
+            options(nostack, noreturn)
+        )
+    }
+}
+
 impl Cpu for QemuVirtCpu {
     fn current_core_id(&self) -> CoreId {
-        let mpidr: u64;
-        // SAFETY: `MRS x, MPIDR_EL1` is a non-privileged read of a read-only
-        // system register. It does not modify any state and is always available
-        // in EL1. Audit: UNSAFE-2026-0007.
-        unsafe {
-            asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nostack, nomem));
-        }
-        // AFF0 (bits 7:0) identifies the core within a cluster. QEMU virt
-        // presents a flat topology where AFF0 == core index.
-        #[allow(clippy::cast_possible_truncation, reason = "AFF0 fits in u32")]
-        let id = (mpidr & 0xFF) as u32;
-        id
+        u32::try_from(affinity())
+            .ok()
+            .filter(|id| *id < 4)
+            .unwrap_or_else(|| park())
     }
 
     fn disable_irqs(&self) -> IrqState {
@@ -251,7 +267,7 @@ impl Cpu for QemuVirtCpu {
                 "mrs {daif}, daif",
                 "msr daifset, #0xf",
                 daif = out(reg) daif,
-                options(nostack, nomem),
+                options(nostack),
             );
         }
         IrqState(daif)
@@ -264,7 +280,7 @@ impl Cpu for QemuVirtCpu {
         // could enable or suppress interrupts unexpectedly, but the contract
         // documents this requirement. Audit: UNSAFE-2026-0007.
         unsafe {
-            asm!("msr daif, {}", in(reg) state.0, options(nostack, nomem));
+            asm!("msr daif, {}", in(reg) state.0, options(nostack));
         }
     }
 
@@ -273,16 +289,9 @@ impl Cpu for QemuVirtCpu {
         // modify registers or memory; it only affects CPU power state.
         // Audit: UNSAFE-2026-0007.
         //
-        // FORWARD HAZARD (C7-003): `nomem` is correct for v1 — `WFI` itself
-        // touches no memory, and v1's `irq_entry` is ack-and-ignore, so the
-        // idle loop observes nothing across the wake that `nomem` could
-        // reorder. When a scheduler-wake hook lands (an `irq_entry` that
-        // writes a flag idle's post-WFI code reads via a non-volatile
-        // path), `nomem` would permit that read to be hoisted *before* the
-        // `WFI`. At that point either drop `nomem` here or make the wake
-        // flag `Atomic`/volatile. Routed to the security pass.
+        // Keep the compiler from hoisting wake-dependent reads.
         unsafe {
-            asm!("wfi", options(nostack, nomem));
+            asm!("wfi", options(nostack));
         }
     }
 
@@ -718,10 +727,7 @@ impl Timer for QemuVirtCpu {
         // SAFETY: `GIC` is initialised in `kernel_entry` before any
         // task runs (and therefore before any `arm_deadline` caller
         // exists). Audit: UNSAFE-2026-0019 (GIC MMIO surface).
-        unsafe {
-            let gic = (*GIC.0.get()).assume_init_ref();
-            gic.enable(TIMER_IRQ);
-        }
+        GIC.get().enable(TIMER_IRQ);
     }
 
     fn cancel_deadline(&self) {
@@ -742,10 +748,7 @@ impl Timer for QemuVirtCpu {
         // Idempotent if already disabled.
         // SAFETY: see `arm_deadline`'s GIC interaction.
         // Audit: UNSAFE-2026-0019.
-        unsafe {
-            let gic = (*GIC.0.get()).assume_init_ref();
-            gic.disable(TIMER_IRQ);
-        }
+        GIC.get().disable(TIMER_IRQ);
     }
 
     fn resolution_ns(&self) -> u64 {

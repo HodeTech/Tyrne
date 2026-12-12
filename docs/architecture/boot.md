@@ -12,12 +12,16 @@ The QEMU virt BSP takes a low physical ELF entry to a shared high-half EL1 kerne
 
 ### Stages
 
-1. **Loader/reset.** QEMU loads the ELF at its physical load addresses and enters `_start_phys`. The literal first instruction masks DAIF. EL2 drops to non-VHE EL1h; EL1 continues; unsupported ELs halt.
+1. **Loader/reset.** QEMU loads the ELF at its physical load addresses and enters `_start_phys`. The literal first instruction masks DAIF. Nonzero affinity parks before stack or BSS access. EL2 drops to non-VHE EL1h; EL1 continues; unsupported ELs halt.
 2. **Assembly initialization.** Set SP, enable FP/SIMD through CPACR_EL1, zero BSS, then branch to Rust `kernel_entry` with MMU off.
 3. **Translation migration.** Emit the early low-address UART marker, install low vectors, enable identity translation, build/activate TTBR1 and rebase PC/SP/VBAR high. `kernel_main_high` disables/nulls TTBR0 and flushes low translations.
-4. **Privileged setup.** Construct persistent high-address console/CPU, capture the boot timestamp, initialize PMM and wrap the bootstrap root as an AddressSpace. Load the real embedded hello image into its own AS. Configure GIC, unmask DAIF.I and report timer readiness; no deadline is armed by the default demo.
-5. **EL0 task bring-up.** Resolve loaded AS capability, create Task capability, resolve the Task, create its separate table and seed DebugConsole/CONSOLE_WRITE only with the debug-console feature, then publish that table and the empty fail-closed table before registration/dispatch. Register EL1 B, EL1 A, EL0 hello and separate idle fallback; publish the scheduler.
+4. **Privileged setup.** Construct persistent high-address console/CPU, capture the boot timestamp, initialize PMM and wrap the bootstrap root as an AddressSpace. Load the real embedded hello image into its own AS. Configure GIC and report timer readiness; no deadline is armed by the default demo.
+5. **EL0 task bring-up.** Resolve loaded AS capability, create Task capability, resolve the Task, create its separate table and seed DebugConsole/CONSOLE_WRITE only with the debug-console feature, then publish that table and the empty fail-closed table before registration/dispatch. Register EL1 B, EL1 A, EL0 hello and separate idle fallback; publish the scheduler and only then unmask DAIF.I.
 6. **Dispatch.** Start with B. When hello is selected, activate its TTBR0, restore initial context and ERET to EL0. Hello attempts console output and exits through two SVCs in both profiles. The remaining EL1 exchange completes; Task A prints completion/elapsed and spins. Exit does not reclaim the old Task/AS/table/frames.
+
+### Bootstrap ownership
+
+[Primary and Owned](../../bsp-qemu-virt/src/primary.rs) check the full affinity, one-shot initialization and local borrow scopes. Only the raw switch and registered task-table handoffs use stable pointers. All caller, scheduler and IPC state remains on CPU 0. The PMM excludes bootstrap tables and all four stacks before it serves the loader. The measurement and MMU range workloads require one configured CPU. C2 must supply independent peer ownership before any peer dispatch.
 
 ### High-half migration (T-022 / ADR-0033)
 
@@ -46,7 +50,7 @@ sequenceDiagram
     B->>B: load hello; initialize GIC and timer support
     B->>B: resolve AS, mint/resolve Task, publish caller table
     B->>B: publish USER_TASK_TABLE and FAILCLOSED_TABLE
-    B->>S: register B/A/hello/idle; publish; start
+    B->>S: register B/A/hello/idle, publish, unmask IRQ, start
     S->>U: activate user TTBR0, restore context, ERET
     U->>B: console attempt SVC; exit SVC
     B->>S: terminate current without reclamation
@@ -67,7 +71,8 @@ The linker defines physical load addresses and high VMAs separately; dynamic sec
 | Vectors | Inside text, 2-KiB aligned | Low VBAR before migration, high VBAR after. |
 | `.rodata`, `.data`, `.bss` | Following text at linker-derived LMAs | Corresponding VMA minus/plus the same offset. |
 | Bootstrap tables | Six 4-KiB frames inside `.bss` | `__boot_pt_start..__boot_pt_end`, 24 KiB; no separate output `.boot_pt` section. |
-| Bootstrap stack | 64 KiB after BSS | 16-byte-aligned `__stack_top`; rebase before disabling TTBR0. |
+| Secondary stacks | Three 16 KiB slots from `__secondary_stacks` | Page aligned and reserved even for one CPU. |
+| Primary stack | 64 KiB above secondary stacks | Page-aligned `__stack_top`, rebased before disabling TTBR0. |
 | Task kernel stacks | Static 4-KiB buffers in the kernel image | Separate A/B/idle/hello stacks; hello's stack is SP_EL1. |
 | Hello image / user stack | Fresh PMM frames, not fixed contiguous PAs | Current one-page image at VA `0x800000`, stack `0x801000..0x802000`, SP `0x802000`. |
 | MMIO blocks | GIC `0x0800_0000..0x0900_0000`; UART block `0x0900_0000..0x0920_0000` | Same direct-map offset; hardware UART begins at `0x0900_0000`. |
@@ -81,7 +86,7 @@ The PMM reserves firmware/pre-image bytes plus the kernel image/BSS/tables/boots
 | Order | Operation and purpose |
 |-------|-----------------------|
 | 1 | `msr daifset, #0xf`, before vector installation or Rust. |
-| 2 | Read CurrentEL; EL2 writes HCR_EL2 with RW=1/E2H=TGE=0, SPSR_EL2=`0x3c5`, ELR_EL2=post_eret, then ERET. EL1 branches directly; unsupported ELs WFE-loop. |
+| 2 | Check Aff3–Aff0 are zero. Read CurrentEL; EL2 writes HCR_EL2 with RW=1/E2H=TGE=0, SPSR_EL2=`0x3c5`, ELR_EL2=post_eret, then ERET. EL1 branches directly; unsupported ELs WFE-loop. |
 | 3 | PC-relative address of `__stack_top` becomes SP before entering Rust. |
 | 4 | Set CPACR_EL1.FPEN=3 and ISB, allowing compiler-generated FP/SIMD. |
 | 5 | Zero `[__bss_start, __bss_end)` using 8-byte stores. |
@@ -95,7 +100,7 @@ The EL drop preserves masked DAIF through SPSR. PC-relative link/load uniformity
 
 ### Panic path
 
-The BSP panic handler chooses the low/high UART alias based on the current stack regime, reconstructs the console, writes `!! tyrne panic !!` and formatted PanicInfo, then spins. There is no general register dump, backtrace, reset or task-supervisor recovery. Unhandled-exception panic messages carry the class, ESR_EL1 and class id; unexpected-IRQ messages carry the IRQ identifier. The BSP handler emits these fields through formatted PanicInfo; the exception handlers do not pre-print or dump the saved frame. If bad translation also removes the vector/console mapping, diagnostic installation cannot guarantee recoverability.
+A non-primary panic parks with DAIF masked before UART access. The primary panic handler chooses the low/high UART alias based on the current stack regime, reconstructs the console, writes `!! tyrne panic !!` and formatted PanicInfo, then spins. There is no general register dump, backtrace, reset or task-supervisor recovery. Unhandled-exception panic messages carry the class, ESR_EL1 and class id; unexpected-IRQ messages carry the IRQ identifier. The BSP handler emits these fields through formatted PanicInfo; the exception handlers do not pre-print or dump the saved frame. If bad translation also removes the vector/console mapping, diagnostic installation cannot guarantee recoverability.
 
 ## Invariants
 

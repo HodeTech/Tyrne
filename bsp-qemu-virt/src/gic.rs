@@ -121,6 +121,15 @@ impl QemuVirtGic {
         }
     }
 
+    /// Configured vCPU count on the QEMU virt `GICv2` model (ADR-0050).
+    pub(crate) fn cpu_count(&self) -> u32 {
+        // SAFETY: The constructor establishes the mapped distributor.
+        // TYPER is read-only and requires a volatile register access.
+        // Audit: UNSAFE-2026-0019.
+        let typer = unsafe { self.read_distributor(GICD_TYPER) };
+        ((typer >> 5) & 7) + 1
+    }
+
     /// Run the boot-time programming sequence: disable distributor,
     /// mask all SPIs, set per-IRQ priorities, route SPIs to CPU 0,
     /// enable distributor + CPU interface.

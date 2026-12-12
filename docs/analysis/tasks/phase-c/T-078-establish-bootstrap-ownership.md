@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C1
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-077](T-077-decide-secondary-start-contract.md)
