@@ -109,7 +109,7 @@ New roots break cross-table CDT ancestry. Sender revoke cannot revoke the transf
 
 ### Memory safety
 
-Rust and small audited unsafe regions reduce implementation risk; they do not prove every unsafe contract. [The audit log](../audits/unsafe-log.md) records register/MMIO/translation/copy/context invariants. Single-core, masked syscall dispatch, stable mappings and live distinct table/stack pointers are load-bearing assumptions. Initial EL0 scrub does not establish full ongoing FP/SIMD trap preservation, which remains hardware work in Phase D.
+The [unsafe audit log](../audits/unsafe-log.md) records register, MMIO, translation, copy and context invariants. Single-core, masked syscall dispatch, stable mappings and live distinct table and stack pointers are load-bearing assumptions. [ADR-0048](../decisions/0048-svc-fp-state-preservation.md) preserves the caller's FP/SIMD state on synchronous SVC returns. Asynchronous preservation or enforced non-use gates C3 before preemptive EL0. Phase D verifies both on hardware.
 
 User image pages are RX and stack pages RW-NX. Kernel RAM remains RWX-equivalent in the bootstrap direct map; per-section permission work is reserved as ADR-0034 in the [ADR index](../decisions/README.md). W^X does not itself prevent ROP. Existing host/Miri tests and QEMU traces cover concrete paths; no kernel-wide soundness proof follows from their success.
 

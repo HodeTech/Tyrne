@@ -260,9 +260,9 @@ static TASK_B_STACK: TaskStack = TaskStack::new();
 static TASK_IDLE_STACK: TaskStack = TaskStack::new();
 /// Kernel stack (`SP_EL1`) for the first EL0 userspace task (T-028). The EL0
 /// task's `console_write`/`task_exit` SVCs trap to EL1 and run the syscall
-/// handler on this stack (the trap frame + the gate-#1 dispatch call tree); a
-/// uniform 4 KiB `TaskStack` is ample (≫ the ~272-byte frame + walk depth) and
-/// satisfies `add_user_task`'s ≥1-page / 16-byte-aligned `SP_EL1` contract.
+/// handler on this stack. The 4 KiB region backs the 800 bytes of SVC frames
+/// and the handler, and satisfies `add_user_task`'s 16-byte-aligned `SP_EL1`
+/// contract.
 /// Reused as the EL0 bench task's `SP_EL1` under `perf-bench` (T-029 Phase 2).
 static USER_TASK_STACK: TaskStack = TaskStack::new();
 

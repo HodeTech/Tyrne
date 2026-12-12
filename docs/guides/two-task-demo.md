@@ -82,7 +82,7 @@ The FIFO starts with **[B, A, user]**; idle is registered separately as a fallba
 
 1. **B blocks on receive.** B prints waiting and calls `ipc_recv_and_yield`; the endpoint becomes `RecvWaiting`. B is blocked and A is selected, leaving user ready.
 2. **A delivers and yields.** A's send stages the message as `RecvComplete`, appends unblocked B behind user, then yields A to the queue tail. User is selected from [user, B, A].
-3. **The EL0 task runs and exits.** Its console call greets only in debug. `task_exit` abandons its syscall frame and dispatches B; the exiting task is not re-enqueued.
+3. **The EL0 task runs and exits.** Its console call greets in builds with `debug-console` enabled. `task_exit` abandons its syscall frame and dispatches B; the exiting task is not re-enqueued.
 4. **B collects and replies.** Receive collects the staged message and returns the endpoint to `Idle`. B sends its reply while A is ready rather than blocked: the endpoint becomes `SendPending`, and the send returns `Enqueued`. B explicitly yields so A can collect it.
 5. **A completes and spins.** A resumes, collects the reply, prints reply/completion/timing, then spins without yielding. B's post-yield tail never resumes; idle is not reached in this demo.
 

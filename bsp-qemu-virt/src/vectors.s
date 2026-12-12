@@ -158,10 +158,11 @@ tyrne_irq_curr_el_trampoline:
  * ── SVC sync trampoline (current-EL +0x200 and lower-EL +0x400) ──────
  *
  * Installed at BOTH sync slots (T-021); the save → dispatch → ERET
- * mechanism is privilege-entry-agnostic. Saves the FULL register file
- * (x0..x30) plus SP_EL0, ELR_EL1, and SPSR_EL1 to a 272-byte frame,
+ * mechanism is privilege-entry-agnostic. Saves all GPRs (x0..x30)
+ * plus SP_EL0, ELR_EL1, and SPSR_EL1 to a 272-byte frame,
  * routes on ESR_EL1.EC, and — for SVC64 (EC == 0x15) — calls the Rust
- * dispatcher with a pointer to the frame, then restores and ERETs. Any
+ * dispatcher with a pointer to that frame after saving FP/SIMD state.
+ * It then restores both frames and ERETs. Any
  * other sync cause (data/instruction abort, etc.) falls through to the
  * panic path: those are out of scope for T-021's syscall arc.
  *
@@ -186,6 +187,7 @@ tyrne_irq_curr_el_trampoline:
  * ELR_EL1 + SPSR_EL1 are restored to their trapped values. Audit:
  * UNSAFE-2026-0029.
  */
+.equ SVC_FP_SPILL_SIZE, (2 * 8 + 32 * 16)
 tyrne_sync_trampoline:
     sub     sp, sp, #272
     stp     x0,  x1,  [sp, #0x00]
@@ -217,9 +219,54 @@ tyrne_sync_trampoline:
     cmp     x0,  #0x15
     b.ne    1f
 
-    // SVC: hand the frame pointer to the Rust dispatcher.
-    mov     x0,  sp
+    // A Rust call can write SIMD registers even on integer-only paths.
+    // The 528-byte spill is assembly-owned and stays on this task's stack
+    // across a cooperative switch. Rust sees only the 272-byte GPR frame.
+    sub     sp,  sp, #SVC_FP_SPILL_SIZE
+    mrs     x0,  fpcr
+    mrs     x1,  fpsr
+    stp     x0,  x1,  [sp, #0x000]
+    stp     q0,  q1,  [sp, #0x010]
+    stp     q2,  q3,  [sp, #0x030]
+    stp     q4,  q5,  [sp, #0x050]
+    stp     q6,  q7,  [sp, #0x070]
+    stp     q8,  q9,  [sp, #0x090]
+    stp     q10, q11, [sp, #0x0B0]
+    stp     q12, q13, [sp, #0x0D0]
+    stp     q14, q15, [sp, #0x0F0]
+    stp     q16, q17, [sp, #0x110]
+    stp     q18, q19, [sp, #0x130]
+    stp     q20, q21, [sp, #0x150]
+    stp     q22, q23, [sp, #0x170]
+    stp     q24, q25, [sp, #0x190]
+    stp     q26, q27, [sp, #0x1B0]
+    stp     q28, q29, [sp, #0x1D0]
+    stp     q30, q31, [sp, #0x1F0]
+    msr     fpcr, xzr
+    msr     fpsr, xzr
+    add     x0,  sp, #SVC_FP_SPILL_SIZE
     bl      syscall_entry
+
+    ldp     q0,  q1,  [sp, #0x010]
+    ldp     q2,  q3,  [sp, #0x030]
+    ldp     q4,  q5,  [sp, #0x050]
+    ldp     q6,  q7,  [sp, #0x070]
+    ldp     q8,  q9,  [sp, #0x090]
+    ldp     q10, q11, [sp, #0x0B0]
+    ldp     q12, q13, [sp, #0x0D0]
+    ldp     q14, q15, [sp, #0x0F0]
+    ldp     q16, q17, [sp, #0x110]
+    ldp     q18, q19, [sp, #0x130]
+    ldp     q20, q21, [sp, #0x150]
+    ldp     q22, q23, [sp, #0x170]
+    ldp     q24, q25, [sp, #0x190]
+    ldp     q26, q27, [sp, #0x1B0]
+    ldp     q28, q29, [sp, #0x1D0]
+    ldp     q30, q31, [sp, #0x1F0]
+    ldp     x0,  x1,  [sp, #0x000]
+    msr     fpcr, x0
+    msr     fpsr, x1
+    add     sp,  sp, #SVC_FP_SPILL_SIZE
 
     // Restore the (now result-bearing) frame and ERET. x0/x1 are scratch
     // for the system-register restores, so they are reloaded LAST.

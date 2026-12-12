@@ -170,13 +170,13 @@ pub struct SyscallContext<'a, M: Mmu> {
 /// a typed [`SyscallError`] as a value. No register-supplied value can drive
 /// this function to `panic!` / `unwrap` / `expect`.
 ///
-/// Scope: this property is **syscall-input-scoped** — it covers the
-/// dispatcher's response to the register frame of an `SVC`. It is distinct from
-/// EL0 **execution-time faults**: a non-`SVC` synchronous fault (illegal
-/// instruction, unmapped deref by running EL0 code) is *not* handled here and in
-/// v1 routes to the kernel panic handler — a denial-of-self (the faulting task
-/// harms only itself), not an escalation. Containing such faults is the deferred
-/// K3-4 item.
+/// This property covers the dispatcher's response to the `SVC` register frame.
+/// The BSP routes synchronous EL0 execution faults, such as a data abort, to
+/// the kernel panic handler. On the single-core v1 system this halts the whole
+/// kernel. Phase C defines the interim SMP stop policy before preemptive EL0.
+/// Phase E owns per-task fault containment ([K3-4]).
+///
+/// [K3-4]: https://github.com/HodeTech/Tyrne/blob/main/docs/roadmap/phases/phase-c.md#carry-forwards-from-phase-b-closed-2026-06-01
 #[must_use]
 pub fn dispatch<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: SyscallArgs) -> SyscallEffect {
     let Some(number) = SyscallNumber::decode(args.number) else {

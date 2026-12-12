@@ -43,9 +43,8 @@ use tyrne_kernel::syscall::{
 /// (`x0`–`x29` as 15 pairs, then `x30`/`SP_EL0`, then `ELR_EL1`/`SPSR_EL1`),
 /// 16-byte SP-aligned. Unlike the IRQ [`TrapFrame`][crate::exceptions::TrapFrame]
 /// (which saves only the AAPCS64 caller-saved set), the syscall frame saves the
-/// **full** general-purpose register file plus `SP_EL0` so it is a complete
-/// snapshot of the trapped context — the shape a real EL0 task (B6) and any
-/// future preemption arc require.
+/// **full** general-purpose register file plus `SP_EL0`. The trampoline
+/// preserves FP/SIMD in a separate assembly-owned spill under ADR-0048.
 ///
 /// Fields are private: the only reader/writer is [`syscall_entry`] in this
 /// module, and keeping the raw register snapshot un-`pub` avoids exposing

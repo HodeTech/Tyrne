@@ -2,7 +2,7 @@
 
 Tasks belonging to [Phase B.2 — Consolidation & Hardening](../../../roadmap/phases/phase-b2.md), the bridge phase between Phase B and Phase C. The phase is governed by [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md): it is a **mandatory gate** — Phase C (and D) cannot open until its exit bar is met.
 
-All 46 tasks were opened on 2026-10-11. Task IDs continue the project-wide sequence (T-029 was the last Phase B task). The 141 plan items of `phase-b2.md` are all accounted for (see [Coverage](#coverage)); the 71 polish items stay in `phase-b2.md` as an opportunistic backlog and are **not** exit-gating as a set. Tasks that consume polish gate only their plan items; T-036 and T-056 are optional for the phase exit. The requested Track B.2-1 sequence below includes T-036 explicitly; the approved Track B.2-2 sequence includes full T-056 implementation.
+The opening 46 tasks date to 2026-10-11. The readiness sweep added T-076 for two v1 source documentation corrections. Task IDs continue the project-wide sequence from Phase B's T-029. [Coverage](#coverage) maps the 141 opening items; the [pre-merge verification packet](../../reports/2026-12-12-phase-b2-verification.md) records their dispositions. The 71 polish items form an opportunistic backlog. T-036 and T-056 were optional for phase exit and completed in Tracks B.2-1 and B.2-2 respectively.
 
 ## How to use this folder
 
@@ -10,7 +10,7 @@ All 46 tasks were opened on 2026-10-11. Task IDs continue the project-wide seque
 2. Pick the next task from the [recommended order](#recommended-order). Each task's `Dependencies` field is binding; `Informs` is advisory. For the maintainer-requested Track B.2-1 sequence below, the Accepted ADR-0040 execution policy permits a successor after its predecessor's implementation, applicable gates and two fresh review rounds pass on `development`; the predecessor remains `In Review` pending the final PR. Accepted [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) extends that reviewed-execution exception to the approved Track B.2-2 sequence below only. Accepted [ADR-0045](../../../decisions/0045-phase-b2-reviewed-delivery.md) applies the reviewed-dependency rule to the [remaining B.2 delivery](../../reports/2026-12-12-phase-b2-remaining-preflight-and-plan.md), with completion authority reserved to the maintainer.
 3. Start it with the [`start-task`](../../../../.agents/skills/start-task/SKILL.md) skill's status rules (`Ready` → `In Progress`; update [`current.md`](../../../roadmap/current.md)).
 4. **Every task begins by re-verifying its plan item against the live tree** (ADR-0040 rule 5). The source review was static; if an item no longer reproduces, close the task with evidence and no code change.
-5. Tasks marked `Draft` carry an open design decision (listed in the task under *Open decisions*); settle design policy through an ADR or an appropriate clarification rider before implementing. Routine implementation choices belong in task history. (T-075 is `Draft` for a different reason: its dependency set is still growing; promote it to `Ready` when the last implementation task is `In Review`.)
+5. Settle open design decisions recorded in `Draft` tasks through an ADR or an appropriate clarification before implementing. Record routine implementation choices in task history. T-075 was opened in `Draft` to collect the closure dependencies and started after the last implementation step passed its reviewed dependency gate.
 
 ## Track B.2-1 implementation sequence (approved 2026-10-11)
 
@@ -157,11 +157,11 @@ flowchart LR
     T072 --> T076
 ```
 
-## Remaining work after Track B.2-2 completion
+## Historical snapshot after Track B.2-2 completion (2026-10-16)
 
-There are 46 tasks: 20 Done, 19 Ready and 7 Draft; none are In Review or In Progress. T-045–T-056, including all ADR-0044 evidence-retention maintenance, are Done after maintainer-authorized PR49 merge and verified first-main gates. The [completion retrospective](../../reviews/business-reviews/2026-10-16-phase-b2-track2-completion.md) records the actual source, delivery and remaining scope. The other 26 tasks remain unimplemented. T-056 remains optional for general phase exit and was fully delivered here.
+At this checkpoint the inventory was 46 tasks, with 20 Done, 19 Ready and seven Draft. The [completion retrospective](../../reviews/business-reviews/2026-10-16-phase-b2-track2-completion.md) records PR49's actual source, the verified first-main gates and the scope remaining then. Read [current.md](../../../roadmap/current.md) for the live census.
 
-| Scope | Tasks | Count | Current boundary |
+| Scope | Tasks | Count | Boundary at the checkpoint |
 |-------|-------|------:|------------------|
 | B.2-2 documentation cascade | T-045–T-056 | 12 | Done after PR49 merge, explicit completion authorization and verified first-main gates; all maintenance criteria closed. |
 | B.2-3 correctness and robustness | T-038–T-044 | 7 | Unimplemented; T-038 Ready/HIGH is next. |
@@ -172,7 +172,7 @@ There are 46 tasks: 20 Done, 19 Ready and 7 Draft; none are In Review or In Prog
 
 **Maintenance complete (2026-10-16):** T-049/T-056 close the approved [cleanup plan](../../reports/2026-10-16-pr49-evidence-cleanup.md) under [ADR-0044](../../../decisions/0044-review-evidence-retention.md), including immutable recovery, bounded history/citation migration, both fresh rounds per unit and required footprint enforcement. Merged-source CI and ordinary clone are verified; no raw evidence or historical verdict was discarded.
 
-**Following implementation:** HIGH [T-038](T-038-console-write-x2-clobber.md), Ready after completed T-037; no new ADR required, but its UNSAFE-2026-0033 amendment, separate security review and userland/QEMU verification remain binding. It has not started in this track. Prioritize remaining correctness work under the existing waves; T-039/T-040 and other decision-bearing tasks need their recorded decisions first. ADR-0040's scope checkpoint follows CI and HIGH-correctness work; documentation delivery alone does not clear it. C/D remain gated on whole-phase closure, owned by T-075.
+The next target at that checkpoint was HIGH [T-038](T-038-console-write-x2-clobber.md). The [December execution plan and scope checkpoint](../../reports/2026-12-12-phase-b2-remaining-preflight-and-plan.md) record how that work and the decision-bearing tasks proceeded. T-075 owns the whole-phase closure gate for C and D.
 
 ## Recommended order
 
@@ -195,5 +195,5 @@ Security-sensitive refactors — T-058, T-059, T-060, T-065, T-066, T-070, T-071
 ## Conventions
 
 - Files are named `T-NNN-<slug>.md`; sections follow [`../TEMPLATE.md`](../TEMPLATE.md); statuses follow the [vocabulary](../README.md#status-vocabulary). The `Phase` field reads `B.2` and `Milestone` reads `Track B.2-N` (T-074 reads `Track B.2 readiness`, T-075 reads `B.2 closure`).
-- When a task is split, the original ID stays and the new tasks take the next free numbers (continue after T-075); add them to this index in the same change.
+- When a task is split, the original ID stays. Assign new tasks the next free project-wide IDs and add them to this index in the same change.
 - When a task becomes `Done`, add a `date_done` field to its frontmatter (the T-019 precedent, formalised by [T-048](T-048-phase-b-task-corpus-sync.md)) and update this index.

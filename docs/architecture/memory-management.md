@@ -78,7 +78,7 @@ Read permission is implicit. nG is cleared for GLOBAL and set otherwise; not eve
 
 ### The `MapperFlush` flush-token discipline
 
-`map` returns a [`MapperFlush`](../glossary.md#mapperflush) on success. A successful `unmap` returns the token and removed frame. A token holds the changed VA and the root of the live target. `flush(mmu, target)` compares roots. A match invalidates the VA in the current core's TLB using the shared ASID 0. A mismatch returns the pending token without invalidating anything.
+`map` returns a [`MapperFlush`](../glossary.md#mapperflush) on success. A successful `unmap` returns the token and removed frame. A root-bound token holds the changed VA and live target root. `flush(mmu, target)` uses the shared ASID 0 to invalidate the VA on the current core when roots match. It returns a pending token for a root mismatch or a rootless token requiring full invalidation.
 
 The capability wrappers keep the target live and discharge the token before returning. If the HAL returns a token for another root or requires full invalidation after committing a mutation, the wrapper fully invalidates the local TLB. Returning a map error at that point would allow a caller to recycle a frame that is already mapped. See [ADR-0009](../decisions/0009-mmu-trait.md#revision-notes).
 
@@ -131,7 +131,7 @@ Both kernel and non-SVC EL0 synchronous faults reach panic-class handling. No de
 
 ## Invariants
 
-- Bootstrap table reservations are aligned and zeroed before activation; kernel PC/SP/VBAR are high before freeing low translation.
+- Bootstrap table reservations are aligned and zeroed before activation. Kernel PC, SP and VBAR are high before disabling TTBR0 walks and clearing stale translations. The low bootstrap root remains reserved for later EL1 use.
 - Trusted USER mappings are separate from privileged TTBR1; current activation flushes ASID-0 translations before task execution.
 - PMM allocation excludes configured reservations and zeroes returned frames under its current single-core ownership contract.
 - AS creation checks authority/depth/capacity before root allocation; map/unmap's narrower current enforcement is explicit.

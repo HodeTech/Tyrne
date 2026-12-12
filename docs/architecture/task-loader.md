@@ -85,7 +85,7 @@ Raw flat carries no section metadata, so the loader cannot give `.rodata` and `.
 
 [ADR-0039](../decisions/0039-userland-build-pipeline.md)'s pipeline is `cargo build` for `aarch64-unknown-none` → pinned `rust-objcopy` → ignored `userland/hello/hello.bin` → BSP `include_bytes!`. [`tools/build-userland.sh`](../../tools/build-userland.sh) must run before building the BSP; [`tools/smoke.sh`](../../tools/smoke.sh) does this automatically for the matching profile when no explicit ELF is supplied. Debug and release share the `.bin` output path, so build/run those profiles sequentially.
 
-**Historical B4 sample:** the original 8-byte `mov w0, #42; ret` blob exercised loading only. It is no longer the embedded runnable image. At the verified source baseline, freshly built `hello` is 117 bytes in debug and 69 bytes in release; these are measured artifacts, not permanent format constants. The retained [runtime report](../analysis/reports/2026-10-13-t045-architecture-verification.md) records both hashes and traces.
+**Image history:** the original 8-byte `mov w0, #42; ret` sample exercised loading. The October [T-045 runtime report](../analysis/reports/2026-10-13-t045-architecture-verification.md) records the earlier debug and release digests. After T-038 repaired the register constraint, [T-065](../analysis/tasks/phase-b2/T-065-debug-console-feature-flag.md) verifies the current 117-byte debug and 69-byte release images by their reviewed hashes.
 
 ## Userspace VA layout
 
@@ -99,7 +99,7 @@ For either current image (less than one 4 KiB page) and the BSP's one-page stack
 | Stack base | `0x0080_1000` |
 | Initial SP / one-past stack | `0x0080_2000` |
 
-Fresh debug and release traces show `tyrne: high-half active`, entry into EL0 at PC `0x800000`, two SVC exceptions, `tyrne: userspace task exited` and `tyrne: all tasks complete`. The [current candidate traces](../analysis/tasks/phase-b2/T-074-phase-c-readiness-sweep.md#recorded-smoke-excerpt) verify the greeting with the explicit `debug-console` feature in both profiles. The normal hello binary is 117 bytes in debug and 69 in release. There is no current `tyrne: image loaded` banner: entry is observed in the exception log; SP/layout follow the loader and BSP setup, not a fabricated trace line. The report distinguishes manual exception counts from the smoke script's marker/fault assertions.
+The candidate's debug and release traces show `tyrne: high-half active`, entry into EL0 at PC `0x800000`, two SVC exceptions, `tyrne: userspace task exited` and `tyrne: all tasks complete`. [T-075](../analysis/reports/2026-12-12-phase-b2-verification.md#fault-and-audit-checks) records the explicit console feature in both profiles and distinguishes raw exception counts from the script's assertions. The exception log shows entry. SP and image layout follow the loader and BSP setup. The [earlier one-core baseline](../analysis/tasks/phase-b2/T-074-phase-c-readiness-sweep.md#recorded-smoke-excerpt) retains the readiness evidence.
 
 ## Audit-log surface
 

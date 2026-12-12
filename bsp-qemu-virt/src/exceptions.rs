@@ -132,8 +132,8 @@ enum PanicClass {
     /// Sync/FIQ/SError on any mode — generic "unhandled exception".
     Generic = 0,
     /// IRQ on `curr_el_sp0` or any lower-EL mode (i.e. not
-    /// `curr_el_spx`). v1 has no userspace and runs with `SPSel = 1`,
-    /// so an IRQ outside `curr_el_spx` indicates kernel-state corruption.
+    /// `curr_el_spx`). EL1 uses `SPSel = 1` and the v1 EL0 frame masks
+    /// IRQ delivery. These unhandled paths enter the kernel panic handler.
     UnhandledIrqMode = 1,
 }
 

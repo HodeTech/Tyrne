@@ -11,7 +11,7 @@ This guide describes the GitHub Actions pipeline configured in [`.github/workflo
 | `qemu-smoke` | pinned nightly + `llvm-tools-preview` + QEMU | ~2–4 min; 10 min bound | Missing debug/release EL0 markers, release greeting, panic/CPU-fault trace, build failure or expected-failure probe mismatch |
 | `arm64-host-check` | pinned nightly + `clippy` + `miri`, `ubuntu-24.04-arm` | 101 s first hosted run; 15 min bound | Native workspace check/clippy/test/Miri failure, wrong host or arch-only regression probe mismatch |
 | `host-stable-check` | stable (no extra components) | ~2 min | host crates failing to build or test on stable Rust |
-| `miri` | pinned nightly + `miri` component | ~1–2 min observed; historically budgeted ~10–15 min | Any Stacked Borrows violation in `cargo miri test --workspace --exclude tyrne-bsp-qemu-virt` |
+| `miri` | pinned nightly + `miri` component | ~1–2 min observed; historically budgeted ~10–15 min | Any Stacked Borrows violation in `cargo miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console` |
 | `coverage` | pinned nightly + `llvm-tools-preview` + `cargo-llvm-cov` | ~3–5 min | Coverage/tool errors are informational; excluded from required policy |
 | `performance-report` (separate workflow) | pinned nightly + LLVM + QEMU | 20 × 5 s watchdogs plus setup; 10 min bound | Visible workflow failure on measurement/build/upload error; no timing threshold and no merge gate |
 
@@ -35,7 +35,7 @@ cargo clippy --workspace --exclude tyrne-bsp-qemu-virt --all-targets -- -D warni
 tools/test-ci-gates.sh --arm-host
 cargo test --workspace --exclude tyrne-bsp-qemu-virt
 cargo miri setup
-cargo miri test --workspace --exclude tyrne-bsp-qemu-virt
+cargo miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console
 ```
 
 The ARM-only probe first requires the exact workspace clippy command to pass on the unmodified temporary copy, with a private Cargo target. A failing clean baseline stops before mutation, including when it emits one of the recognized error classes. It then restores hello's six arch-only predicates in that same copy and requires the exact workspace clippy command to exit 101 with either the full duplicate-`panic_impl` diagnostic or `error: unwinding panics are not supported without std`. Cargo's parallel all-targets build can report the test harness or normal `no_std` binary first. The probe prints the diagnostic actually observed; tool failures, unrelated errors and unexpected success are refused. `python3 tools/test-arm-host-probe.py` permanently exercises both observed compiler failures and refusal/cleanup paths with offline fixtures. A successful probe means the compiler rejected the regression, not that Miri failed in production. It refuses non-ARM Rust hosts, uses a private Cargo target and removes the temporary copy on exit. [T-036](../analysis/tasks/phase-b2/T-036-ci-arm64-host-check-job.md) separates Apple Silicon, hosted Linux ARM, final PR and post-merge evidence. Its exact display name is `ARM64 host check + clippy + tests + Miri (nightly)`; live registration completed on 2026-10-12 after hosted green and both fresh review rounds.
@@ -233,7 +233,7 @@ To bump either pin:
 
 1. Open an issue titled "Bump &lt;pin&gt; to &lt;new-version&gt;" stating the reason (new Miri check we want, a compiler feature we need, a cargo-llvm-cov bug fix, a security advisory, routine refresh).
 2. Update `NIGHTLY_PIN` in both workflows, or `tool: cargo-llvm-cov@…` in `ci.yml`, then refresh the "Current pins" list above.
-3. Run `cargo +nightly-YYYY-MM-DD miri test --workspace --exclude tyrne-bsp-qemu-virt` and `cargo +nightly-YYYY-MM-DD llvm-cov --workspace --exclude tyrne-bsp-qemu-virt --exclude tyrne-user --exclude tyrne-userland-hello --summary-only` locally; make sure both are green on the new pin.
+3. Run `cargo +nightly-YYYY-MM-DD miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console` and `cargo +nightly-YYYY-MM-DD llvm-cov --workspace --features tyrne-kernel/debug-console --exclude tyrne-bsp-qemu-virt --exclude tyrne-user --exclude tyrne-userland-hello --summary-only` locally. Both must pass on the new pin.
 4. Land the pin bump in its own commit with `Refs:` to the issue. The two pins can be bumped together or independently.
 
 ## Weekly performance reports

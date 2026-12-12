@@ -20,7 +20,7 @@ The plan is a **sequence**, not a schedule: there are no dates. Later phases are
 | [I](phase-i.md) | Mobile | Light | First prototype boot on phone-class hardware. |
 | [J](phase-j.md) | AI-native userspace layer (opt-in) | Sketch | Optional AI-integrated features running entirely in userspace above the kernel's trust boundary. Per [ADR-0015](../../decisions/0015-ai-integration-stance.md). |
 
-**Where we are (2026-10-16):** Track B.2-2 / T-045–T-056 is Done after maintainer-authorized [PR49](https://github.com/HodeTech/Tyrne/pull/49) merge and verified first-main gates. The [completion retrospective](../../analysis/reviews/business-reviews/2026-10-16-phase-b2-track2-completion.md) records all twelve delivered tasks, 161 checked criteria, completed evidence-retention maintenance and source-bound validation. Phase B.2 has 20 Done / 19 Ready / 7 Draft tasks; 26 remain unimplemented. HIGH T-038 is next, Ready and unstarted. Track B.2-1 remains Done; Phase B.2 stays Active and continues to gate C/D.
+**Where we are (2026-12-12):** Phase B.2 is active and gates C and D. Tracks B.2-1 and B.2-2 are Done. The [pre-merge verification packet](../../analysis/reports/2026-12-12-phase-b2-verification.md) records the remaining tracks and Phase C readiness. [Current focus](../current.md) records the candidate's live review and integration state.
 
 ## Dependency sketch
 

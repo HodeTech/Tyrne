@@ -29,7 +29,7 @@ The installed +0x200 path was the B5 EL1-stub proxy. The real +0x400 path was ru
 
 ### Dispatch flow (IRQ path)
 
-The current-EL IRQ trampoline saves a 192-byte frame: x0–x18, LR, ELR_EL1 and SPSR_EL1, plus 16 reserved bytes. Callee-saved GPRs survive the ordinary Rust call ABI. Reserved bytes are not written by assembly and the custom Debug formatter redacts them; that redaction is not an independent Rust validity or memory-safety proof. A compile-time size assertion pins 192 bytes, while review must still check field offsets against assembly.
+The current-EL IRQ trampoline saves a 192-byte frame containing x0–x18, LR, ELR_EL1, SPSR_EL1 and 16 reserved bytes. Callee-saved GPRs survive the ordinary Rust call ABI. Compile-time assertions pin each field offset and the 192-byte size, and require the Rust alignment to fit the 16-byte alignment supplied by assembly. Assembly leaves the reserved bytes unwritten. The Rust handler receives a raw pointer and leaves it unused. The future Phase C handler must initialize those bytes or represent them as uninitialized storage before borrowing a complete `TrapFrame`.
 
 The IRQ path neither switches tasks nor mutates the scheduler.
 
@@ -43,11 +43,11 @@ flowchart TB
     A -->|other nonspurious IRQ| E[EOI then panic]
 ```
 
-There is **no SIMD register save** in this IRQ frame. Boot enables FP/SIMD; cooperative d8–d15 preservation and first-entry scrub do not repair that asynchronous gap. Full trap-state preservation is a [Phase D](../roadmap/phases/phase-d.md) hardware prerequisite, not an assurance established by QEMU's default no-IRQ demo.
+The IRQ frame saves GPRs and system state. Boot enables FP/SIMD, so [C3](../roadmap/phases/phase-c.md#milestone-c3--preemptive-scheduler-with-timer-tick) must preserve asynchronous state or enforce non-use before the tick and preemptive EL0. Phase D verifies the chosen behavior on real hardware.
 
 ### Syscall dispatch (sync / SVC path) — T-021
 
-`SyscallTrapFrame` is 272 bytes: x0–x30, SP_EL0, ELR_EL1 and SPSR_EL1 (34 saved u64 values, with no padding). Its `repr(C)` layout mirrors assembly. The build verifies size, alignment and every assembly-accessed field offset under [ADR-0046](../decisions/0046-compile-time-assembly-layout-checks.md). It likewise does not save full SIMD/FP state. The input ABI uses x8 for number and x0–x5 for arguments; status/payload return through x0–x7.
+`SyscallTrapFrame` is 272 bytes and holds x0–x30, SP_EL0, ELR_EL1 and SPSR_EL1. The build verifies its size, alignment and every assembly-accessed field offset under [ADR-0046](../decisions/0046-compile-time-assembly-layout-checks.md). For an SVC64 dispatch, assembly reserves 528 more bytes for q0–q31, FPCR and FPSR and restores them on return. [ADR-0048](../decisions/0048-svc-fp-state-preservation.md) records the stack and control-flow contract. The input ABI uses x8 for number and x0–x5 for arguments. Status and payload return through x0–x7.
 
 Actual EL0 SVC processing has a returning and a non-returning arm.
 
@@ -119,11 +119,11 @@ These are existing audit scopes; this prose-only refresh introduces no new unsaf
 
 ## Invariants
 
-- VBAR is aligned/installed before IRQ unmasking and rebased high before low-root release.
+- VBAR is aligned and installed before IRQ unmasking. It is rebased high before the boot transition disables TTBR0 walks and clears stale translations.
 - Spurious acknowledgements do not EOI; recognized timer IRQ masks its source and EOIs; other active IDs EOI before panic.
 - Syscall frame GPR layout matches assembly; each return/control effect follows its distinct resume/yield/terminate path.
 - User-copy authority/range/page validation precedes debug output; default release decode rejects console 5 first.
-- Current IRQ handling performs no scheduling; complete FP/SIMD preservation, hostile fault containment and IRQ-rich stack headroom are not supplied by these invariants.
+- Current IRQ handling performs no scheduling. Asynchronous FP/SIMD preservation and IRQ-rich stack headroom are C3 gates. Per-task fault containment belongs to Phase E.
 
 ## Trade-offs
 
