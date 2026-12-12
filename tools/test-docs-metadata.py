@@ -893,10 +893,20 @@ class MetadataTests(unittest.TestCase):
         for task in (self.root / "docs/analysis/tasks/phase-x").glob("T-*.md"):
             task.write_text(task.read_text().replace("Track X-1", "X1"), encoding="utf-8")
         self.clean("live")
-        for selection in ("X", "Y1", "X-1", "X11", "X1oops", "X1.2", "X1.X2", "X1;X2", "X1,X2"):
+        for selection in ("X", "Y1", "X-1", "X11", "X1oops", "X1.2", "X1.X2", "X1;X2", "X1,X2",
+                          "X1, X2", "X1; X2", "X1 / X2", "X1 - X2"):
             with self.subTest(selection=selection):
                 source.write_text(current.replace("X1,", selection + ","), encoding="utf-8")
                 self.rejects("live", "live-state")
+        source.write_text(current, encoding="utf-8")
+        task = self.root / "docs/analysis/tasks/phase-x/T-081-work.md"
+        original = task.read_text()
+        for suffix in (";X2", "(X2", "0", ".2"):
+            with self.subTest(suffix=suffix):
+                task.write_text(original.replace("** X1\n", "** X1" + suffix + "\n"), encoding="utf-8")
+                self.rejects("live", "live-state")
+        task.write_text(original.replace("** X1\n", "** X1 (fixture)\n"), encoding="utf-8")
+        self.clean("live")
 
     def test_live_unknown_selection_cannot_pass_with_an_empty_table(self):
         source = self.live(active=False)

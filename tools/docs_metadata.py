@@ -648,10 +648,11 @@ def check_live(corpus):
         corpus.issue(path, fields["Active phase"][1], "live-state", str(error))
         return
     # Track B.2-1 is a bridge subdivision. Regular milestones are named C1, C2, ...
-    track = re.match(r"([A-Z](?:(?:\.[0-9]+)*-)?[0-9]+)(?=[,.;]?(?:[ \t]|$))",
-                     inline_text(fields["Selected track"][0]))
-    if not track:
-        corpus.issue(path, fields["Selected track"][1], "live-state", "Unsupported selected track identity")
+    raw_selection = inline_text(fields["Selected track"][0]).strip()
+    token = r"[A-Z](?:(?:\.[0-9]+)*-)?[0-9]+"
+    track = re.match(r"(" + token + r")(?=[,.;]?(?:[ \t]|$))", raw_selection)
+    if not track or re.search(r"\b" + token + r"\b", raw_selection[track.end():]):
+        corpus.issue(path, fields["Selected track"][1], "live-state", "Expected one track or milestone")
         return
     identity = track[1]
     bridge = "-" in identity
@@ -659,7 +660,7 @@ def check_live(corpus):
     if Path(phase).stem != "phase-" + owner.lower():
         corpus.issue(path, fields["Selected track"][1], "live-state", "Selection belongs to another phase")
         return
-    selection = re.compile(re.escape(("Track " if bridge else "") + identity) + r"(?=$|[ (;])")
+    selection = re.compile(re.escape(("Track " if bridge else "") + identity) + r"(?=$|[ \t])")
     phase_folder = "docs/analysis/tasks/" + Path(phase).stem
     records = {}
     selected = set()
