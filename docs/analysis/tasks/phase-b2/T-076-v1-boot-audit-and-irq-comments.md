@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), under the maintainer's Phase B.2 delegation
 - **Dependencies:** [T-069](T-069-unsafe-log-corrections.md), [T-072](T-072-doc-comment-hygiene.md)
@@ -19,10 +19,10 @@ The [Phase C review-derived inventory](../../../roadmap/phases/phase-c.md#review
 
 ## Acceptance criteria
 
-- [ ] Normal and benchmark BSP `StaticCell` accesses that cite the PL011 constructor tag use UNSAFE-2026-0010 instead. Preserve the legitimate early and persistent UART constructor citations and the separate GIC audit reference.
-- [ ] Vector comments describe the active AArch64 EL0 path and the v1 unhandled IRQ slots. State the Phase C routing dependency where relevant.
-- [ ] Runtime code and assembly directives remain byte-for-byte identical in source. Verify matching useful load sections for both profiles, prescribed ordinary single-core smoke, and the docs/audit checks.
-- [ ] The readiness index names this completed v1 documentation work and preserves the separate C1/C2 synchronization and C3 IRQ gates.
+- [x] Normal and benchmark BSP `StaticCell` accesses that cite the PL011 constructor tag use UNSAFE-2026-0010 instead. Preserve the legitimate early and persistent UART constructor citations and the separate GIC audit reference.
+- [x] Vector comments describe the active AArch64 EL0 path and the v1 unhandled IRQ slots. State the Phase C routing dependency where relevant.
+- [x] Runtime code and assembly directives remain byte-for-byte identical in source. Verify matching useful load sections for both profiles, prescribed ordinary single-core smoke, and the docs/audit checks.
+- [x] The readiness index names this completed v1 documentation work and preserves the separate C1/C2 synchronization and C3 IRQ gates.
 
 ## Out of scope
 
@@ -35,9 +35,9 @@ Correct each owner tag against the surrounding operation and append the covered 
 
 ## Definition of done
 
-- [ ] Formatting, kernel Clippy, docs consistency and bidirectional audit checks pass.
-- [ ] Ordinary QEMU smoke passes with the expected serial markers and two manually inspected EL0 SVCs.
-- [ ] Both independent review rounds and corrections are recorded with T-074. Task and live roadmap record In Review.
+- [x] Formatting, kernel Clippy, docs consistency and bidirectional audit checks pass.
+- [x] Ordinary QEMU smoke passes with the expected serial markers and two manually inspected EL0 SVCs.
+- [x] Both independent review rounds and corrections are recorded with T-074. Task and live roadmap record In Review.
 
 ## Design notes
 
@@ -49,6 +49,7 @@ This pull-forward consumes two v1 documentation findings from the Phase C review
 |------|----------|------|
 | 2026-12-12 | Delegated readiness decision | Opened under Track B.2-5. Both prerequisite steps have reviewed evidence under ADR-0045. |
 | 2026-12-12 | Implementing agent | `eea7369` corrects ten `kernel_main_high` and three `perf_bench::run` tags and updates the AArch32 and unhandled IRQ comments. No executable token or assembly directive changes. The two legitimate PL011 coordinates remain. |
+| 2026-12-12 | Independent code and security reviewers | [Both code rounds](../../reviews/code-reviews/2026-12-12-phase-b2-step11.md) and [both security rounds](../../reviews/security-reviews/2026-12-12-phase-b2-step11.md) complete through `f8e8abb`. |
 
 Both archives, `e86aec9` and `eea7369`, built with the same profile and matching hello image. The flat load bytes extracted with `llvm-objcopy -O binary` were identical for all six profile and feature combinations.
 

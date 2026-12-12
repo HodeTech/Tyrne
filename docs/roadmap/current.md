@@ -6,13 +6,13 @@ The live pointer to selected work, task states and review triggers. Dated banner
 ## Live state — 2026-12-12
 
 - **Active phase:** [B.2 — Consolidation & Hardening](phases/phase-b2.md), mandatory whole-phase gate before C/D under [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md). Phase C and D remain gated.
-- **Selected track:** B.2-5 v1 audit references, grouped with Phase C readiness.
-- **Active task:** [T-076](../analysis/tasks/phase-b2/T-076-v1-boot-audit-and-irq-comments.md) — In Progress, grouped with the [T-074 readiness sweep](../analysis/tasks/phase-b2/T-074-phase-c-readiness-sweep.md).
+- **Selected track:** B.2-5 final audit and readiness reviewed.
+- **Active task:** None. The readiness group is in review.
 - **Working branch:** development, as requested by the maintainer.
 - **Last completed work:** Track B.2-2 / T-045–T-056, Done on 2026-10-16 (Europe/Istanbul) after [PR49](https://github.com/HodeTech/Tyrne/pull/49) merge at `52fa323`, verified first-main gates and explicit authorization. Track B.2-1 / T-030–T-037 remains Done after PR48.
 - **Historical completion:** [T-029](../analysis/tasks/phase-b/T-029-perf-microbench.md), Phase 1 [PR #44](https://github.com/HodeTech/Tyrne/pull/44) and Phase 2 [PR #45](https://github.com/HodeTech/Tyrne/pull/45), both merged 2026-06-01. Its recovered dated banner is in the archive.
 - **Last completed milestone:** B6 / Phase B, closed by [PR #43](https://github.com/HodeTech/Tyrne/pull/43) on 2026-06-01 at `ca932ac`; b6-closure is merged and retired. No Phase B closure review remains pending.
-- **In review:** T-038–T-044, T-057–T-073. **Phase inventory:** 47 tasks — 20 Done, 24 In Review, 2 In Progress, 1 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
+- **In review:** T-038–T-044, T-057–T-074 and T-076. **Phase inventory:** 47 tasks — 20 Done, 26 In Review, 1 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
 
 ### Selected task states
 
@@ -22,12 +22,12 @@ The live pointer to selected work, task states and review triggers. Dated banner
 | [T-070](../analysis/tasks/phase-b2/T-070-trap-frame-offset-assertions.md) | In Review |
 | [T-071](../analysis/tasks/phase-b2/T-071-unsafe-contract-hardening.md) | In Review |
 | [T-072](../analysis/tasks/phase-b2/T-072-doc-comment-hygiene.md) | In Review |
-| [T-076](../analysis/tasks/phase-b2/T-076-v1-boot-audit-and-irq-comments.md) | In Progress |
+| [T-076](../analysis/tasks/phase-b2/T-076-v1-boot-audit-and-irq-comments.md) | In Review |
 
 ### Next work and review triggers
 
-- **Next work:** Step 11 reconciles the Phase C readiness items and captures the one-core baseline ([T-074](../analysis/tasks/phase-b2/T-074-phase-c-readiness-sweep.md)).
-- **Next review trigger:** Commit and verify the Phase C readiness sweep, then run two fresh code and security reviews.
+- **Next work:** Step 12 prepares the integrated candidate and verification packet ([T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md)).
+- **Next review trigger:** Run the final matrix and both independent reviews of the pre-merge packet.
 - **Following correctness work:** The [ADR-0040 scope checkpoint](../analysis/reports/2026-12-12-phase-b2-remaining-preflight-and-plan.md#scope-checkpoint) retains the full scope. Whole-phase readiness and closure remain T-074 and T-075.
 
 ### Active decisions
@@ -35,6 +35,8 @@ The live pointer to selected work, task states and review triggers. Dated banner
 [ADR-0030](../decisions/0030-syscall-abi.md), [ADR-0031](../decisions/0031-initial-syscall-set.md), [ADR-0033](../decisions/0033-kernel-high-half-migration.md), [ADR-0037](../decisions/0037-el0-entry-context.md), [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md), [ADR-0039](../decisions/0039-userland-build-pipeline.md), [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md), [ADR-0042](../decisions/0042-descriptive-test-names.md), [ADR-0043](../decisions/0043-documentation-corpus-consistency.md), [ADR-0044](../decisions/0044-review-evidence-retention.md), [ADR-0045](../decisions/0045-phase-b2-reviewed-delivery.md), [ADR-0046](../decisions/0046-compile-time-assembly-layout-checks.md) and [ADR-0047](../decisions/0047-frame-provider-ownership-contract.md) are Accepted. [ADR-0041](../decisions/0041-test-name-prefix-policy-recovery.md) is Superseded by ADR-0042. The [complete ADR index](../decisions/README.md) includes all filed statuses and reserved 0034. T-016 is completed history, not a draft task.
 
 ### Last reviews
+
+- **2026-12-12:** both Step 11 [code](../analysis/reviews/code-reviews/2026-12-12-phase-b2-step11.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step11.md) rounds approve through `f8e8abb`.
 
 - **2026-12-12:** both Step 10 [code](../analysis/reviews/code-reviews/2026-12-12-phase-b2-step10.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) rounds complete with committed corrections.
 
