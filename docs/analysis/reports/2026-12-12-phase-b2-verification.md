@@ -30,15 +30,15 @@ The reviewed coverage adjustments preceded their associated changes. T-060 tests
 
 Rows below follow the order of each [Track sub-breakdown](../../roadmap/phases/phase-b2.md). Repeated observations each have a row and share an owner where the original plan did so. Each task links its reviewed source through the table above or its historical completion record.
 
-| Track | Items | Addressed by task | At kickoff | Measured deferral |
-|---|---:|---:|---:|---:|
-| B.2-1 | 12 | 12 | 0 | 0 |
-| B.2-2 | 58 | 57 | 1 | 0 |
-| B.2-3 | 16 | 16 | 0 | 0 |
-| B.2-4 | 32 | 32 | 0 | 0 |
-| B.2-5 | 21 | 21 | 0 | 0 |
-| B.2-6 | 2 | 1 | 0 | 1 |
-| **Total** | **141** | **139** | **1** | **1** |
+| Track | Items | Addressed by task | At kickoff | Measured deferral | Partial with integration evidence outstanding |
+|---|---:|---:|---:|---:|---:|
+| B.2-1 | 12 | 12 | 0 | 0 | 0 |
+| B.2-2 | 58 | 57 | 1 | 0 | 0 |
+| B.2-3 | 16 | 16 | 0 | 0 | 0 |
+| B.2-4 | 32 | 31 | 0 | 0 | 1 |
+| B.2-5 | 21 | 21 | 0 | 0 | 0 |
+| B.2-6 | 2 | 1 | 0 | 1 | 0 |
+| **Total** | **141** | **138** | **1** | **1** | **1** |
 
 ### Track B.2-1
 
@@ -164,7 +164,7 @@ Rows below follow the order of each [Track sub-breakdown](../../roadmap/phases/p
 | 17 | Status block compile-time bounds | [T-063](../tasks/phase-b2/T-063-syscall-error-taxonomy-polish.md) | Addressed |
 | 18 | SDK status classification | [T-064](../tasks/phase-b2/T-064-tyrne-user-api-polish.md) | Addressed |
 | 19 | Complete BSP binding and fallback coverage | [T-066](../tasks/phase-b2/T-066-bsp-syscall-context-extraction.md) | Addressed |
-| 20 | EL0 trust-boundary evidence | [T-067](../tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) | Addressed by the recorded acceptance and design decision |
+| 20 | EL0 trust-boundary evidence | [T-067](../tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) | Partial. Host rejection and ordinary EL0 integration passed. Combined real-EL0/BSP-MMU rejection evidence is outstanding. |
 | 21 | IPC peek generation housekeeping | [T-068](../tasks/phase-b2/T-068-kernel-tests-and-nits-bundle.md) | Addressed |
 | 22 | Endpoint capability self-transfer | [T-068](../tasks/phase-b2/T-068-kernel-tests-and-nits-bundle.md) | Addressed |
 | 23 | Arena full index-domain capacity | [T-068](../tasks/phase-b2/T-068-kernel-tests-and-nits-bundle.md) | Addressed |
@@ -233,7 +233,7 @@ The final host and BSP matrices used fresh archives of `24b3a74b99276d485b191fcd
 
 The final candidate retained the seven CI jobs, six required contexts and the informational coverage lane defined in the workflow and versioned policy. Hosted CI at the publication revision and first merged main require the live repository. The above local checks establish the candidate outcome on this host.
 
-The local handoff directory is `../Tyrne-review-evidence/2026-12-12-phase-b2/` relative to this repository root. The final archive `phase-b2-final-evidence.tar.gz` has SHA-256 `9f4d2d57f66aab7fbdb34010854d03fc8d37f32d30378afd2bc6a7326949afb0` and 530 verified payloads. It retains the final matrices, linked checks, exact stack reproduction and three-source timing inputs. Check the outer digest, extract, then run `shasum -a 256 -c SHA256SUMS` from the payload directory. Independent extraction also reproduced the stack results. The earlier round snapshots remain in `phase-b2-local-evidence.tar.gz` (443 payloads) and `phase-b2-candidate-evidence.tar.gz` (512 payloads), with their own outer and inner manifests. The directory is outside the Git worktree in the maintainer's local workspace.
+The local handoff directory is `../Tyrne-review-evidence/2026-12-12-phase-b2/` relative to this repository root. The final archive `phase-b2-final-evidence.tar.gz` has SHA-256 `9f4d2d57f66aab7fbdb34010854d03fc8d37f32d30378afd2bc6a7326949afb0` and 530 verified payloads. It retains the final matrices, linked checks, exact stack reproduction and three-source timing inputs. Check the outer digest, extract, then run `shasum -a 256 -c SHA256SUMS` from the payload directory. Independent extraction also reproduced the stack results. The earlier round snapshots remain in `phase-b2-local-evidence.tar.gz` (443 payloads) and `phase-b2-candidate-evidence.tar.gz` (512 payloads), with their own outer and inner manifests. The directory is outside the Git worktree in the maintainer's local workspace. A reviewer with a clean clone can independently rebuild the stack bound and regenerate the linked SVC inputs using the [Git-based reproduction](../../guides/review-evidence.md#reproduce-the-pr-50-svc-stack-bound).
 
 ### Fault and audit checks
 
@@ -248,6 +248,8 @@ Source tags in Rust and assembly match the unsafe-log heading set in both direct
 [All nine architecture chapters](../../architecture/README.md) were checked against the executable source and dated T-075. The scope includes normal boot and loader identity, syscall authority and return status, initialized frame backing, root-bound invalidation, scheduler registration and lifecycle, endpoint capability movement and known timer evidence limits. The architecture index records the coverage of each chapter and the previous T-045/T-046 history. The review families index the [retrospective](../reviews/business-reviews/2026-12-12-phase-b2-candidate.md), [integrated security review](../reviews/security-reviews/2026-12-12-phase-b2-candidate.md), [paired performance comparison](../reviews/performance-optimization-reviews/2026-12-12-phase-b2-candidate.md), and independent Step 12 [code](../reviews/code-reviews/2026-12-12-phase-b2-step12.md) and [security](../reviews/security-reviews/2026-12-12-phase-b2-step12.md) rounds.
 
 ## Carry-forwards and integration
+
+- [T-067](../tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) owns the outstanding combined EL0 rejection evidence. The out-of-window, supervisor-page and stale-handle cases currently have host evidence. The proposed gate is before the first production EL0 capability, buffer or untrusted-image expansion. [PR #50 review follow-up](2026-12-12-pr50-review-follow-up.md#t-067-proposed-evidence-disposition)
 
 - Keep the generic user-copy frame cache deferred until the first production syscall with a real non-console buffer. The largest measured checked two-page median remained below 3 µs in both profiles. The future design must preserve the full initial probe, live permission checks and backing lifetime. [T-073 measurement](../reviews/performance-optimization-reviews/2026-12-12-phase-b2-user-copy.md)
 - The [Phase C readiness index](../../roadmap/phases/phase-c.md#phase-c-readiness-index) lists the SMP, scheduler, IRQ, MMU and lifecycle gates. Both entry ownership gates and same-address-space mutation exclusion precede secondary enablement. Per-task fault containment remains with Phase E. The single-core baseline is recorded in T-074.

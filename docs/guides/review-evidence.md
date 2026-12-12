@@ -64,6 +64,18 @@ Every listed checksum reports OK, the recovered bundle reports complete history,
 - **Checksum mismatch or unavailable asset:** stop using that copy, download the pinned asset again and compare its identity. Do not substitute an expiring Actions artifact or claim a different source was executed.
 - **Old local development history:** retain any uncommitted work in an independent safe copy before synchronizing. A fresh ordinary clone is the clearest starting point. Do not merge the old development ancestry back into cleaned development. Original work remains recoverable from the bundle; reconcile any separate commits deliberately.
 
+## Reproduce the PR #50 SVC stack bound
+
+The [Phase B.2 verification ledger](../analysis/reports/2026-12-12-phase-b2-verification.md#fault-and-audit-checks) records a static stack bound for the exact executable source `24b3a74b99276d485b191fcd90781b3663709d9c`. A clone with that commit and the pinned Rust nightly, `aarch64-unknown-none`, `llvm-tools-preview`, Python 3 and tar can rebuild the check:
+
+```sh
+python3 -B tools/reproduce-svc-stack-budget.py
+```
+
+The helper exports the source into a temporary directory and rebuilds the matching userland and all eight BSP profile and feature combinations. For each, it verifies identical nonempty `.text` bytes between the stock image and the image with stack-size metadata. It reads linked symbols and stack sizes, traverses the non-panic syscall call paths, and prints the resolved indirect call targets and largest frame chain. The chain includes the fixed 800-byte assembly frame and is compared with the 4,096-byte task stack. The pinned source establishes the concrete formatter, console and context-switch targets. Review any changes to these targets or the emitted frame prologues before reusing the calculation for another build. The smallest recorded static margin is 2,080 bytes.
+
+The result excludes asynchronous IRQs, fatal invariant formatting and work on another task's stack after a context switch. It is a static non-panic budget. Historical execution streams and byte identities remain in the local archive described by the ledger. The repository's source, linked instruction check and rebuild procedure supply evidence a remote reviewer can reconstruct independently.
+
 ## References
 
 - [PR49 evidence catalog](../analysis/reports/2026-10-16-pr49-evidence-catalog.md).

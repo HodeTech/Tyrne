@@ -58,7 +58,7 @@ The mapped span must satisfy `span_end <= USERSPACE_VA_LIMIT`, where the limit i
 
 For the current 4 KiB VMSAv8 page-table format, the budget is `1 + image_pages + stack_pages + intermediate_frame_count(...)`. The helper counts distinct L3 tables covering 2 MiB, L2 tables covering 1 GiB and L1 tables covering 512 GiB across the contiguous span. For an 8 MiB image starting at 8 MiB plus one stack page, four image L3 tables plus one stack L3 table, one L2 and one L1 give **7 intermediates**. This is an exact count for the current fresh-root lazy-allocation implementation, not a format-independent HAL rule.
 
-The overlap check uses `kernel_va_to_phys(image.as_ptr())` before querying `Pmm::could_yield_pa_overlapping`; comparing the high-half pointer directly with a PA range would be wrong. In the current BSP the embedded image is in reserved kernel `.rodata`, outside allocatable PMM frames. Host tests use offset zero. Destination writes use the centralized frame-to-kernel-pointer helper.
+The overlap check uses `kernel_va_to_phys(VirtAddr(image.as_ptr() as usize))` before querying `Pmm::could_yield_pa_overlapping`. In the current BSP the embedded image is in reserved kernel `.rodata`, outside allocatable PMM frames. Host tests use offset zero. Destination writes use the centralized frame-to-kernel-pointer helper.
 
 ## Rollback contract
 

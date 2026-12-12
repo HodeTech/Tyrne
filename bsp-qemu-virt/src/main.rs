@@ -72,6 +72,8 @@ mod gic;
 mod memory_layout;
 mod mmu;
 mod mmu_bootstrap;
+#[cfg(feature = "mmu-range-test")]
+mod mmu_range_test;
 mod syscall;
 
 /// Feature-gated perf micro-bench (T-029). Compiled in only under `perf-bench`,
@@ -1080,6 +1082,12 @@ extern "C" fn kernel_main_high() -> ! {
     // RAM ownership. Audit: UNSAFE-2026-0026.
     let pmm_value = unsafe { BspPmm::new(pmm_extent, &pmm_reserved) }
         .expect("Pmm::new — BSP-static config; reservation list is well-formed by construction");
+    #[cfg(feature = "mmu-range-test")]
+    let pmm_value = {
+        let mut pmm = pmm_value;
+        mmu_range_test::run(&mut pmm, console);
+        pmm
+    };
 
     // SAFETY: single-core; no concurrent writer exists before `start()`.
     // Audit: UNSAFE-2026-0010.

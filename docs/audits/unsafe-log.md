@@ -28,6 +28,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 - **Reviewed by:** implementing agent. Independent security review required before merge.
 
+**Review recording (2026-12-12, PR #50):** Independent approvals for the persistent PL011 construction amendments in this entry are recorded by [Step 10](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) `b2step10_r2_security` at `a1c3a34`. These are scoped agent verdicts.
+
 ### UNSAFE-2026-0002 — construct PL011 `Console` inside the panic handler
 
 - **Introduced:** 2026-04-20, Phase 4c bring-up commit.
@@ -130,6 +132,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 - **Reviewed by:** implementing agent. Independent security review required before merge.
 
+**Review recording (2026-12-12, PR #50):** Independent approvals for the live scheduler handles and slot lifetime amendments in this entry are recorded by [Step 10](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) `b2step10_r2_security` at `a1c3a34`. These are scoped agent verdicts.
+
 ### UNSAFE-2026-0009 — context initialisation in `QemuVirtCpu::init_context` and callers
 
 - **Introduced:** 2026-04-21, T-004 / A5 context-switch implementation.
@@ -165,6 +169,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, commit `eea7369`): Identify startup StaticCell accesses by their storage contract.** [T-076](../analysis/tasks/phase-b2/T-076-v1-boot-audit-and-irq-comments.md) corrects ten references in `kernel_main_high` and three in `perf_bench::run`. They publish or read the console, CPU, boot timestamp, PMM, GIC, task arena, endpoint arena, IPC queues, capability tables and scheduler. The normal and perf paths are mutually exclusive. Each startup write precedes every use of its cell. The startup reads occur after publication while the single active core owns the state, before scheduler dispatch. Short references end before any switch. The GIC reference still cites UNSAFE-2026-0019 for the device-specific contract. The two PL011 constructors still cite UNSAFE-2026-0001. The storage references describe the existing startup proof and grant no cross-core synchronization.
 
 - **Reviewed by:** implementing agent. Independent security review required before merge.
+
+**Review recording (2026-12-12, PR #50):** Independent approvals for the boot storage and diagnostic entry amendments in this entry are recorded by [Step 9](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step9.md) `b2step9_r2_security` at `6551167`, [Step 11](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step11.md) `b2step11_r2_security` at `981ab5c`. These are scoped agent verdicts.
 
 ### UNSAFE-2026-0011 — `unsafe impl Sync for TaskStack`
 
@@ -285,6 +291,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, commit `87b7e4b`): Preserve no task-slot reuse while bridge handles remain live.** The scheduler bridge assumes every handle still present in `current`, `ready` or `idle` names the original Arena generation of its slot. This premise supports the later distinct-index proof for context borrows. The loader's sole production `destroy_task` call rolls back an unregistered task. An exited task does not free its slot. Future task-reclamation acceptance must require removing all live scheduler references before slot reuse. Non-null entry checks do not establish generation or disjointness, so the underlying caller proof and the Phase C anti-aliasing work remain necessary.
 
 - **Reviewed by:** implementing agent. Independent security review required before merge.
+
+**Review recording (2026-12-12, PR #50):** Independent approvals for the scheduler bridge ownership amendments in this entry are recorded by [Step 10](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) `b2step10_r2_security` at `a1c3a34`. These are scoped agent verdicts.
 
 ### UNSAFE-2026-0015 — generic-timer system-register reads (`CNTPCT_EL0`, `CNTFRQ_EL0`)
 
@@ -416,6 +424,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 - **Reviewed by:** implementing agent; independent second security reviewer required before merge.
 
+**Review recording (2026-12-12, PR #50):** Independent approvals for the shared distributor writes amendments in this entry are recorded by [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`. These are scoped agent verdicts.
+
 ### UNSAFE-2026-0020 — EL1 exception vector table install + asm trampolines
 
 - **Introduced:** 2026-04-28, T-012. The vector table assembled in [`bsp-qemu-virt/src/vectors.s`](../../bsp-qemu-virt/src/vectors.s) plus the Rust handlers in [`bsp-qemu-virt/src/exceptions.rs`](../../bsp-qemu-virt/src/exceptions.rs) (`irq_entry`, `panic_entry`, `TrapFrame`) plus the `MSR VBAR_EL1` + `MSR DAIFClr` blocks in [`bsp-qemu-virt/src/main.rs`](../../bsp-qemu-virt/src/main.rs)'s `kernel_entry`.
@@ -456,6 +466,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, commit `8e58061`): State the live EL0 vector and IRQ scope.** The original single-entry description predates T-028. Ordinary AArch64 EL0 enters the common SVC trampoline through `+0x400`, under UNSAFE-2026-0029. The `+0x280` current-EL SPx slot remains the only handled IRQ slot. The observed two SVCs establish the normal synchronous path. V1 EL0 entry masks IRQs under ADR-0037, and end-to-end timer delivery remains a C3 readiness requirement. T-076 changes source comments and keeps the vector instructions and calling conventions intact.
 
 - **Reviewed by:** implementing agent. Independent security review required before merge.
+
+**Review recording (2026-12-12, PR #50):** Independent approvals for the EL0 and IRQ annotations amendments in this entry are recorded by [Step 11](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step11.md) `b2step11_r2_security` at `981ab5c`. These are scoped agent verdicts.
 
 ### UNSAFE-2026-0021 — EL1 virtual generic-timer compare-register writes
 
@@ -585,6 +597,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 - **Reviewed by:** implementing agent, following `b2step7_r2_code` and `b2step7_r2_security`. Independent second security reviewer required before merge.
 
+**Review recording (2026-12-12, PR #50):** Independent approvals for the local invalidation and VAE1 encoding amendments in this entry are recorded by [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`. These are scoped agent verdicts.
+
 ### UNSAFE-2026-0025 — `QemuVirtMmu::map` / `unmap` page-table descriptor writes
 
 - **Introduced:** 2026-05-08, [T-016 — MMU activation](../analysis/tasks/phase-b/T-016-mmu-activation.md) Stage 4 (page-table-walk body of `Mmu::map` / `Mmu::unmap`).
@@ -637,6 +651,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 - **Reviewed by:** implementing agent, following `b2step7_r2_code` and `b2step7_r2_security`. Independent second security reviewer required before merge.
 
+**Review recording (2026-12-12, PR #50):** Independent approvals for the mapper geometry and trusted provider contract amendments in this entry are recorded by [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`. These are scoped agent verdicts.
+
 ### UNSAFE-2026-0026 — PMM frame-zeroing via `core::ptr::write_bytes` in `Pmm::alloc_frame`
 
 - **Introduced:** 2026-05-10, [T-017 — Physical Memory Manager](../analysis/tasks/phase-b/T-017-physical-memory-manager.md) commit 2 (`kernel/src/mm/pmm.rs`'s `alloc_frame` body). New entry rather than an Amendment of UNSAFE-2026-0001 per the [ADR-0035 §Dependency chain step 5](../decisions/0035-physical-memory-manager.md#dependency-chain) adjudication-deferred verdict — UNSAFE-2026-0001's original scope ("`Pl011Uart::new(PL011_UART_BASE)` — wraps the MMIO base of the QEMU virt PL011 in the BSP's concrete `Console` type") is semantically distant from PMM frame-zeroing (writing 4 KiB of zeros to a PA derived from a freshly-allocated frame). The two operations share the surface-level shape "kernel-static / identity-mapped raw-pointer access" but differ on what they touch (typed MMIO base wrapper vs. RAM zero-fill), what they prove ownership through (well-known QEMU virt PL011 MMIO base address vs. just-set bitmap bit), and what their failure mode is (MMIO write to a wrong base = silent firmware confusion vs. RAM write to a wrong PA = bitmap-or-extent corruption). The honest record is a fresh entry with its own Operation / Invariants / Rejected-alternatives shape.
@@ -674,6 +690,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, `89fdd4b`): Complete the PMM constructor's adjacent rationale.** The caller owns the real unreserved writable backing. The numeric checks cannot distinguish allocatable RAM from a live region.
 
 - **Reviewed by:** implementing agent, following `b2step7_r2_code` and `b2step7_r2_security`. Independent second security reviewer required before merge.
+
+**Review recording (2026-12-12, PR #50):** Independent approvals for the PMM extent and reclamation amendments in this entry are recorded by [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`. These are scoped agent verdicts.
 
 ### UNSAFE-2026-0027 — task-loader frame byte-copy via `core::ptr::copy_nonoverlapping` in `task_loader::load_image`
 
@@ -747,6 +765,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, commit `87b7e4b`): Locate the only bootstrap root wrap in high-half boot.** The only call to `QemuVirtAddressSpace::from_existing_root(l0_root)` is in the bootstrap-address-space block of `bsp-qemu-virt/src/main.rs::kernel_main_high`. The original Location, Operation, Invariants and Status references to `kernel_entry` describe pre-migration boot. `mmu_bootstrap` populated this aligned L0 and the BSP retains the reserved frame. The old TTBR0 regime has already been disabled. The wrapper preserves the initialized descriptors and exposes the retained root for kernel-init authority and address-space derivation. A fresh-root constructor requires zeroed backing and would violate that descriptor-preservation requirement.
 
 - **Reviewed by:** implementing agent. Independent second security reviewer required before merge.
+
+**Review recording (2026-12-12, PR #50):** Independent approvals for the retained bootstrap root amendments in this entry are recorded by [Step 10](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) `b2step10_r2_security` at `a1c3a34`. These are scoped agent verdicts.
 
 ### UNSAFE-2026-0029 — `SVC` sync trap trampoline + `syscall_entry` register-frame access
 
@@ -847,6 +867,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 - **Reviewed by:** implementing agent. Independent second security reviewer required before merge.
 
+**Review recording (2026-12-12, PR #50):** Independent approvals for the copy permission checks, backing, console probe and audit wording amendments in this entry are recorded by [Step 2](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step2.md) `b2step2_r2_security` at `142317c` and ABI clarification `4e485f1`, [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`, [Step 9](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step9.md) `b2step9_r2_security` at `6551167`, [Step 10](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) `b2step10_r2_security` at `a1c3a34`. These are scoped agent verdicts.
+
 ### UNSAFE-2026-0031 — boot-time high-half migration trampoline + `TTBR0_EL1` free
 
 - **Introduced:** 2026-05-30, [T-022 — high-half kernel mapping](../analysis/tasks/phase-b/T-022-high-half-kernel-mapping.md) / [ADR-0033](../decisions/0033-kernel-high-half-migration.md). The boot-time migration that moves the running kernel from the low identity (`TTBR0_EL1`) to the high half (`TTBR1_EL1`), freeing `TTBR0_EL1` for per-task userspace.
@@ -908,6 +930,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 - **Reviewed by:** implementing agent, following `b2step7_r2_code` and `b2step7_r2_security`. Independent second security reviewer required before merge.
 
+**Review recording (2026-12-12, PR #50):** Independent approvals for the EL0 stack-geometry and publication checks amendments in this entry are recorded by [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`. These are scoped agent verdicts.
+
 ### UNSAFE-2026-0033 — `tyrne-user` EL0 syscall `svc #0` shims
 
 - **Introduced:** 2026-06-01, [T-027 — userland build pipeline](../analysis/tasks/phase-b/T-027-userland-build-pipeline.md) / [ADR-0039](../decisions/0039-userland-build-pipeline.md). The **userspace-side** inline-asm wrappers a userspace program calls to invoke a syscall — the first `unsafe` in userspace code (per [unsafe-policy §Scope](../standards/unsafe-policy.md), "the rules apply equally in kernel, HAL, and userspace code").
@@ -946,3 +970,15 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Review:** distinct security review is pending the committed implementation. The original audit fields and prior review descriptions remain historical.
 
 **Review completion (2026-12-12):** the two [independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step1.md) assessed the amendment and verified its committed fixes. Final scoped verdict: Approve at `4d95f72` with the subsequent wording correction verified. Maintainer pre-merge review remains open.
+
+**Review recording (2026-12-12, PR #50):** Independent approvals for the x2 operand constraints amendments in this entry are recorded by [Step 1](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step1.md) `b2step1_r2_security` at `4d95f72` and wording follow-up `f16b082`. These are scoped agent verdicts.
+
+### UNSAFE-2026-0034 — private EL1 MMU address-range regression backing
+
+- **Introduced:** 2026-12-12, PR #50 follow-up.
+- **Location:** `bsp-qemu-virt/src/mmu_range_test.rs`, `ScratchFrames::alloc_frame` and `run`. The BSP compiles this test only with `mmu-range-test`.
+- **Operation:** Supply initialized frames for a real QEMU software walk, create a scratch root and reclaim the original PMM allocations.
+- **Invariants:** The single-core boot call owns an exclusive PMM reference. Each allocated frame is initialized, recorded once and never issued again by the provider. The scratch root never becomes active. Numeric output addresses are descriptor inputs and are never dereferenced. The test removes mapped leaves, finishes full local invalidation and ends use of the root before reclaiming all allocated frames.
+- **Rejected alternatives:** An opaque host root cannot use the production walker. Installing the scratch root would unnecessarily expose test mappings to hardware translation. Leaving its allocations live would alter subsequent boot capacity.
+- **Reviewed by:** Implementing agent. Separate security review of the implementation is recorded after the review rounds.
+- **Status:** Active.

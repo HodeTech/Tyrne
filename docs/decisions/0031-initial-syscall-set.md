@@ -179,3 +179,7 @@ For syscall 5, the original table’s `x1` bytes-written field means the number 
 Host CI tests feature-disabled debug and release profiles, the feature-enabled debug suite and a feature-enabled release suite to verify independence from debug assertions. The Miri lane enables the feature to keep the validated copy and console tests in its workspace coverage. The QEMU job boots the matching feature-enabled debug demo and the feature-disabled release image. Its expectations follow the selected feature. These explicit edges keep Cargo's feature unification from implicitly granting authority in ordinary builds.
 
 The BSP asserts at compile time that syscall decoding and its capability seed agree. Enable the BSP's feature when building an image. Direct activation of the kernel-only feature is supported for kernel host tests and is rejected when it disagrees with the BSP. CI checks that inconsistent graph.
+
+### 2026-12-12 — Zero-length console translation
+
+The authorized zero-length request returns zero accepted bytes without translating user addresses or submitting output. The caller capability lookup and validation still occur before the zero-length return. This clarifies what the request-bound revision meant by “lookup”.

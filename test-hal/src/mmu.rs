@@ -727,6 +727,7 @@ impl FakeUserMem {
                 .expect("fake map must succeed")
                 .ignore();
         }
+        mem.mmu.invalidate_tlb_all();
         mem
     }
 
@@ -804,13 +805,20 @@ impl Drop for FakeUserMem {
 #[cfg(test)]
 mod tests {
     use super::{
-        BlockMappedMmu, FakeAddressSpace, FakeMmu, OutOfFramesMmu, VecFrameProvider,
+        BlockMappedMmu, FakeAddressSpace, FakeMmu, FakeUserMem, OutOfFramesMmu, VecFrameProvider,
         ZeroedFrameBacking,
     };
     use tyrne_hal::{MapperFlush, MappingFlags, Mmu, MmuError, PhysAddr, PhysFrame, VirtAddr};
 
     fn frame(addr: usize) -> PhysFrame {
         PhysFrame::from_aligned(PhysAddr(addr)).expect("test addr must be page-aligned")
+    }
+
+    #[test]
+    fn fake_user_memory_discharges_the_batch_with_one_full_invalidation() {
+        let mem = FakeUserMem::new(0x8000, 3, MappingFlags::USER | MappingFlags::WRITE);
+        assert_eq!(mem.mmu().tlb_all_count(), 1);
+        assert!(mem.mmu().tlb_address_invalidations().is_empty());
     }
 
     #[test]

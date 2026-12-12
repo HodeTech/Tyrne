@@ -14,6 +14,7 @@
 #   tools/perf-harness.sh --iterations=K                      - K iterations
 #   tools/perf-harness.sh --timeout=SECONDS                   - per-run timeout
 #   tools/perf-harness.sh --release                           - forwarded to run-qemu
+#   tools/perf-harness.sh --debug-console                     - require exactly one greeting
 #   tools/perf-harness.sh --quiet                             - no per-iter progress
 #   tools/perf-harness.sh --report=CONTEXT                    - also write a report
 #
@@ -98,6 +99,7 @@ REPORT_CONTEXT=""
 QUIET=""
 PROFILE_FLAG=""
 PROFILE_LABEL="debug"
+REQUIRE_CONSOLE=""
 
 # ─── Argument parsing ─────────────────────────────────────────────────────────
 
@@ -120,6 +122,9 @@ for arg in "$@"; do
         --release)
             PROFILE_FLAG="--release"
             PROFILE_LABEL="release"
+            ;;
+        --debug-console)
+            REQUIRE_CONSOLE="yes"
             ;;
         --quiet)
             QUIET="yes"
@@ -181,7 +186,9 @@ fi
 # Pre-flight: confirm the kernel ELF the run-qemu helper will pick exists.
 TARGET_DIR="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}"
 [[ "$TARGET_DIR" == /* ]] || TARGET_DIR="$REPO_ROOT/$TARGET_DIR"
-KERNEL_ELF="$TARGET_DIR/aarch64-unknown-none/$PROFILE_LABEL/tyrne-bsp-qemu-virt"
+ELF_RELATIVE_PATH="aarch64-unknown-none/$PROFILE_LABEL/tyrne-bsp-qemu-virt"
+KERNEL_ELF="$TARGET_DIR/$ELF_RELATIVE_PATH"
+ELF_REPORT_PATH="\$TARGET_DIR/$ELF_RELATIVE_PATH"
 if [[ ! -f "$KERNEL_ELF" ]]; then
     echo "error: kernel image not found at $KERNEL_ELF" >&2
     if [[ "$PROFILE_LABEL" = "release" ]]; then
@@ -195,6 +202,21 @@ fi
 if ! command -v qemu-system-aarch64 >/dev/null 2>&1; then
     echo "error: qemu-system-aarch64 not found in PATH" >&2
     exit 1
+fi
+
+elf_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum < "$KERNEL_ELF"
+    else
+        shasum -a 256 < "$KERNEL_ELF"
+    fi | awk 'NR == 1 { print $1 }'
+}
+
+if [[ -n "$REPORT_CONTEXT" ]]; then
+    if ! KERNEL_SHA256=$(elf_sha256) || [[ ! "$KERNEL_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "error: could not hash kernel ELF at $ELF_REPORT_PATH" >&2
+        exit 1
+    fi
 fi
 
 # ─── Portable per-run timeout ─────────────────────────────────────────────────
@@ -275,10 +297,11 @@ fi
 # Bash 3.2 has indexed arrays; no associative arrays needed for this script.
 SAMPLES=()
 FAIL_COUNT=0
+CONSOLE_WORKLOAD=""
 
 if [[ -z "$QUIET" ]]; then
     echo "tyrne perf-harness: $ITERATIONS iterations, ${TIMEOUT_S}s per-run timeout, $PROFILE_LABEL build" >&2
-    echo "tyrne perf-harness: kernel $KERNEL_ELF" >&2
+    echo "tyrne perf-harness: kernel $ELF_REPORT_PATH" >&2
     echo "tyrne perf-harness: git $GIT_HEAD on $GIT_BRANCH" >&2
 fi
 
@@ -292,23 +315,31 @@ while [[ "$i" -le "$ITERATIONS" ]]; do
     OUTPUT=$(run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG "$KERNEL_ELF" 2>&1)
     set -e
 
-    # Extract the first boot-to-end ns sample from the captured output.
-    # Single awk: match the line, strip everything before/after the number,
-    # exit on first hit. Replaces a 4-pipe pipeline (printf | grep | head |
-    # grep | head) with one awk invocation; awk exits 0 on no-match so no
-    # `|| true` is needed to satisfy `set -e`. The sub/sub pattern keeps
-    # the extraction format-shift-tolerant — any "...= NUM ns..." shape
-    # the kernel emits resolves to NUM regardless of preceding fields.
-    SAMPLE=$(awk '
-        /boot-to-end elapsed = [0-9]+ ns/ {
+    # Keep the first timing sample and count exact ordinary-console greetings
+    # in the same run. Reject mixed workloads before aggregating samples.
+    read -r SAMPLE GREETINGS < <(awk '
+        { sub(/\r$/, "") }
+        $0 == "hello from userspace" { greetings++ }
+        sample == "" && /boot-to-end elapsed = [0-9]+ ns/ {
             sub(/.*boot-to-end elapsed = /, "")
             sub(/ ns.*/, "")
-            print
-            exit
+            sample = $0
         }
+        END { print (sample == "" ? "-" : sample), greetings + 0 }
     ' <<< "$OUTPUT")
 
-    if [[ -n "$SAMPLE" ]]; then
+    if [[ "$SAMPLE" != "-" ]]; then
+        if [[ "$GREETINGS" -gt 1 || ( -n "$REQUIRE_CONSOLE" && "$GREETINGS" -ne 1 ) ]]; then
+            echo "error: unexpected hello greeting count ($GREETINGS) in iteration $i" >&2
+            exit 1
+        fi
+        workload="greeting absent"
+        if [[ "$GREETINGS" -eq 1 ]]; then workload="greeting present"; fi
+        if [[ -n "$CONSOLE_WORKLOAD" && "$CONSOLE_WORKLOAD" != "$workload" ]]; then
+            echo "error: console workload changed between timed iterations" >&2
+            exit 1
+        fi
+        CONSOLE_WORKLOAD="$workload"
         SAMPLES+=("$SAMPLE")
         if [[ -z "$QUIET" ]]; then
             printf '  iter %2d/%d: %s ns\n' "$i" "$ITERATIONS" "$SAMPLE" >&2
@@ -325,6 +356,11 @@ done
 
 END_EPOCH=$(date +%s)
 WALL_S=$((END_EPOCH - START_EPOCH))
+
+if [[ -n "$REPORT_CONTEXT" && "$(elf_sha256)" != "$KERNEL_SHA256" ]]; then
+    echo "error: kernel ELF changed or could not be hashed during measurements" >&2
+    exit 1
+fi
 
 VALID_COUNT=${#SAMPLES[@]}
 if [[ "$VALID_COUNT" -eq 0 ]]; then
@@ -536,7 +572,9 @@ if [[ -n "$REPORT_CONTEXT" ]]; then
         echo "| Iterations failed | ${FAIL_COUNT} |"
         echo "| Per-run timeout | ${TIMEOUT_S} s |"
         echo "| Build profile | ${PROFILE_LABEL} |"
-        echo "| Kernel ELF | \`${KERNEL_ELF#"${REPO_ROOT}"/}\` |"
+        echo "| Debug-console workload | ${CONSOLE_WORKLOAD} |"
+        echo "| Kernel ELF | \`${ELF_REPORT_PATH}\` |"
+        echo "| Kernel ELF SHA-256 | \`${KERNEL_SHA256}\` |"
         echo "| Git HEAD | \`${GIT_HEAD}\` on \`${GIT_BRANCH}\` |"
         echo "| Tracked worktree | ${GIT_TRACKED_STATE} |"
         echo "| Rust compiler | \`${RUST_VERSION}\` |"

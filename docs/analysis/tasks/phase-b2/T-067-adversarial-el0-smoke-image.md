@@ -17,6 +17,10 @@ As a maintainer of the EL0 boundary, I want positive guest integration evidence 
 
 The original [Phase B.2 item](../../../roadmap/phases/phase-b2.md) asked for an additional guest targeting the syscall trust boundary. The [delivery preflight](../../reports/2026-12-12-phase-b2-remaining-preflight-and-plan.md) assigns rejection evidence to intact host tests. Ordinary QEMU runs verify the hardware trap, actual bound task, successful console read, feature-disabled operation and task exit. The smoke parser is checked with synthetic missing, misleading and fault-marker traces. The existing hello remains the sole ordinary userspace image.
 
+## Outstanding integration evidence
+
+The original opening item asked for out-of-window memory, supervisor-only page and stale-handle rejections through a real EL0 trap paired with the BSP MMU and dispatch. Those combined executions have no recorded result. The host checks below record rejection, the ordinary guest records real successful dispatch and feature-disabled decode, and the synthetic traces record parser behavior. The opening ledger therefore records partial coverage. [PR #50 review follow-up](../../reports/2026-12-12-pr50-review-follow-up.md#t-067-proposed-evidence-disposition) holds the proposed carry-forward trigger and disposition.
+
 ## Acceptance criteria
 
 - [x] A named host check requires the existing dispatch out-of-window, supervisor-only and later-unmapped console fixtures, and the existing stale IPC handle fixture, to execute and pass with the console feature enabled. The console cases check typed rejection and empty output. Record their exact names and authoritative status sources.
@@ -36,7 +40,7 @@ The original [Phase B.2 item](../../../roadmap/phases/phase-b2.md) asked for an 
 - [x] Feature-enabled host and release guards pass with all expected names.
 - [x] ShellCheck, actionlint and the documentation consistency check pass.
 - [x] Synthetic smoke and matching ordinary QEMU variants pass.
-- [x] The review history records both review rounds and the commit carries the security review trailer.
+- [x] The review history records both security rounds. The historical record commit `ed3b393` has a separated security field that Git does not parse as a trailer. [PR #50 follow-up](../../reports/2026-12-12-pr50-review-follow-up.md) records the original reviewer and the squash-message trail.
 - [x] Task and roadmap are synchronized at In Review.
 
 ## Review history

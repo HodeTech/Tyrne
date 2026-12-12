@@ -40,7 +40,7 @@ stateDiagram-v2
     Blocked --> Ready: delivered message wakes receiver
 ```
 
-`Idle` is the state sentinel, not the idle task. `Ready` includes queued and currently executing tasks. `add_task` checks slot ownership and queue capacity before initializing context, then enqueues and records registration arrays. `QueueFull` leaves context and registration unchanged. Correct trusted registration preserves the fixed-capacity queue invariant.
+`Idle` is the state sentinel for an unregistered slot. `Ready` includes queued and currently executing tasks. `add_task` checks queue capacity before initializing context, then enqueues and records registration arrays. `QueueFull` leaves context and registration unchanged. The callers of `add_task`, `add_user_task` and `register_idle` must supply a live handle with a slot free of other registrations. The handle's generation and exclusive slot must remain valid for the full scheduler registration, including while a task is blocked. These are caller obligations. The dedicated idle task also occupies a slot even though it stays outside the ready queue.
 
 `add_user_task` additionally takes the AS handle and caller table pointer, initializes EL0 context/window and binds the kernel stack. It is live through [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.md), [T-024](../analysis/tasks/phase-b/T-024-task-create-from-image.md) and [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md), running the image built under [ADR-0039](../decisions/0039-userland-build-pipeline.md). Both profiles check stack geometry before registration. The caller must provide valid stack and context backing and keep the table and backing live for the registration lifetime.
 

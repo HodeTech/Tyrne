@@ -319,6 +319,19 @@ jobs:
         run: TMPDIR="$SMOKE_EVIDENCE/release" tools/smoke.sh --release --int target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/release.output.log"
       - name: Expected-failure smoke probes (isolated actual guests + fixtures)
         run: tools/test-smoke-gates.sh --real --artifact-dir "$SMOKE_EVIDENCE/probes"
+      - name: Check actual BSP MMU address-range errors in EL1
+        env:
+          CARGO_TARGET_DIR: target/mmu-range
+        run: |
+          tools/build-userland.sh
+          cargo +"$NIGHTLY_PIN" kernel-build --features debug-console,mmu-range-test
+          cargo +"$NIGHTLY_PIN" clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt \
+            --features debug-console,mmu-range-test -- -D warnings
+          mkdir -p "$SMOKE_EVIDENCE/mmu-range"
+          TMPDIR="$SMOKE_EVIDENCE/mmu-range" tools/smoke.sh --int --debug-console \
+            target/mmu-range/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt 2>&1 \
+            | tee "$SMOKE_EVIDENCE/mmu-range.output.log"
+          grep -Fxq 'tyrne: MMU address range regression passed' "$SMOKE_EVIDENCE/mmu-range.output.log"
       - name: Record wall time
         if: always()
         run: |

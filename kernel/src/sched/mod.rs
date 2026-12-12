@@ -373,6 +373,12 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     ///
     /// # Safety
     ///
+    /// Register a live `handle` whose slot is unused by this scheduler,
+    /// including its dedicated idle task. Keep that handle and generation
+    /// live and its slot exclusive for the full registration lifetime,
+    /// including any time the task is blocked. This method relies on the
+    /// caller for slot ownership and generation validity.
+    ///
     /// `stack_top` must satisfy [`ContextSwitch::init_context`]'s contract:
     /// 16-byte aligned, at least 512 bytes of backing memory, valid for the
     /// task's entire lifetime.
@@ -424,6 +430,9 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     /// These errors leave the context and registration untouched.
     ///
     /// # Safety
+    ///
+    /// The `handle` must satisfy the live-handle and exclusive-slot contract
+    /// of [`Self::add_task`], including while this task is blocked.
     ///
     /// If both stack tops pass their nonzero and 16-byte-alignment checks,
     /// `user_entry`, `user_sp` and `kernel_stack_top` must satisfy
@@ -771,6 +780,11 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
 /// `&mut Scheduler<C>` materialised inside this function lives only for
 /// the body and is dropped before return, so the caller can take a fresh
 /// momentary `&mut` afterwards without violating the non-aliasing rule.
+/// `handle` must name a live task in a slot unused by any other registration
+/// in this scheduler, including blocked tasks. Keep its generation live and
+/// slot exclusive for as long as the scheduler retains the idle registration.
+/// The single-idle check does not validate arena generation or slot ownership.
+///
 /// `stack_top` must satisfy [`ContextSwitch::init_context`]'s contract:
 /// 16-byte aligned, at least 512 bytes of backing memory, valid for the
 /// idle task's entire lifetime.

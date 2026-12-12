@@ -121,7 +121,7 @@ The `miri` job runs the host-test suite under Stacked Borrows on the pinned nigh
 
 ## Performance harness
 
-`tools/perf-harness.sh` is the canonical source for boot-to-end timing claims. It wraps `tools/run-qemu.sh` in an iteration loop with a per-run watchdog, parses the kernel's `boot-to-end elapsed = X ns` emission out of each run's serial output, and prints `min / p10 / p50 / p90 / p99 / max / mean / stddev` in both ns and ms. It can be launched locally and by [performance.yml](../../.github/workflows/performance.yml): weekly Monday 03:17 UTC, manual dispatch and targeted development push validation, with 20 debug iterations and 14-day report artifacts. This is informational and separate from the required guest smoke job; measurement failure is visible, timing changes have no merge threshold. Reports include full source SHA, tracked-worktree state, active Rust compiler/toolchain and QEMU/host metadata. Schedule/dispatch and first merged main evidence are verified after maintainer merge; see [ci.md](../guides/ci.md#weekly-performance-reports) for best-effort/inactivity semantics and re-enable commands.
+`tools/perf-harness.sh` is the canonical source for boot-to-end timing claims. It wraps `tools/run-qemu.sh` in an iteration loop with a per-run watchdog, parses the kernel's `boot-to-end elapsed = X ns` emission out of each run's serial output, and prints `min / p10 / p50 / p90 / p99 / max / mean / stddev` in both ns and ms. It can be launched locally and by [performance.yml](../../.github/workflows/performance.yml): weekly Monday 03:17 UTC, manual dispatch and targeted development push validation, with 20 console-enabled debug iterations and 14-day report artifacts. This is informational and separate from the required guest smoke job; measurement failure is visible, timing changes have no merge threshold. Reports include the observed greeting workload, kernel ELF digest and portable path, full checkout SHA, tracked-worktree state, active Rust compiler/toolchain and QEMU/host metadata. Schedule/dispatch and first merged main evidence are verified after maintainer merge; see [ci.md](../guides/ci.md#weekly-performance-reports) for best-effort/inactivity semantics and re-enable commands.
 
 ### Usage
 
@@ -129,6 +129,7 @@ The `miri` job runs the host-test suite under Stacked Borrows on the pinned nigh
 tools/perf-harness.sh                                           # 20 iterations, debug build
 tools/perf-harness.sh --iterations=K --timeout=SECONDS          # tune iteration count + per-run watchdog
 tools/perf-harness.sh --release                                 # use the release ELF (forwarded to run-qemu.sh)
+tools/perf-harness.sh --debug-console                           # require one greeting per timed sample
 tools/perf-harness.sh --quiet                                   # suppress per-iteration progress
 tools/perf-harness.sh --report=CONTEXT                          # also emit a markdown report under
                                                                 # docs/analysis/reports/perf-baseline-YYYY-MM-DD-CONTEXT.md
