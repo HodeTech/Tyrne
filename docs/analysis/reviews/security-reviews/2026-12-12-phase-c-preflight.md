@@ -61,3 +61,10 @@ This is an advisory design-readiness review, separate from B.2's implementation 
 ## Verdict
 
 **Changes requested — planning baseline.** Resolve PC-01–PC-13 in the phase/task instructions before implementation. The findings do not reopen B.2's runtime review or approve a particular synchronization, boot or MMU implementation. No PR review comment was posted: this maintainer request concerns local planning, and no publication action was requested.
+
+
+## Correction verification — 2026-12-12
+
+The initial planning findings are addressed by the corrected [phase exposure gates](../../../roadmap/phases/phase-c.md#execution-order-and-exposure-gates), [historical-action dispositions](../../../roadmap/phases/phase-c.md#current-dispositions-of-historical-actions--2026-12-12) and [nine Draft task contracts](../../tasks/phase-c/README.md). The [business disposition table](../business-reviews/2026-12-12-phase-c-preflight.md#correction-disposition--2026-12-12) maps every PC finding to its owner. Rechecking authority, backing lifetime, first-IRQ context and failure ordering found no remaining instruction in the current contracts to bypass those gates.
+
+**Final advisory disposition: planning findings corrected; implementation security approval remains future work.** This is a single-agent consistency/security pass. Actual C implementation still requires Accepted decisions, unsafe audit reconciliation, ordinary review and separate security review at each exposure. No additional runtime evidence, independent approval or maintainer acceptance is claimed. B.2 and T-067 retain their actual authorized evidence/closure conditions.

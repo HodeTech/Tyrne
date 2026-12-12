@@ -81,11 +81,11 @@ D's exit promises all Phase C features while its scope excludes multicore and C 
 
 The following are the review's initial action list. Documentation execution follows this record's commit; later disposition is appended, preserving the findings above.
 
-- [ ] Reconcile C1–C5 sequencing, ownership, exposure gates and measurable acceptance. Trigger: this preflight correction package.
-- [ ] Open Draft tasks using start-task, with dependency/informs links and Accepted ADR gates; retain all five stable planned identities. Trigger: after recording this review.
-- [ ] Give each unsafe historical recipe a dated current disposition, and reconcile the D activation/parity instructions. Trigger: the same correction package.
-- [ ] Link the new plan from current.md and T-074/T-075 without promoting a phase/task or altering B.2 evidence. Trigger: planning verification.
-- [ ] Check the complete document corpus, task DAG, indexes and stored footprint; reread the cumulative documentation diff. Trigger: before handoff.
+- [x] Reconcile C1–C5 sequencing, ownership, exposure gates and measurable acceptance. Trigger: this preflight correction package.
+- [x] Open Draft tasks using start-task, with dependency/informs links and Accepted ADR gates; retain all five stable planned identities. Trigger: after recording this review.
+- [x] Give each unsafe historical recipe a dated current disposition, and reconcile the D activation/parity instructions. Trigger: the same correction package.
+- [x] Link the new plan from current.md and T-074/T-075 without promoting a phase/task or altering B.2 evidence. Trigger: planning verification.
+- [x] Check the complete document corpus, task DAG, indexes and stored footprint; reread the cumulative documentation diff. Trigger: before handoff.
 
 ## Next
 
@@ -93,3 +93,35 @@ The following are the review's initial action list. Documentation execution foll
 - Active milestone: B.2 integration/authorized closure; no C milestone opened.
 - Active task: none selected for C implementation; the first C design task follows T-075 Done and scope review.
 - Next review trigger: this documentation correction package, then C1's filed design before any runtime work; every later exposure has its own milestone gate.
+
+
+## Correction disposition — 2026-12-12
+
+**Planning verdict after correction: ready for maintainer review and, after B.2 closure, C1 design work.** The initial Changes requested verdict above is retained as the finding record. All thirteen findings now have explicit corrected planning contracts; their future runtime obligations are not claimed complete. The five milestones and purpose identities are unchanged, no numeric ADR is allocated, and no C task leaves Draft.
+
+| Finding | Corrected contract / execution owner |
+|---|---|
+| PC-01 | C1 bootstrap foundation before CPU_ON, then C2 extension; T-077/T-078/T-080. No guard or conflicting shared borrow crosses a switch. |
+| PC-02 | Complete PMM ownership/metadata/zeroing/publication, concurrent uniqueness tests and coupled transactions; T-078/T-080. Atomic-bit-only recipe overridden. |
+| PC-03 | Actual QEMU ELF/PSCI physical entry, full affinity/index/target separation, primary-only initialization and bounded ready publication; T-077/T-079. |
+| PC-04 | C/D withdraw the unproved activation recipe. Local architecture-cited root/ASID review before concurrent dispatch, separate descriptor BBM and later remote completion; T-080/T-084 and D5. |
+| PC-05 | Enforced interim AS/backing restrictions before concurrency; full walker/copy/invalidation/reuse protocol in T-084. T-080/T-082 cannot assume a repeated leaf check pins backing. |
+| PC-06 | Banked GIC and per-core timer setup plus full SGI acknowledgement/EOI token lifecycle; T-079/T-081/T-083. |
+| PC-07 | IRQ foundation split from preemption, initialized/pinned frames, full selected asynchronous state, thread-ID state, DAIF and compiled stack evidence; T-081/T-082. |
+| PC-08 | Stable caller lifetime, authority-preserving IPC transaction, identity-bound wait/cancel and an explicit EL0 scheduling/ABI decision; T-080/T-082/T-083. |
+| PC-09 | Bounded startup parking, interim fault-stop/quiescence before concurrent shared mutation, then IPI refinement; T-079/T-080/T-082/T-083. |
+| PC-10 | Distinct host/linked/real-guest evidence, non-yielding EL0 fixtures, timeout/rejection controls and count-specific 1/2/4-core expectations; T-079–T-085. |
+| PC-11 | Lifecycle decision and enforced retained/no-reuse or complete teardown before its exposure; T-080, verified under preemption and memory reuse in T-082/T-084. |
+| PC-12 | Dated overrides for historical recipes, concrete owners for all 59 readiness rows, merged-source baseline refresh in T-077, and T-067 evidence inherited without waiver before expanded user-buffer exposure in T-082. T-074/T-075/current.md remain correctly gated. |
+| PC-13 | D8 declares a source-bound parity baseline and hardware follow-up during overlap. If C is complete at D8 review, full C hardware parity remains mandatory; T-085 supplies the handoff. |
+
+Verification of the correction package:
+
+- `python3 tools/check-docs.py`: all eight families pass across 455 Markdown files, with zero findings at the correction check. Final link/fragment counts are recorded by the command output; this report does not freeze incidental counts that its own links change.
+- A targeted structural check verifies all nine task contracts are Draft, contain every template field/section and 3–8 acceptance criteria, have unique global IDs, an ordered acyclic dependency chain and bidirectional dependency/Informs links. All are indexed and linked from their milestones.
+- The same check compares against the committed initial plan: all 59 readiness item/origin pairs, all 46 historical observation anchors, all 29 polish suggestions and all five ADR purpose identities are retained. Every readiness row has a concrete execution owner.
+- Cumulative documentation review additionally corrected a closure-task dependency ambiguity: prior C tasks can complete under their ordinary reviewed gates; T-085's final merge/authorization gate applies to its own integration closure. The 1-core controls are distinguished from 2/4-core concurrent positives, and D cannot select an obsolete baseline to waive completed C scope.
+- `git diff --check` and `git diff --cached --check` pass; the staged correction documents pass `python3 tools/check-repo-footprint.py` with zero findings.
+- No runtime source, toolchain, dependencies, unsafe operations or existing measured results are changed by this package. Cargo/QEMU/Miri are not rerun for documentation edits. The separate concurrent PR50 follow-up through `679e9d6` remains attributed to that work, not to this review.
+
+The new contracts are mutually referential planning documents, so they are delivered together rather than leaving a committed phase plan with unresolved task links. The final handoff remains T-075 verified/authorized closure → T-077 design/baseline → Accepted C1 decision → reviewed T-078 ownership implementation.

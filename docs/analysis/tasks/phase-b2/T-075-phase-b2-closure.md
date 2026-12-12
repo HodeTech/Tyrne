@@ -6,7 +6,7 @@
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** every Phase B.2 task except the two optional polish tasks — [T-030](T-030-ci-release-profile-gate.md) to [T-035](T-035-ci-hygiene-tail.md), [T-037](T-037-userland-bare-metal-cfg-gate.md) to [T-055](T-055-adr-append-only-corrections.md), [T-057](T-057-typed-addresses-phys-virt.md) to [T-074](T-074-phase-c-readiness-sweep.md), [T-076](T-076-v1-boot-audit-and-irq-comments.md), and every task numbered T-077 or later opened in `docs/analysis/tasks/phase-b2/` (an open-ended clause for IDs that do not exist yet, which mechanical checks such as T-056's must exempt; for example items pulled forward by T-074, which adds each one to this list when it opens it); [T-036](T-036-ci-arm64-host-check-job.md) and [T-056](T-056-docs-consistency-automation.md) are optional and, if still open, become recorded carry-forwards
-- **Informs:** Phase C (opens when this task is `Done`)
+- **Informs:** [T-077](../phase-c/T-077-decide-secondary-start-contract.md) and Phase C (opens when this task is `Done`)
 - **ADRs required:** [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) (closing revision note), [ADR-0045](../../../decisions/0045-phase-b2-reviewed-delivery.md) (reviewed delivery), [ADR-0048](../../../decisions/0048-svc-fp-state-preservation.md) (integrated SVC register-state finding)
 
 ---
@@ -37,13 +37,13 @@ The [verification packet](../../reports/2026-12-12-phase-b2-verification.md) bin
 ### Integration and closure
 
 - [ ] Record the actual publication PR and its hosted gate results. After maintainer merge, attribute this delivery's plan items to that PR and verify first merged-main CI. Reconfirm the ordinary serial trace and fault counts on the verified merged source.
-- [ ] Roadmap pointers are restored: `current.md` names Phase C as the active phase and B.2 as the last closed phase; `phases/README.md`, `phase-b2.md` (status Closed), `phase-c.md` (status banner removed), `README.md` and `CLAUDE.md` status sentences are updated; ADR-0040 gets an append-only closing revision note; unfinished polish tasks are listed as carry-forwards.
+- [ ] Roadmap pointers are restored: `current.md` names Phase C as the active phase and B.2 as the last closed phase; `phases/README.md`, `phase-b2.md` (status Closed), `phase-c.md` (status banner updated to the verified opening state, retaining the source-bound handoff), `README.md` and `CLAUDE.md` status sentences are updated; ADR-0040 gets an append-only closing revision note; unfinished polish tasks are listed as carry-forwards.
 - [ ] Every task in `docs/analysis/tasks/phase-b2/` — including any opened after 2026-10-11 — is `Done` or recorded as a carry-forward; comparing `ls docs/analysis/tasks/phase-b2/T-*.md` with the index and with this task's Dependencies shows no open task outside that set.
 - [ ] Retain the confirmed merge evidence and record explicit completion authorization before marking the phase `Done`.
 
 ## Out of scope
 
-- Opening Phase C milestones or tasks (that follows this task; the groundwork is [T-074](T-074-phase-c-readiness-sweep.md)).
+- Opening Phase C milestones or moving C tasks beyond Draft (that follows this task). Planning Drafts are permitted by ADR-0040: [T-074](T-074-phase-c-readiness-sweep.md) and the [preflight](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) prepare T-077–T-085 without changing the closure gate.
 - Runtime changes outside confirmed correctness and integration findings in the final Phase B.2 verification.
 
 ## Approach
@@ -79,3 +79,7 @@ Under ADR-0045, prepare the integrated candidate once every dependency has reach
 ### Paired performance comparison
 
 Use `400dec0`, immediately before the B.2 kickoff, and the final reviewed executable source on the same host. Compare ordinary boot using the current timing harness and matching userland and BSP profiles. Equivalent development builds both enable the console. Default release builds both reject it. Measure the existing trusted perf-bench SVC loop separately. An identical timing-only observer in disposable archives measures accepted and rejected ordinary console dispatcher calls without changing the executable candidate or its authorization checks. The expected boot and SVC costs are of the same order, with emulator variation. The earlier measured elimination of repeat console probes should remain visible for the existing T-073 workloads. Keep instruction-clock controls and wall time distinct.
+
+### Phase C handoff clarification — 2026-12-12
+
+The maintainer-requested preflight creates [nine Draft planning contracts](../phase-c/README.md), not a C implementation opening. After this task's actual merge, first-main evidence and explicit completion authorization, T-077 refreshes the one-core baseline on that verified source and obtains the C1 design decision. Ordinary dependency completion then applies to C; ADR-0045's B.2-only exception is not inherited. Preserve any authorized T-067 exposure-bound disposition and its remaining real-EL0 verification obligation in the handoff. This clarification changes no checked criterion, evidence result or B.2 task status.

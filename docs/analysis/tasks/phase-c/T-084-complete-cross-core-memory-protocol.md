@@ -1,0 +1,59 @@
+# T-084 — Complete the cross-core memory protocol
+
+- **Phase:** C
+- **Milestone:** C5
+- **Status:** Draft
+- **Created:** 2026-12-12
+- **Author:** Codex (AI agent), opened on behalf of @cemililik
+- **Dependencies:** [T-083](T-083-implement-cross-core-ipc.md)
+- **Informs:** [T-085](T-085-verify-phase-c-integration.md)
+- **ADRs required:** [ADR-C5-tlb-shootdown](../../../roadmap/phases/phase-c.md#adr-c5-tlb-shootdown) (stable planned identity; file and obtain Acceptance before dependent implementation)
+
+---
+
+## User story
+
+As address-space owners, we want mapping changes to complete across affected cores before backing reuse, so that stale translations and in-flight direct-map accesses cannot observe another owner's frames.
+
+## Context
+
+Earlier milestones enforce a restricted AS/backing policy. C5 must provide a full cross-core protocol even if those workloads never mutate a shared live AS. Hardware broadcast versus IPI, ASIDs and lock topology remain design choices; invalidating a TLB alone does not terminate an already executing copy.
+
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. This is a planning draft: [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) keeps C gated until T-075's authorized closure. Ordinary dependency completion applies after B.2; ADR-0045's execution exception does not extend to C.
+
+## Acceptance criteria
+
+- [ ] File and obtain Acceptance for the C5 ADR before implementation: active-AS membership/entry races, mutation and walker exclusion, compiler/architectural ordering, completion, failure and frame/root lifetime. Distinguish root switching from descriptor break-before-make; justify local versus broadcast scope and any ASID policy.
+- [ ] Implement the selected protocol for cap_map/cap_unmap, loader/AS rollback, table walkers, user probes/copies and direct-map backing. Hold ownership/pins or a verified grace period through every access and reclaim only after both access lifetime and invalidation completion.
+- [ ] A core entering/leaving an AS cannot escape a concurrent invalidation. Delayed or missing completion prevents unsafe reuse and produces the selected bounded fail-closed outcome without deadlocking on a conflicting lock.
+- [ ] Preserve MapperFlush root identity and cover all token consumers: single/bulk flush, ignored batch, mismatch/rootless conservative recovery and any ASID/generation reuse. Avoid gratuitous broadcast on unrelated local activations; document the scope each consumer discharges.
+- [ ] Host/Miri interleavings and actual 2/4-core guests cover stale translation, permission change, task-entry race, delayed acknowledgement and frame/root reuse, including in-flight copies. Negative controls establish that the test detects stale/reused backing rather than only printing an acknowledgement.
+- [ ] Record one-core and applicable profile/feature regression evidence and reconcile memory/HAL/security architecture, audit entries and enforced restriction removal. Complete C5 milestone review before T-085 integration.
+
+## Out of scope
+
+Assuming IS-suffixed TLBI is free, treating a leaf recheck as lifetime protection, mandatory ASIDs, removing unrelated exposure restrictions or Pi hardware verification.
+
+## Approach
+
+Specify completion and ownership before selecting transport. Review architecture citations and emitted instruction sequences; use tests that delay entry/acknowledgement and backing reuse to exercise the exact race. Relax each interim restriction only when its replacement is verified.
+
+## Definition of done
+
+- [ ] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
+- [ ] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
+- [ ] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
+- [ ] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
+- [ ] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
+
+## Design notes
+
+PC-04/05/08/10/11. Completion is a protocol boundary, not a promise to interrupt an arbitrary already-running peer before its next memory instruction.
+
+No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
+
+## Review history
+
+| Date | Reviewer | Note |
+|------|----------|------|
+| 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |

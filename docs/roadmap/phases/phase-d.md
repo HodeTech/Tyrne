@@ -4,11 +4,11 @@
 
 > **Gate (2026-10-11):** no Phase D milestone opens and no Phase D implementation task leaves `Draft` while [Phase B.2](phase-b2.md) is open ([ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md), rule 2). The ADR numbers in this file's ledger are tentative placeholders that still collide with Phase C's; task T-054 re-sequences them.
 
-**Exit bar:** `bsp-pi4` boots on a real Pi 4 at feature parity with `bsp-qemu-virt` — all of Phase A / B / C features work on hardware.
+**Exit bar:** `bsp-pi4` boots on a real Pi 4 at parity with a declared, source-bound QEMU baseline: all Phase A/B features, plus the Phase C features actually integrated into that baseline. If C is complete at D8 review, full C hardware parity is required. If C is incomplete during C/D overlap, D8 records the excluded C scope and its hardware-validation follow-up; no full Phase C parity is claimed before that verification.
 
 **Scope:** A second BSP (`bsp-pi4`) with its own reset, UART, timer, GIC-400, MMU setup; a DTB parser (`tyrne-dt`) so the kernel learns board topology at runtime; SD-card boot. HAL traits that worked for QEMU continue to work; differences are isolated to the BSP.
 
-**Out of scope:** Pi-specific drivers beyond what the kernel needs to boot (those belong in Phase E's driver model); Wi-Fi (blob-dependent, deferred); multi-core on Pi (may drop in naturally if C was done first).
+**Out of scope:** Pi-specific drivers beyond what the kernel needs to boot (those belong in Phase E's driver model); Wi-Fi (blob-dependent, deferred); multi-core on Pi when the declared parity baseline excludes C. Claiming full C parity requires explicit multi-core/preemption/IPC/memory-protocol validation in D8; it does not follow automatically from sharing HAL code.
 
 ---
 
@@ -139,18 +139,19 @@ The kernel image, along with firmware, `config.txt`, and any boot files, is plac
 
 ## Milestone D8 — QEMU parity on Pi 4
 
-All Phase A / B / (C if done) features work on Pi 4 as they do on QEMU virt.
+Validate the declared integrated QEMU source baseline on Pi 4. C/D overlap is permitted after B.2; freeze and name the included C scope instead of inferring it from a phase label.
 
 ### Sub-breakdown
 
 1. **Run the two-task IPC demo** (A6) on Pi 4.
 2. **Run the first userspace "hello"** (B6) on Pi 4.
-3. **If Phase C is done:** preemption and multi-core IPC on Pi 4.
+3. **For included Phase C scope:** validate secondary startup, asynchronous state preservation, preemption, multi-core IPC/idle wake and the mapping-invalidation/backing-lifetime protocol on Pi 4. If C is incomplete, record the excluded scope and an owned hardware-verification trigger before any later full-C-parity claim.
 4. **Business review.**
 
 ### Acceptance criteria
 
-- A6 / B6 (and C5 if applicable) produce the expected traces on real Pi 4 hardware.
+- A6/B6 and every C feature in the declared baseline produce their expected hardware behavior with exact source/build identity and rejection controls. QEMU traces alone do not close hardware obligations; excluded C scope has an owned follow-up.
+- If Phase C is complete at D8 review, validate its full exit contract on hardware; an older baseline cannot waive that scope. If it is incomplete, the review explicitly owns the later hardware-verification follow-up.
 - Review records any hardware-specific learnings for future BSPs.
 
 ### Phase D closure
@@ -222,10 +223,10 @@ EL2→EL1 drop and EL0/EL1 trap-frame handling that omit or under-specify regist
 
 Descriptor construction, activation ordering, and walk/translate logic in the shared VMSAv8 code that `bsp-pi4`'s `Mmu` impl will inherit near-verbatim per Milestone D5. QEMU's TLB/MMU emulation tolerates orderings and omissions that real Cortex-A72 silicon may not.
 
-- **[🟠 HIGH]** `Mmu::activate` installs the new TTBR0 before invalidating stale TLB entries — break-before-make is inverted.
+- **[🟠 HIGH, historical diagnosis corrected 2026-12-12]** `Mmu::activate` needs a verified root/ASID switching protocol; the original diagnosis conflated root replacement with descriptor break-before-make.
   - Location: `bsp-qemu-virt/src/mmu.rs:227-243 (QemuVirtMmu::activate)`
-  - Action: Reorder to flush-then-install: `dsb ishst; tlbi vmalle1; dsb ish` first (draining/invalidating while TTBR0 still names the outgoing context), then `msr ttbr0_el1, {ttbr0}` plus the EPD0 clear and a closing `isb`. Additionally, document in this function's SAFETY comment (or the `Mmu::activate` trait contract) whether the caller is required to mask IRQ/FIQ around the call — the corrected ordering removes the CPU's-own-lookup race but not a genuinely concurrent access from another exception context landing mid-sequence. This flush-then-install sequence is the **authoritative** ordering; a low-severity companion barrier-order item in [Phase C](phase-c.md#review-derived-work-items-2026-07-15-full-repository-review)'s SMP MMU epic points here and must be kept in sync.
-  - Gates: Milestone D5 directly — `bsp-pi4`'s `Mmu` impl "inherits VMSAv8 from QEMU's impl," so this bug would otherwise ship into the second BSP unmodified. Fix before D5's implementation work begins.
+  - Current action (2026-12-12): Withdraw the unproved flush-before-install recipe. It does not establish that speculative fills cannot repopulate an outgoing translation while its root is still reachable. Review root/ASID switching separately from descriptor break-before-make against the applicable Arm architecture, compiler-ordering and IRQ/FIQ exclusion rules. [C2/T-080](../../analysis/tasks/phase-c/T-080-establish-per-core-task-ownership.md) requires that local protocol before concurrent dispatch; C5 extends remote scope/completion. D5 must validate the selected protocol on hardware before inheriting it. See [PC-04](../../analysis/reviews/business-reviews/2026-12-12-phase-c-preflight.md#pc-04--high-the-proposed-activation-reorder-is-unproved-and-conflates-two-operations); no instruction reorder is authorized by this plan.
+  - Gates: C2/C3 before concurrent QEMU task dispatch, and D5 before the second BSP adopts this MMU path. Preserve the current sequence until the architecture-reviewed replacement, if needed, has linked and runtime evidence.
 
 - **[🟡 MEDIUM]** Descriptor validity/table/AF bit constants are module-private in HAL, forcing a byte-for-byte duplicate copy in the BSP walker.
   - Location: `hal/src/mmu/vmsav8.rs:221,229-233` (cf. `bsp-qemu-virt/src/mmu.rs:63-65,366,371,380,533,549,592,604`)
@@ -249,7 +250,7 @@ Descriptor construction, activation ordering, and walk/translate logic in the sh
 
 - **[⚪ LOW]** `docs/audits/unsafe-log.md` and `mmu.rs`'s own module doc describe an obsolete (pre-T-022) instruction sequence for `QemuVirtMmu::activate`.
   - Location: `bsp-qemu-virt/src/mmu.rs:9-14 (module doc)`; `docs/audits/unsafe-log.md:473-501 (UNSAFE-2026-0023 entry)`
-  - Action: Append a dated Amendment to UNSAFE-2026-0023 documenting `activate()`'s EPD0-clear addition (new MRS/AND/MSR TCR_EL1 + DSB ISHST instructions) and its `options(nostack)` (no `nomem`) choice with rationale; update `mmu.rs:9-14`'s summary to match the current sequence. Do this alongside the break-before-make reorder above so the audit log describes the corrected sequence, not another stale one.
+  - Action: Append a dated Amendment to UNSAFE-2026-0023 documenting `activate()`'s EPD0-clear addition (new MRS/AND/MSR TCR_EL1 + DSB ISHST instructions) and its `options(nostack)` (no `nomem`) choice with rationale; update `mmu.rs:9-14`'s summary to match the current sequence. Reconcile it against the verified root-switch protocol above and the current audit entry; no reorder is presumed. Record only actual source changes and their evidence.
   - Gates: Milestone D5.
 
 - **[⚪ LOW]** `Mmu::translate` cannot resolve any VA inside a block-mapped region — it returns `MmuError::BlockMapped` instead of decoding the block.
@@ -330,7 +331,7 @@ Non-defect quality findings from the 2026-07-15 full-repository review, condense
 
 - **Boot-path and audit-log bookkeeping**: run a dedicated audit-log sweep for the T-022 `kernel_entry`/`kernel_main_high` split — UNSAFE-2026-0028 is confirmed stale in its header fields, and 0001/0010 still say `kernel_entry` for what are now largely `kernel_main_high`-resident operations, a pattern that has recurred at least three times and is more efficiently fixed in one sweep; expand the crate-level doc comment to cover the T-028 EL0 task, since roughly half of `kernel_main_high`'s current logic (loader, AS/Task cap resolution, `add_user_task`, `USER_TASK_TABLE`) exists to run a real EL0 program and the module doc gives no signal of that; record the actual T-028-era boot dispatch order in `docs/architecture/boot.md` or the sched module doc, since it is an emergent, non-local result of three independently-reasonable pieces of code; convert the ASCII "Memory map at boot" diagram in `boot.md` to an inline Mermaid diagram (per [documentation-style.md](../../standards/documentation-style.md)'s Mermaid-only rule), reflecting the T-022/ADR-0033 link-high/load-low reality and **replacing** — not duplicating — the ASCII version (two sections of the same document currently disagree on the level of detail; also tracked under Phase B.2 Track B.2-2's `boot.md`-diagram finding); add a small script/lint that cross-checks `unsafe-log.md` entries against the asm/unsafe blocks they claim to cover (a grep-based CI check flagging an asm `!` line-count change with no corresponding new Amendment date) to preserve the audit trail's credibility going forward, including through Phase D's own new `bsp-pi4` unsafe blocks.
 
-- **Code-size and test-quality polish** (run-once boot paths, negligible runtime impact): the BSS-zero loop could use `DC ZVA` or a NEON pair-store for boot-time code-size/perf polish; `enter_el0`'s manual 61-instruction GPR/vector-register zeroing sweep could shrink via a small loop; fix the break-before-make ordering in `activate()` before it gets a second real caller (echoes the Epic 2 HIGH finding — flagged again here because `bsp-pi4`'s `Mmu` impl is precisely that "second real caller"); extract `syscall_entry`'s frame-to-struct marshalling into small, pure, host-testable functions (e.g. `args_from_words`/`write_resume_words`) so a register-order transposition is caught at `cargo test` time rather than by reading a QEMU trace — the highest-value item in this group given it covers the widest untrusted-input surface in the system.
+- **Code-size and test-quality polish** (run-once boot paths, negligible runtime impact): the BSS-zero loop could use `DC ZVA` or a NEON pair-store for boot-time code-size/perf polish; `enter_el0`'s manual 61-instruction GPR/vector-register zeroing sweep could shrink via a small loop; verify the root/ASID activation protocol before a second BSP adopts it (the dated Epic 2 correction withdraws the old instruction recipe and separates descriptor break-before-make); extract `syscall_entry`'s frame-to-struct marshalling into small, pure, host-testable functions (e.g. `args_from_words`/`write_resume_words`) so a register-order transposition is caught at `cargo test` time rather than by reading a QEMU trace — the highest-value item in this group given it covers the widest untrusted-input surface in the system.
 
 ---
 
