@@ -45,17 +45,20 @@ flowchart TD
 
 ### Deployment and expansion
 
-Prepare G evidence alongside the disconnected prototype. Confirm the exact subset against the offline F3 decision before connection. F4 assembly can precede F5. F4 field operation follows F5.
+Prepare G evidence alongside the disconnected prototype. Confirm the exact subset against the offline F3 decision before connection. F4 assembly can precede F5. If the update design uses F3, complete that dependency before relying on it in F5. Both results are required before installation.
 
 ```mermaid
 flowchart TD
     E["E complete"] --> Lab["F1, F2 and offline F3 selection"]
-    E --> Prep["G5 initial review and required G evidence"]
+    E --> Prep["G5 initial review and G checks for F3"]
     Lab --> Hub["F3 · Protected lab trial"]
     Prep --> Hub
-    Hub --> Recover["F5 · Update and rollback on target"]
-    Recover --> Bench["F4 · Bench rehearsal and operator approval"]
-    Bench --> Field["F4 · Seven days in service"]
+    E --> Update["Update design and G checks for F5"]
+    Update --> Recover["F5 · Update and rollback on target"]
+    Hub --> Bench["F4 · Bench rehearsal, G checks and operator approval"]
+    Recover --> Bench
+    Bench --> Site["F4 · Verify on-site setup"]
+    Site --> Field["F4 · Seven days in service"]
     Field --> F["F · Pilot reviewed"]
     Field --> Model["G5 · Field assessment"]
     Model --> G["G · Assurance reviewed"]

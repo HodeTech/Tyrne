@@ -12,9 +12,11 @@ Choose the actual device, operator, power source, expected event rate, failure b
 
 | Checkpoint | Required before proceeding |
 |---|---|
-| Disconnected prototype | F1 and F2 observations, defined safe state, bounded resource use and repeatable recovery by the operator |
-| First hub trial | Offline F3 selection, E6 board link, preliminary G5 review, reviewed G2 primitives, protected channel including G3 when applicable and any relied-on G1 evidence |
+| Completion of the disconnected prototype | F1 and F2 observations, defined safe state, bounded resource use and repeatable recovery by the operator |
+| First hub trial | Disconnected prototype, offline F3 selection, E6 board link and [applicable G evidence](phase-g.md#deployment-prerequisites) including preliminary G5, reviewed G2 and the protected channel |
+| Update activation on the bench | F5 design for the intended target and the [G activation checks](phase-g.md#deployment-prerequisites). Require F3 first if the update path depends on it. |
 | Installation | Successful F3 lab trial, F5 recovery on the target configuration, [complete bench rehearsal](#before-installation), reviewed release and restoration instructions, explicit operator go-ahead |
+| Start of measurement | [Successful setup on site](#on-site-setup) and a recorded start time |
 | Closure | F4 field record and G5 feedback handoff. Final G5 review follows the observation period. |
 
 ## Milestone F1 — GPIO driver on Pi 4
@@ -27,7 +29,7 @@ Accept separate [I2C](#adr-f2-i2c-service) and [SPI](#adr-f2-spi-service) decisi
 
 ## Milestone F3 — Protocol choice (Matter / MQTT / both)
 
-**Offline selection.** Accept [the smart-home protocol](#adr-f3-smart-home-protocol) against actual hub interoperability, available libraries, dependency review, memory and power budgets, commissioning and device removal. Pick the smallest supported protocol set. Map the exact network, addressing, discovery, enrollment, time and transport requirements to the E6 implementation and [G evidence](phase-g.md#deployment-prerequisites). Record which configuration and identity data persist, who may change them and how defaults are recovered. If a required facility is missing, return it to its owner before using the integration. The [readiness review](../../analysis/reviews/business-reviews/2026-12-13-device-readiness.md#a-week-of-uptime-can-hide-a-failed-device) explains why a transport check cannot select a protocol.
+**Offline selection.** Accept [the smart-home protocol](#adr-f3-smart-home-protocol) against the selected hub’s documented support, available libraries, dependency review, memory and power budgets, commissioning and device removal. Pick the smallest supported protocol set. Map the exact network, addressing, discovery, enrollment, time and transport requirements to the E6 implementation and [G evidence](phase-g.md#deployment-prerequisites). Record which configuration and identity data persist, who may change them and how defaults are recovered. If a required facility is missing, return it to its owner before using the integration. The [readiness review](../../analysis/reviews/business-reviews/2026-12-13-device-readiness.md#a-week-of-uptime-can-hide-a-failed-device) explains why a transport check cannot select a protocol.
 
 **Isolated hub trial.** After the prerequisites pass, use a lab peer with the chosen protocol. Show a heartbeat and actual sensor state on a real hub. Observe a permitted command, an unavailable peer, reconnection, duplicate events and stale-state indication. Document identity and authorization checks, expected operator feedback and an independent [security review](../../analysis/reviews/security-reviews/README.md) of the protocol implementation. A successful TCP exchange alone leaves F3 open.
 
@@ -48,7 +50,13 @@ Use a low-consequence, reversible sensor pilot. A room sensor with a visible sta
 
 Record the proposed image and hardware, placement, power, operator, hub version, settings, expected readings, permitted commands, restore and removal instructions in `docs/guides/first-smart-home-device.md`. Set numeric limits **before testing** for time to useful data, freshness, accuracy, missing or duplicate updates, outage backlog, command response, recovery, CPU, memory and storage growth. Explain the limits using the sampling interval, operator need and measured platform margin.
 
-Rehearse the following on the bench with the intended Pi configuration. Use independent observations at the device and hub. Preserve failed attempts. Rehearse disruptive cases here, outside the field window.
+Define the measurement plan before the rehearsal.
+
+- Specify the observation and command schedule, the window boundaries and the time sources. Bound clock disagreement when measuring freshness or latency across systems.
+- Match each scheduled reading to a distinct observation using a sample identifier or equivalent. Distinguish a known delivery loss from missing evidence about what happened.
+- Set both immediate stop conditions and limits for the whole run. Name the operator, the independent monitor that alerts them when the device falls silent and the maximum response time. Verify the alert and restoration path.
+
+Use independent observations at the device and hub. Preserve failed attempts. Rehearse disruptive cases on the bench, outside the field window.
 
 | Operator question | Evidence needed before installation |
 |---|---|
@@ -59,19 +67,23 @@ Rehearse the following on the bench with the intended Pi configuration. Use inde
 | What happens after power loss or a bad update? | Cold-start after an interrupted state change. Confirm configuration and identity are consistent or explicitly require setup. Repeat F5 on the candidate and verify a fresh hub reading from the restored version. |
 | Can I remove it? | Withdraw access, remove pairing and retained device data according to policy, verify the old association no longer works and demonstrate clean setup again. Restore the previous household setup without Tyrne. |
 
-**Installation decision.** Require the E handoff, F1–F3 results, F5 rehearsal, the [applicable G checks](phase-g.md#deployment-prerequisites), reviewed restoration instructions and the complete bench record on the intended configuration. Qualify the assembled device through a normal reporting and maintenance cycle before leaving the bench. Reconcile lab and site differences, including enrollment. Obtain explicit operator approval. Missing, failed or inconclusive evidence keeps the device in the lab. This decision is separate from a public [release](../../standards/release.md#release-gates).
+**Installation decision.** Require the E handoff, F1–F3 results, F5 rehearsal, the [applicable G checks](phase-g.md#deployment-prerequisites), reviewed restoration instructions and the complete bench record on the intended configuration. Qualify the assembled device through a normal reporting and maintenance cycle before leaving the bench. Resolve differences in the planned site configuration and specify the checks that require the site itself. Obtain explicit operator approval for this plan. Missing, failed or inconclusive prerequisites keep the device in the lab. This decision is separate from a public [release](../../standards/release.md#release-gates).
+
+### On-site setup
+
+After approval, verify the hardware, software, hub and local conditions against the approved plan before connecting. Apply the agreed enrollment procedure with the operator present. Confirm the intended device and peer, a fresh reference reading, the effect of a reversible command and a working alert path. Check the operator can restore the previous setup. Record the initial state and start time only after these checks pass. A mismatch, failed setup or missing observation stops the trial. Restore the previous setup and return to the bench. Setup time earns no field credit.
 
 ### Seven-day field window
 
-Run for **seven uninterrupted days** under representative load. Observe boot continuity, actual sample times, hub receipt, command results, latency, disconnects, drops and resource trends. Require no crash, unplanned restart or unexplained memory growth. Confirm real events and authorized commands against the predeclared limits. Keep a way to notice a silent device independently of its own reports.
+Run for **seven uninterrupted days** under representative load. Observe boot continuity, actual sample times, hub receipt, command results, latency, disconnects, drops and resource trends. Require no crash, unplanned restart or unexplained memory growth. Confirm real events and the observed effect of authorized commands against the predeclared limits. An acknowledgement alone does not demonstrate a changed setting. Keep the independent monitor active throughout.
 
 For example, a fixed one-minute interval gives 10,080 scheduled samples over seven days with the end instant excluded. Reconcile expected samples with unique observations, late and missing values. Count duplicates separately. If the reporting interval changes, calculate each interval separately. A week of heartbeats alone cannot pass.
 
-**Stop and restore** if a required limit is breached, data is presented as current when stale, authority is uncertain or recovery is unavailable. Record the outcome, remove the pilot from use and follow the restoration guide. A gap in continuity evidence, changed candidate, restart or failed run requires a fresh measured window after correction and requalification. Do not average separate runs into one pass.
+**Stop and restore** if an immediate or cumulative limit is breached, a stale value appears current, monitoring fails, authority is uncertain or recovery is unavailable. Record the outcome, remove the pilot from use and follow the restoration guide. A gap in continuity evidence, changed candidate, restart or failed run requires a fresh measured window after correction and requalification. Do not average separate runs into one pass.
 
 ### Phase F closure
 
-Review the installation, guide, field results, rollback and removal evidence. Hand the observations and remaining limitations to G5. Report the exact device, software, hub, operator and workload that passed. Another configuration must qualify its differences. Continued unattended operation, general distribution, safety-critical use and support for a fleet remain outside this verdict.
+Review the installation, guide, field results, rollback and removal evidence. Hand the observations and remaining limitations to G5. At the end of the approved trial, remove the pilot and confirm restoration unless a further operating period has separate approval. Report the exact device, software, hub, operator and workload that passed. Another configuration must qualify its differences. Continued unattended operation, general distribution, safety-critical use and support for a fleet remain outside this verdict.
 
 ## ADR ledger for Phase F
 
