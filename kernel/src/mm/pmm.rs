@@ -443,11 +443,11 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
         // (1) `pa_ptr` is page-aligned by construction (extent.start
         //     is page-aligned per Pmm::new validation (i); idx *
         //     PAGE_SIZE preserves alignment).
-        // (2) the 4 KiB region [pa_ptr, pa_ptr + PAGE_SIZE) is
-        //     exclusively owned by this PMM right now — the just-set
-        //     bitmap bit is the proof; no other kernel subsystem can
-        //     hold a PhysFrame for this index until alloc_frame
-        //     returns ownership to the caller.
+        // (2) the BSP assigns the PMM exclusive management of the
+        //     mapped RAM extent, reserves its live regions, and only
+        //     returns frames that have no remaining users. Within
+        //     that discipline the just-set bitmap bit reserves this
+        //     region before its ownership passes to the caller.
         // (3) the region is reachable at the kernel VA
         //     `phys_to_kernel_va(pa)` — the high-half direct map the
         //     kernel runs through post-migration (ADR-0033 / T-022).
