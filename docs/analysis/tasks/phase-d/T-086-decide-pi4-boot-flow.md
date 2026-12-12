@@ -24,8 +24,8 @@ The QEMU startup conduit, register state, board layout and secondary holding pro
 ## Acceptance criteria
 
 - [ ] Identify the supported board revision or range and firmware assumptions. Cite the authoritative sources and distinguish documented guarantees from observations still owed on a board.
-- [ ] Specify the boot image format, load and entry addresses, required `config.txt` settings, alignment, reserved memory and handling of the incoming device tree.
-- [ ] Describe the expected exception level, argument registers, interrupt masks, translation and cache state, primary selection and secondary disposition. Record how unsupported entry states stop before using shared storage.
+- [ ] Specify the boot image format, load and entry addresses, required `config.txt` settings, alignment and handling of the incoming device tree. Map the memory visible at reset and reserved ranges. Define the initial stack bounds, initial stack pointer, alignment and linker symbol names.
+- [ ] Describe the expected exception level, argument registers, interrupt masks, translation and cache state, primary selection and secondary disposition. Specify the privileged setup required before Rust entry. Record how unsupported entry states stop before using shared storage.
 - [ ] Map the handoff to the [BSP boot checklist](../../../standards/bsp-boot-checklist.md), planned link and ELF checks, the first physical observation and the later D8 comparison. List which results require hardware.
 - [ ] File, review and obtain Acceptance for the D1 decision. Link its ledger row and retain the purpose identity before any dependent implementation.
 

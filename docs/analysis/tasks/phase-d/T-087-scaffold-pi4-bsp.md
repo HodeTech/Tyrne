@@ -23,7 +23,7 @@ The new board needs its own linker layout and reset code. The QEMU BSP remains t
 ## Acceptance criteria
 
 - [ ] Add `bsp-pi4` as a separate workspace crate with board-local build, link, reset and Rust entry files. Keep ordinary host and QEMU builds working.
-- [ ] `cargo build --target aarch64-unknown-none -p tyrne-bsp-pi4` produces an ELF from a clean source export. Check the entry, load segments, reserved regions and stack placement against the accepted contract.
+- [ ] `cargo build --target aarch64-unknown-none -p tyrne-bsp-pi4` produces an ELF from a clean source export. Check the entry, load segments and reserved regions against the accepted contract. Resolve the stack symbols and verify the initial stack pointer, bounds, alignment and separation from other regions.
 - [ ] Verify that the reset path reaches the specified parked placeholder without using an uninitialized console or requiring a driver. Cover the specified unsupported entry states and distinguish linked checks from physical observations.
 - [ ] Commit the matching `config.txt` example and document how to reproduce the build and inspect its ELF. Record the [BSP checklist](../../../standards/bsp-boot-checklist.md) items assigned to later milestones.
 - [ ] Record host and QEMU regression results, including any required workspace exclusions, and preserve the existing test coverage for the QEMU BSP.
