@@ -793,8 +793,8 @@ pub fn cap_unmap<M: Mmu>(
 mod tests {
     use super::{
         cap_create_address_space, cap_map, cap_unmap, create_address_space, destroy_address_space,
-        flush_after_mutation, get_address_space, get_address_space_mut, resolve_address_space_cap,
-        AddressSpace, AddressSpaceArena, AddressSpaceError,
+        get_address_space, get_address_space_mut, resolve_address_space_cap, AddressSpace,
+        AddressSpaceArena, AddressSpaceError,
     };
     use crate::cap::{CapError, CapObject, CapRights, Capability, CapabilityTable};
     use tyrne_hal::{mmu::Mmu, MappingFlags, MmuError, PhysAddr, PhysFrame, VirtAddr};
@@ -1204,16 +1204,38 @@ mod tests {
     }
 
     #[test]
-    fn committed_mutation_with_mismatched_token_flushes_local_tlb() {
-        let mmu = FakeMmu::new();
-        let target = fake_inner(&mmu, frame(0x1000));
-        let other = fake_inner(&mmu, frame(0x2000));
-        let token = tyrne_hal::MapperFlush::new(VirtAddr(0x4000), mmu.address_space_root(&other));
+    fn cap_map_and_unmap_preserve_committed_results_when_flush_root_differs() {
+        let (table, cap, handle, mmu, mut arena) = bootstrap_setup();
+        let mmu = mmu.with_flush_token_root(frame(0x5000_0000));
+        let mut frames = VecFrameProvider::new(vec![]);
+        let va = VirtAddr(0x0001_0000);
+        let pa = frame(0x7000_0000);
 
-        flush_after_mutation(&mmu, &target, token);
-
-        assert!(mmu.tlb_address_invalidations().is_empty());
+        assert_eq!(
+            cap_map(
+                &table,
+                cap,
+                &mmu,
+                &mut frames,
+                &mut arena,
+                va,
+                pa,
+                MappingFlags::WRITE
+            ),
+            Ok(())
+        );
+        let target = get_address_space(&arena, handle).unwrap();
+        assert_eq!(
+            mmu.translate(target.inner(), va),
+            Ok((pa, MappingFlags::WRITE))
+        );
         assert_eq!(mmu.tlb_all_count(), 1);
+
+        assert_eq!(cap_unmap(&table, cap, &mmu, &mut arena, va), Ok(pa));
+        let target = get_address_space(&arena, handle).unwrap();
+        assert_eq!(mmu.translate(target.inner(), va), Err(MmuError::NotMapped));
+        assert_eq!(mmu.tlb_all_count(), 2);
+        assert!(mmu.tlb_address_invalidations().is_empty());
     }
 
     #[test]

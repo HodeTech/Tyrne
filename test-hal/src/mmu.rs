@@ -111,6 +111,7 @@ impl FakeAddressSpace {
 /// [bsp]: https://github.com/HodeTech/Tyrne/blob/main/bsp-qemu-virt/src/mmu.rs
 pub struct FakeMmu {
     state: Mutex<FakeMmuState>,
+    flush_token_root: Option<PhysFrame>,
 }
 
 struct FakeMmuState {
@@ -129,7 +130,17 @@ impl FakeMmu {
                 tlb_address_invalidations: Vec::new(),
                 tlb_all_count: 0,
             }),
+            flush_token_root: None,
         }
+    }
+
+    /// Record `root` in tokens from successful mapping changes.
+    ///
+    /// Used to exercise recovery when a fake HAL reports the wrong root.
+    #[must_use]
+    pub const fn with_flush_token_root(mut self, root: PhysFrame) -> Self {
+        self.flush_token_root = Some(root);
+        self
     }
 
     /// Return the root frame of the currently activated address space, if
@@ -239,7 +250,8 @@ impl Mmu for FakeMmu {
             return Err(MmuError::AlreadyMapped);
         }
         as_.mappings.insert(va, (pa, flags));
-        Ok(MapperFlush::new(va, as_.root))
+        let root = self.flush_token_root.unwrap_or(as_.root);
+        Ok(MapperFlush::new(va, root))
     }
 
     fn unmap(
@@ -252,9 +264,10 @@ impl Mmu for FakeMmu {
         if !va.0.is_multiple_of(PAGE_SIZE) {
             return Err(MmuError::MisalignedAddress);
         }
+        let root = self.flush_token_root.unwrap_or(as_.root);
         as_.mappings
             .remove(&va)
-            .map(|(pa, _)| (MapperFlush::new(va, as_.root), pa))
+            .map(|(pa, _)| (MapperFlush::new(va, root), pa))
             .ok_or(MmuError::NotMapped)
     }
 
