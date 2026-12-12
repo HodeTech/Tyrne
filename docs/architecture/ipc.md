@@ -134,3 +134,28 @@ Multi-waiter wake policy, authenticated badges/reply-recv, notification waits an
 [PinnedIpc](../../kernel/src/ipc/pinned.rs) binds each granted receive endpoint to one full Task generation and owner CPU until retirement. The exclusive boot grant installs distinct nondelegable SEND and RECV rights. IPC validates the endpoint capability and transfer before checking live ownership and queue capacity. A committed send supplies its exact eventual notification target. The reservation survives a failed transfer, wrong receiver, duplicate registration or full destination table. Only its owner may cancel a pending wait. Repeating a wait before delivery returns QueueFull.
 
 On exit the domain seals all endpoints assigned to that owner. It cancels unfinished waits, retaining SendPending and RecvComplete messages and their capabilities in quarantine. Stale owners cannot collect or reuse those slots. The v1 nonblocking Pending and retry ABI is unchanged. The C3 counting tasks have no endpoint grants. Independent host tests exercise the same primitives under exclusive access. Shared delivery requires C4.
+
+## Pinned cross-core delivery
+
+The opt-in `remote-ipc` image implements [ADR-0053](../decisions/0053-cross-core-ipc.md) with [two register-only users](../../bsp-qemu-virt/src/ipc_users.s). The client uses slot 0 to send, slot 1 to receive. The server has the converse rights. The first round trip moves a TRANSFER-only Task root out of client slot 2, installs it on the server and returns it to the client's next generation. A second round trip carries no capability. The client first requires InvalidTransferCap for an attempt to move its nondelegable channel. Both programs check the label, all message words, status and capability result. Any disagreement traps.
+
+The [dispatcher](../../kernel/src/syscall/dispatch.rs) resolves caller-local rights before contention and repeats validation on the protected commit path. Each [shared transaction](../../bsp-qemu-virt/src/remote.rs) reserves the calling bank and needed local table before attempting one IRQ-masked domain lock. Busy retries have both a finite iteration count and a counter deadline. Only a successful attempt invokes the operation. There is no nested shared lock, console, switch or remote acknowledgement wait. Send commits any transfer, publishes a checked 64-bit destination version under that same lock and notifies after unlock. The receiver's table is private until its own receive commits. Death during mutation strands the lock and retained values permanently.
+
+```mermaid
+sequenceDiagram
+    participant R as Receiver owner
+    participant D as Locked endpoint domain
+    participant S as Sender owner
+    R->>D: Receive, register exact waiter
+    D-->>R: Pending
+    R->>D: Yield, inspect queues and sample V
+    D-->>R: Unlock, defer if still waiting
+    S->>D: Send, transfer and publish V+1
+    D-->>S: Unlock, return committed target
+    S->>R: Directed SGI after DSB
+    R->>R: Complete IAR, acquire version, wake once
+    R->>D: Retry receive
+    D-->>R: Install transfer and return Received
+```
+
+An earlier delivery prevents deferral. A later publication is visible independently of SGI coalescing. A local sender uses the same version without self-interrupt. The [scheduler](scheduler.md#voluntary-yield-with-pending-ipc) owns the ready transition.

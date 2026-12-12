@@ -205,11 +205,11 @@ def sleep_fixture(mode):
     ops += [0xd2800540, 0xd2800088, 0xd4000001, 0xd4200000]  # exit(42)
     binary = struct.pack(f"<{len(ops)}I", *ops)
     source = mode.read_text()
-    start = source.index("pub(crate) const MIXED:")
+    start = source.index("pub(crate) const MIXED: &[u8] = &[")
     replace(mode, source[start:source.index("];", start)+2],
             f"pub(crate) const MIXED: &[u8] = &{list(binary)};")
-    replace(mode, "require(state.ready.finish(i, Transition::Rotate));\n            increment(&here, YIELDS);",
-            "require(state.ready.finish(i, Transition::Block));\n            increment(&here, YIELDS);")
+    replace(mode, "require(state.ready.finish(i, transition));\n            increment(&here, YIELDS);",
+            "let _ = transition; require(state.ready.finish(i, Transition::Block));\n            increment(&here, YIELDS);")
     hook = "        require(state.active.is_none());"
     replace(mode, hook, hook + """
         let stage = TYRNE_PROBE.load(Acquire);
@@ -218,7 +218,7 @@ def sleep_fixture(mode):
             TYRNE_PROBE.store(stage + 1, Release);
         }
 """)
-    hook = "    TYRNE_OBS[here.id()][IDLE].store(1, Release);"
+    hook = '    #[cfg(not(feature = "remote-ipc"))]\n    terminal_idle(&here);'
     replace(mode, hook, """
     let hz = CPU.get(&here).frequency_hz();
     let stage = TYRNE_PROBE.load(Acquire);
@@ -318,7 +318,7 @@ pub(crate) static TYRNE_PROBE: AtomicU32 = AtomicU32::new(0);""")
         replace(mode, "top.0.wrapping_sub(entry.0))),", "PAGE_SIZE)),")
     elif case == "sleep":
         sleep_fixture(mode)
-        replace(mode, "if code == if i == 2 { 0 }", "if code == if i == 2 { 42 }")
+        replace(mode, "if code == expected {", "if code == (if i == 2 { 42 } else { expected }) {")
     elif case == "spurious":
         # No acknowledgement. The damaged bank sentinel must still
         # stop the no-switch return before any ERET or timer change.

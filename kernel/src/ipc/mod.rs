@@ -325,6 +325,28 @@ pub fn ipc_send(
     .map(|(outcome, ())| outcome)
 }
 
+pub(crate) fn preflight_send(
+    table: &CapabilityTable,
+    ep_cap: CapHandle,
+    transfer: Option<CapHandle>,
+) -> Result<EndpointHandle, IpcError> {
+    let ep_handle = validate_ep_cap(table, ep_cap, CapRights::SEND)?;
+
+    // Pre-flight: validate the transfer cap before touching endpoint state.
+    // Also enforce the TRANSFER right: the caller must hold this right to
+    // include the capability in an IPC message.
+    if let Some(xfer) = transfer {
+        let xfer_cap = table
+            .lookup(xfer)
+            .map_err(|_| IpcError::InvalidTransferCap)?;
+        if !xfer_cap.rights().contains(CapRights::TRANSFER) {
+            return Err(IpcError::InvalidTransferCap);
+        }
+    }
+
+    Ok(ep_handle)
+}
+
 fn send_checked<T>(
     ep_arena: &mut EndpointArena,
     queues: &mut IpcQueues,
@@ -334,19 +356,7 @@ fn send_checked<T>(
     transfer: Option<CapHandle>,
     live: impl FnOnce(EndpointHandle) -> Result<T, IpcError>,
 ) -> Result<(SendOutcome, T), IpcError> {
-    let ep_handle = validate_ep_cap(caller_table, ep_cap, CapRights::SEND)?;
-
-    // Pre-flight: validate the transfer cap before touching endpoint state.
-    // Also enforce the TRANSFER right: the caller must hold this right to
-    // include the capability in an IPC message.
-    if let Some(xfer) = transfer {
-        let xfer_cap = caller_table
-            .lookup(xfer)
-            .map_err(|_| IpcError::InvalidTransferCap)?;
-        if !xfer_cap.rights().contains(CapRights::TRANSFER) {
-            return Err(IpcError::InvalidTransferCap);
-        }
-    }
+    let ep_handle = preflight_send(caller_table, ep_cap, transfer)?;
 
     // Confirm the endpoint handle is still live in the arena.
     ep_arena
@@ -610,7 +620,7 @@ pub fn ipc_cancel_recv(
 
 // The capability table applies ADR-0030's ordering before this layer maps
 // the result into its IPC error space.
-fn validate_ep_cap(
+pub(crate) fn validate_ep_cap(
     table: &CapabilityTable,
     ep_cap: CapHandle,
     required: CapRights,

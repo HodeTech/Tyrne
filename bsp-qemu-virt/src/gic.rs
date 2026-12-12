@@ -269,6 +269,23 @@ impl QemuVirtGic {
             self.write_cpu_interface(GICC_PMR, 0xFF);
             self.write_cpu_interface(GICC_CTLR, 1);
             core::arch::asm!("dsb sy", "isb", options(nostack));
+            #[cfg(feature = "remote-ipc")]
+            {
+                // SAFETY: Banked Group 0, one C1 owner. SGI enable may
+                // be read-only set. Require admission at the selected PMR
+                // before reporting Ready. Volatile bank checks require
+                // MMIO. Audit: UNSAFE-2026-0045.
+                self.write_distributor(GICD_ISENABLER_BASE, 0xe);
+                core::arch::asm!("dsb sy", "isb", options(nostack));
+                if self.read_distributor(GICD_ISENABLER_BASE) & 0xe != 0xe
+                    || self.read_distributor(0x80) & 0xe != 0
+                    || self.read_distributor(GICD_IPRIORITYR_BASE) & 0xffff_ff00 != 0xa0a0_a000
+                    || self.read_cpu_interface(GICC_PMR) <= 0xa0
+                    || self.read_cpu_interface(GICC_CTLR) & 0x201 != 1
+                {
+                    crate::cpu::park();
+                }
+            }
             self.read_distributor(GICD_ITARGETSR_BASE) & 0xff
         }
     }
@@ -396,6 +413,36 @@ impl IrqController for QemuVirtGic {
     }
 
     fn end_of_interrupt(&self, irq: IrqAck<'_>) {
+        self.finish(irq);
+    }
+}
+
+impl QemuVirtGic {
+    #[cfg(feature = "remote-ipc")]
+    pub(crate) fn send(
+        &self,
+        here: &crate::primary::Local,
+        target: usize,
+        signal: crate::wake::Signal,
+    ) {
+        let count = crate::startup::online().count_ones() as usize;
+        let value = signal
+            .directed(here.id(), target, count)
+            .unwrap_or_else(|| crate::run::fail());
+        // SAFETY: Only after Execute with C1-verified matching interface
+        // bits, pinned source, enabled Group 0 and immutable membership.
+        // Order the publication before SGIR and complete the Device write.
+        // An atomic fence cannot order MMIO. Audit: UNSAFE-2026-0045.
+        unsafe {
+            core::arch::asm!("dsb sy", options(nostack));
+            self.write_distributor(0xf00, value);
+            core::arch::asm!("dsb sy", options(nostack));
+        }
+    }
+
+    // Return the source field only after full-value completion. It is
+    // meaningful only for a software-generated interrupt.
+    pub(crate) fn finish(&self, irq: IrqAck<'_>) -> usize {
         let value = irq.complete(self).unwrap_or_else(|| crate::cpu::park());
         // SAFETY: `GICC_EOIR` at offset 0x010 is WO and within the
         // CPU interface window. Writing the active IRQ ID signals
@@ -408,5 +455,6 @@ impl IrqController for QemuVirtGic {
             self.write_cpu_interface(GICC_EOIR, value);
             core::arch::asm!("dsb sy", "isb", options(nostack));
         }
+        ((value >> 10) & 7) as usize
     }
 }

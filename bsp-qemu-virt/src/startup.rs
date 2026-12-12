@@ -318,6 +318,10 @@ pub(crate) fn launch(count: u32, hz: u64, target: u32, console: &crate::Pl011Uar
     for (id, marker) in BANKS.iter().take(count as usize).enumerate() {
         let bank = marker.load(Ordering::Relaxed);
         let [aff, target, pc, sp, el, mask, tcr, low, high, mair, ctl] = report(id);
+        #[cfg(feature = "remote-ipc")]
+        if count > 1 && target != 1 << id {
+            return false;
+        }
         let (begin, end) = stack(id);
         let _ = writeln!(FmtWriter(console), "tyrne: core {id} ready aff={aff:#x} target={target:#x} pc={pc:#x} sp={sp:#x} stack={begin:#x}..{end:#x} el={el} daif={mask:#x} tcr={tcr:#x} ttbr0={low:#x} ttbr1={high:#x} mair={mair:#x} sctlr={ctl:#x} bank={bank:#x} present={present:#x} online={online:#x}");
     }

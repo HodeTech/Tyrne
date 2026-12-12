@@ -125,6 +125,29 @@ impl PinnedIpc {
         ipc_recv(&mut self.arena, &mut self.queues, cap, table)
     }
 
+    /// Decide whether a voluntary yield may defer this exact receiver
+    /// until delivery or the next tick. Inspect all assignments under the
+    /// transaction lock. An undrained delivery always takes priority.
+    #[must_use]
+    pub fn can_defer(&mut self, owner: Owner) -> bool {
+        let mut waiting = false;
+        for a in self
+            .assignments
+            .iter()
+            .flatten()
+            .filter(|a| a.owner == owner && !a.sealed)
+        {
+            match self.queues.peek_state(a.ep) {
+                EndpointState::RecvWaiting => waiting = true,
+                EndpointState::Idle => {}
+                EndpointState::RecvComplete { .. } | EndpointState::SendPending { .. } => {
+                    return false
+                }
+            }
+        }
+        waiting
+    }
+
     /// Cancel only this registration's uncompleted wait.
     ///
     /// # Errors
@@ -177,6 +200,84 @@ mod tests {
                 CapObject::Task(owner(0, 1).task),
             ))
             .unwrap()
+    }
+
+    #[test]
+    fn any_delivery_prevents_deferral_even_with_another_wait() {
+        let mut ipc = PinnedIpc::default();
+        let (mut tx, mut rx) = (CapabilityTable::new(), CapabilityTable::new());
+        let who = owner(1, 7);
+        let (send, recv) = ipc.grant(&mut tx, &mut rx, who).unwrap();
+        let (_, other) = ipc.grant(&mut tx, &mut rx, who).unwrap();
+        assert!(!ipc.can_defer(who));
+        assert_eq!(ipc.recv(who, other, &mut rx), Ok(RecvOutcome::Pending));
+        assert!(ipc.can_defer(who));
+        assert!(!ipc.can_defer(owner(1, 8)));
+        for waiting in [false, true] {
+            if waiting {
+                assert_eq!(ipc.recv(who, recv, &mut rx), Ok(RecvOutcome::Pending));
+            }
+            ipc.send(send, &mut tx, Message::default(), None).unwrap();
+            assert!(!ipc.can_defer(who));
+            ipc.recv(who, recv, &mut rx).unwrap();
+            assert!(ipc.can_defer(who));
+        }
+        ipc.retire(who);
+        assert!(!ipc.can_defer(who));
+    }
+
+    #[test]
+    fn retirement_and_send_contend_for_one_linearization_point() {
+        use crate::sync::{Busy, IrqLock};
+        use tyrne_test_hal::FakeCpu;
+        for send_first in [false, true] {
+            let mut ipc = PinnedIpc::default();
+            let (mut tx, mut rx) = (CapabilityTable::new(), CapabilityTable::new());
+            let who = owner(1, 7);
+            let (send, recv) = ipc.grant(&mut tx, &mut rx, who).unwrap();
+            ipc.recv(who, recv, &mut rx).unwrap();
+            let token = transfer(&mut tx);
+            let ep = ipc.assignments.iter().flatten().next().unwrap().ep;
+            let shared = IrqLock::new(ipc);
+            let primary = FakeCpu::new();
+            let peer = FakeCpu::new();
+            let mut offer = |domain: &mut PinnedIpc| {
+                domain.send(send, &mut tx, Message::default(), Some(token))
+            };
+            if send_first {
+                shared
+                    .try_with(&primary, |d| {
+                        assert_eq!(shared.try_with(&peer, |p| p.retire(who)), Err(Busy));
+                        assert_eq!(offer(d), Ok((SendOutcome::Delivered, who)));
+                    })
+                    .unwrap();
+                shared.try_with(&peer, |p| p.retire(who)).unwrap();
+            } else {
+                shared
+                    .try_with(&peer, |p| {
+                        assert_eq!(shared.try_with(&primary, &mut offer), Err(Busy));
+                        p.retire(who);
+                    })
+                    .unwrap();
+                assert_eq!(
+                    shared.try_with(&primary, offer),
+                    Ok(Err(IpcError::StaleHandle))
+                );
+            }
+            assert_eq!(tx.lookup(token).is_err(), send_first);
+            shared
+                .try_with(&peer, |d| {
+                    assert_eq!(d.recv(who, recv, &mut rx), Err(IpcError::StaleHandle));
+                    assert_eq!(
+                        matches!(
+                            d.queues.peek_state(ep),
+                            EndpointState::RecvComplete { cap: Some(_), .. }
+                        ),
+                        send_first
+                    );
+                })
+                .unwrap();
+        }
     }
 
     #[test]

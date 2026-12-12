@@ -25,6 +25,8 @@ mmu-range-test = []
 irq-check = []
 # Pinned preemptive run mode (ADR-0052).
 preempt = []
+# Pinned request/reply, directed SGIs and direct terminal stop (ADR-0053).
+remote-ipc = ["preempt"]
 # Opt-in negative guest control. Corrupt the token only inside the peer stub.
 smp-bad-token = []
 # Off by default. Turns the BSP into a MEASUREMENT BUILD (T-029): instead of the

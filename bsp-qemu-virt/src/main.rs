@@ -52,6 +52,8 @@ mod primary;
 mod run;
 #[cfg(any(feature = "irq-check", feature = "preempt"))]
 mod run_gate;
+#[cfg(feature = "remote-ipc")]
+mod wake;
 #[cfg(all(
     any(feature = "irq-check", feature = "preempt"),
     any(

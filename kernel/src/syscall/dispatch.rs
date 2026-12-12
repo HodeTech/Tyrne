@@ -162,6 +162,34 @@ pub struct SyscallContext<'a, M: Mmu> {
     pub mmu: &'a M,
 }
 
+/// Check all caller-local IPC arguments before contending for a shared
+/// domain. True selects IPC dispatch. Keep the exclusive caller borrow
+/// and validate the live assignment and queue inside the transaction.
+///
+/// # Errors
+///
+/// Return the existing typed rejection in ABI precedence order.
+pub fn preflight_pinned<Space>(
+    caller: &SyscallCaller<'_, Space>,
+    args: SyscallArgs,
+) -> Result<bool, SyscallError> {
+    let cap = decode_required_cap_handle(args.args[0]);
+    match SyscallNumber::decode(args.number) {
+        Some(SyscallNumber::Send) => {
+            crate::ipc::preflight_send(
+                caller.table,
+                cap,
+                super::abi::decode_cap_handle(args.args[5]),
+            )?;
+        }
+        Some(SyscallNumber::Recv) => {
+            crate::ipc::validate_ep_cap(caller.table, cap, CapRights::RECV)?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 /// Execute one pinned syscall. Return a notification target only after
 /// successful IPC commit. The caller releases all guards before wakeup,
 /// activation or exception return. The ordinary ABI remains unchanged.
@@ -838,6 +866,49 @@ mod tests {
     }
 
     // ── send / recv ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn typed_pinned_rejections_precede_shared_contention() {
+        use crate::ipc::pinned::{Owner, PinnedIpc};
+        use crate::obj::TaskHandle;
+        use crate::sync::IrqLock;
+        use tyrne_test_hal::FakeCpu;
+        let mut ipc = PinnedIpc::default();
+        let (mut tx, mut rx) = (CapabilityTable::new(), CapabilityTable::new());
+        let who = Owner {
+            cpu: 1,
+            task: TaskHandle::test_handle(1, 7),
+        };
+        let (s, _) = ipc.grant(&mut tx, &mut rx, who).unwrap();
+        let wrong = tx
+            .insert_root(Capability::new(CapRights::SEND, CapObject::Task(who.task)))
+            .unwrap();
+        let s = encode_cap_handle(Some(s));
+        let (_, space) = empty_mmu_as();
+        let caller = bind_test_caller(&mut tx, UserAccessWindow::empty(), &space);
+        let lock = IrqLock::new(ipc);
+        let preflight = |num, cap, transfer| {
+            super::preflight_pinned(&caller, call(num, [cap, 0, 0, 0, 0, transfer]))
+        };
+        lock.try_with(&FakeCpu::new(), |_| {
+            for (number, handle, error) in [
+                (SyscallNumber::Send, NULL_CAP_HANDLE, IpcError::StaleHandle),
+                (
+                    SyscallNumber::Send,
+                    encode_cap_handle(Some(wrong)),
+                    IpcError::WrongObjectKind,
+                ),
+                (SyscallNumber::Recv, s, IpcError::MissingRight),
+                (SyscallNumber::Send, s, IpcError::InvalidTransferCap),
+            ] {
+                assert_eq!(preflight(number, handle, s), Err(SyscallError::Ipc(error)));
+            }
+            assert_eq!(preflight(SyscallNumber::Send, s, NULL_CAP_HANDLE), Ok(true));
+            assert_eq!(preflight(SyscallNumber::TaskExit, s, s), Ok(false));
+        })
+        .unwrap();
+        assert!(tx.lookup(wrong).is_ok());
+    }
 
     #[test]
     fn pinned_dispatch_notifies_only_after_transfer_and_preserves_failed_retry() {

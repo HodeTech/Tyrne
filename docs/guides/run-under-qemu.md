@@ -204,3 +204,15 @@ Each image runs under an independent deadline. The harness reports exact input i
 Use `--case sleep` on the preemption harness for three explicit yielding suspensions. The private fixture publishes work before the poll, after the poll and while CPU 0 sleeps. It extends two local compares so QMP can capture masked sleep on both sides of the work and stop publications. The final resume exits with 42. Ordinary yielding remains runnable. Separate cases check missing table and window, a damaged return with a simulated absent acknowledgement, and actual panic entry. The boundary guest maps an otherwise readable user page just outside the window, leaves a hole after a full printable chunk and retains a supervisor-only page. A stale send with a live transferable capability is followed by a successful enqueue through a valid handle to the same private endpoint.
 
 The normal, panic and exception images each cover 1/2/4 CPUs and both console states in debug and release. Private controls also verify a conflicting window with no table, exact faulting PC and syndrome, per-owner cause, and the number of authorized returns. A private counter separates returning IRQs from peers that saw failure in the service path. The sleep fixture requires prompt QMP polling during its extended compares. A missed observation fails the test even on a slow host.
+
+## Verify cross-core IPC
+
+Stage the complete input before the private export, then use a clean commit for stack comparison. The command requires the C3 trace events and `gic_dist_write`.
+
+```sh
+dest=$(mktemp -d)
+python3 tools/test-remote-ipc.py --artifacts "$dest/remote"
+python3 tools/reproduce-svc-stack-budget.py --revision HEAD --remote --tested "$dest/remote"
+```
+
+The first command builds the opt-in `remote-ipc` image and checks one local pair plus repeated two- and four-CPU pairs. Filter with `--case normal` for these runs only. Disposable exports use [private hooks](../../tools/remote-proof.rs) with one linked mode byte. The `sleep` and `no-work` controls require QMP to witness CPU 1 asleep before the same delivery. A withheld signal must leave it there. The `panic` control requires actual contention on CPU 2 while CPU 1 sleeps. The `fault` control stops after committing and unlocking. `no-stop`, `late` and `missing` distinguish a lost wake, a new failure despite full acknowledgement and a missing acknowledgement despite a parked PC. Each control prints the tested ELF digest, terminal state and raw GIC events. A missed sleep sample is a failed run.

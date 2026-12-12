@@ -1,0 +1,97 @@
+// Included only in disposable test-remote-ipc.py exports. One immutable
+// mode byte per ELF. The witness words are disjoint from application state.
+#[unsafe(no_mangle)]
+static TYRNE_PRIVATE: [u8; 16] = *b"TYRNE_IPC_PROOF\0";
+#[unsafe(no_mangle)]
+static TYRNE_PROOF: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+
+fn case() -> u8 {
+    core::hint::black_box(&TYRNE_PRIVATE)[15]
+}
+
+fn wait(here: &Local, ready: impl Fn() -> bool) {
+    let mut within = super::super::budget(CPU.get(here).frequency_hz());
+    while !ready() {
+        check_stop();
+        require(within());
+    }
+}
+
+pub(crate) fn disable(here: &Local, state: &Running) {
+    if !(1..=5).contains(&case())
+        || here.id() != 1
+        || state.deferred[0].is_none()
+        || TYRNE_REMOTE[1][6].load(Acquire) != 1
+        || TYRNE_PROOF[0].load(Relaxed) != 0
+    {
+        return;
+    }
+    // SAFETY: Masked CPU 1 only, after its sole probe and before the
+    // final work poll. No portable register write exists. Restore on
+    // successful wake. The negative controls cannot resume this owner.
+    // Audit: UNSAFE-2026-0021 and UNSAFE-2026-0045.
+    unsafe { core::arch::asm!("msr cntv_ctl_el0, xzr", "isb", options(nostack)) }
+    TYRNE_PROOF[0].store(1, Release);
+}
+
+fn before_send(here: &Local) {
+    if here.id() == 0 && (1..=5).contains(&case()) && TYRNE_PROOF[1].load(Relaxed) == 0 {
+        wait(here, || TYRNE_PROOF[0].load(Acquire) != 0);
+        // Leave a bounded observation window outside all shared locks.
+        let start = super::super::count();
+        wait(here, || {
+            super::super::count().wrapping_sub(start) >= CPU.get(here).frequency_hz() / 3
+        });
+        TYRNE_PROOF[1].store(1, Release);
+    }
+}
+
+fn inside(here: &Local) {
+    if here.id() == 0 && matches!(case(), 3 | 5) {
+        TYRNE_PROOF[2].store(1, Release);
+        if TYRNE_SETUP.load(Acquire) == 4 {
+            // Disposable failure injection only. Handshake before
+            // abandoning the domain so genuine contention is observed.
+            wait(here, || TYRNE_PROOF[3].load(Acquire) != 0);
+        }
+        panic!("private panic while holding IPC domain");
+    }
+}
+
+fn contend(here: &Local) {
+    if here.id() == 2 && case() == 3 {
+        wait(here, || TYRNE_PROOF[2].load(Acquire) != 0);
+        require(DOMAIN.try_with(CPU.get(here), |_| fail()).is_err());
+        TYRNE_PROOF[3].store(1, Release);
+        transaction(here, |_| fail())
+    }
+}
+
+fn after_commit(here: &Local) -> bool {
+    if here.id() != 0 || !(1..=5).contains(&case()) || TYRNE_PROOF[4].load(Relaxed) != 0 {
+        return true;
+    }
+    require(VERSIONS[1].sample() == 1);
+    TYRNE_PROOF[4].store(1, Release);
+    if case() == 4 {
+        // SAFETY: Deliberate EL1 synchronous exception after unlocking.
+        // No return. No safe call can generate this syndrome.
+        // Audit: UNSAFE-2026-0045.
+        unsafe { core::arch::asm!("brk #0", options(nostack, noreturn)) }
+    }
+    case() != 2
+}
+
+fn resume(here: &Local) {
+    if here.id() == 1 && TYRNE_PROOF[0].load(Relaxed) == 1 && TYRNE_PROOF[5].load(Relaxed) == 0 {
+        require(case() == 1 && TYRNE_PROOF[4].load(Acquire) == 1);
+        super::arm(CPU.get(here).frequency_hz());
+        TYRNE_PROOF[5].store(1, Release);
+    }
+}
+
+pub(crate) fn late_failure() {
+    if case() == 6 && TYRNE_STOP.load(Acquire) != 0 && Local::admitted().id() == 1 {
+        fail();
+    }
+}

@@ -63,6 +63,38 @@ tyrne_run_failure:
     add x0, x0, :lo12:TYRNE_FAILED
     mov w1, #1
     stlr w1, [x0]
+    .if {remote}
+    // A zero count means setup was never released. Once released, C1
+    // has verified all one-hot targets and the high Device mapping.
+    // One write targets every other admitted interface. No stack,
+    // locks or retry. Audit: UNSAFE-2026-0045.
+.global tyrne_notify_stop
+tyrne_notify_stop:
+    msr daifset, #0xf
+    adrp x0, TYRNE_SETUP
+    add x0, x0, :lo12:TYRNE_SETUP
+    ldar w0, [x0]
+    cmp w0, #2
+    b.lo tyrne_run_stop
+    cmp w0, #4
+    b.hi tyrne_run_stop
+    mrs x2, mpidr_el1
+    and w2, w2, #0xff
+    cmp w2, w0
+    b.hs tyrne_run_stop
+    mov w1, #1
+    lsl w3, w1, w0
+    sub w3, w3, #1
+    lsl w1, w1, w2
+    bic w1, w3, w1
+    lsl w1, w1, #16
+    orr w1, w1, #2
+    mov x3, #0xffffffff00000000
+    movk x3, #0x800, lsl #16
+    dsb sy
+    str w1, [x3, #0xf00]
+    dsb sy
+    .endif
     .if {preempt}
 .global tyrne_run_stop
 tyrne_run_stop:

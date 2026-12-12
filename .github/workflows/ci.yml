@@ -244,7 +244,7 @@ jobs:
           cargo +"$NIGHTLY_PIN" build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console
           cargo +"$NIGHTLY_PIN" clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console -- -D warnings
 
-  # ─── Actual guest smoke: single-core debug and release ─────────────────
+  # ─── Guest smoke, SMP and terminal controls ───────────────────────────
   qemu-smoke:
     name: QEMU debug + release smoke (nightly)
     runs-on: ubuntu-latest
@@ -347,6 +347,10 @@ jobs:
         run: |
           python3 tools/test-preempt.py --artifacts "$SMOKE_EVIDENCE/preempt" 2>&1 | tee "$SMOKE_EVIDENCE/preempt.log"
           python3 tools/reproduce-svc-stack-budget.py --revision HEAD --preempt --tested "$SMOKE_EVIDENCE/preempt" 2>&1 | tee "$SMOKE_EVIDENCE/preempt/stack.log"
+      - name: Verify directed SGIs, remote delivery and stop without timer rescue
+        run: |
+          python3 tools/test-remote-ipc.py --artifacts "$SMOKE_EVIDENCE/remote" 2>&1 | tee "$SMOKE_EVIDENCE/remote.log"
+          python3 tools/reproduce-svc-stack-budget.py --revision HEAD --remote --tested "$SMOKE_EVIDENCE/remote" 2>&1 | tee "$SMOKE_EVIDENCE/remote/stack.log"
       - name: Check actual BSP MMU address-range errors in EL1
         env:
           CARGO_TARGET_DIR: target/mmu-range

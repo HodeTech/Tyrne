@@ -290,3 +290,5 @@ The QEMU smoke job runs [test-irq.sh](../../tools/test-irq.sh) and retains the E
 ## Pinned execution checks
 
 The QEMU job runs [private caller rejections](../../tools/test-el0-boundaries.py) and the [preemptive matrix](../../tools/test-preempt.py). It retains exercised images, terminal observations and exception logs. The stack checker must match tested text to both rebuilt variants. Run the [same commands locally](run-under-qemu.md#exercise-pinned-preemption).
+
+The same QEMU job verifies [cross-core IPC and stop](run-under-qemu.md#verify-cross-core-ipc). Archive normal and private ELF identities, SGIR, per-bank IAR/EOIR, wake and terminal observations and the stack comparison under the remote evidence directory. The independent guest deadline still applies when a timer or notification has deliberately been withheld.

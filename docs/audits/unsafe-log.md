@@ -1261,3 +1261,23 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Correction (2026-12-12, beb1b99 and T-082 second review).** Preemption setup now distinguishes a newly expired local gate from an observed failure. In `tyrne_run_ready` both an observed abort and the final sticky recheck go to the cause-free stop tail. The preemptive observer must never reclassify another owner's failure as a local invariant violation. The private cutoff guest verifies that CPU 1 alone records the failure and both CPUs acknowledge without user entry.
 
 **Review recording (2026-12-12, T-082):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-preempt.md) cover UNSAFE-2026-0043 and 0044 plus amended 0023, 0030, 0036, 0038, 0041 and 0042 and the corresponding amendments.
+
+### UNSAFE-2026-0045 — Directed work and stackless terminal SGIs
+
+- **Introduced:** 2026-12-12, T-083 under ADR-0053.
+- **Location:** `bsp-qemu-virt/src/gic.rs` init_local and send, `run_vectors.s` tyrne_notify_stop, `remote.rs` idle, private `tools/remote-proof.rs`.
+- **Operation:** Verify banked SGI controls, order publication before high Device writes, complete stop notification without a stack. Disposable probes mask the local timer at a verified idle boundary or take a deliberate synchronous trap.
+- **Invariants:** Valid aligned aliases, unique prevalidated physical interface mapping and immutable admission after setup release. Explicit IDs, targets and original token completion. No self-notification, lock, user-sourced target or implicit tick. The synchronous private fault cannot return. Timer-disabled positive controls restore delivery before ordinary selection. Every terminal acknowledgement follows the final application access.
+- **Rejected alternatives:** A line-only EOI loses sender identity. SEV and scheduler polling cannot guarantee timer-independent WFI wake. A Rust call could use an interrupted stack or strand the observer behind a lock.
+- **Reviewed by:** Implementing agent, independent verdicts recorded after source review.
+- **Status:** Active.
+
+### UNSAFE-2026-0046 — Fixed linked EL0 actors
+
+- **Introduced:** 2026-12-12, T-083.
+- **Location:** `bsp-qemu-virt/src/remote.rs`, `ipc_users.s`.
+- **Operation:** Embed two register-only A64 programs in immutable storage. Borrow the exact assembler-padded 512-byte symbols as shared slices before loading.
+- **Invariants:** Distinct aligned fixed sections, no relocations to privileged data, external labels or user memory operands. The loader copies both through ordinary verified mappings. Only the pinned return mechanism executes the separate user copies. Mismatched results take a nonreturning trap.
+- **Rejected alternatives:** The SDK does not implement these wrappers. A simulated dispatcher or host-only program would omit the actual lower-EL trap and preemption boundary.
+- **Reviewed by:** Implementing agent, independent verdicts recorded after source review.
+- **Status:** Active.

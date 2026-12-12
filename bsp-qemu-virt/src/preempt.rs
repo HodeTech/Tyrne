@@ -18,11 +18,16 @@ use tyrne_kernel::{
         LoadedImage,
     },
     sched::pinned::{RoundRobin, Transition},
-    syscall::{
-        dispatch::dispatch_pinned, FailClosedTable, SyscallArgs, SyscallCaller, SyscallEffect,
-        UserAccessWindow,
-    },
+    syscall::{FailClosedTable, SyscallArgs, SyscallCaller, SyscallEffect, UserAccessWindow},
 };
+
+#[cfg(feature = "remote-ipc")]
+#[path = "remote.rs"]
+mod remote;
+#[cfg(feature = "remote-ipc")]
+pub(super) use remote::{delivered, record_delivery, signal};
+#[cfg(feature = "remote-ipc")]
+pub(crate) const MIXED: &[u8] = remote::CLIENT;
 
 const SLOTS: usize = 3;
 const LIMIT: u64 = 1 << 26;
@@ -38,6 +43,7 @@ const PULSE: &[u8] = &[
 
 // A third task yields once, checks the result after suspension, requests
 // the reserved number zero and verifies BadSyscallNumber before exiting.
+#[cfg(not(feature = "remote-ipc"))]
 pub(crate) const MIXED: &[u8] = &[
     0x68, 0x00, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4, // mov x8,#3 / svc
     0x00, 0x01, 0x00, 0xb5, // cbnz x0,brk
@@ -63,6 +69,7 @@ impl RunRoot {
 
 struct Binding {
     root: RunRoot,
+    actor: bool,
     index: usize,
     entry: VirtAddr,
     top: VirtAddr,
@@ -76,7 +83,7 @@ impl Binding {
         let cpu = self.root.owner.cpu;
         let tag = 0x2000 | ((cpu as u64) << 10) | ((self.index as u64) << 8);
         let mut frame = Frame::sentinels(cpu, tag, self.entry.0, self.top.0 as u64, true);
-        frame.x[0] = if self.index == 2 { 0x55 } else { 0 };
+        frame.x[0] = if self.actor { 0x55 } else { 0 };
         frame.x[8] = 4;
         frame.fpcr = (self.index as u64).wrapping_add(1) << 22;
         frame.fpsr = 1 << self.index;
@@ -95,7 +102,7 @@ impl Binding {
         );
         let mut expected = self.initial();
         expected.pc = frame.pc;
-        if self.index == 2 {
+        if self.actor {
             // The program changes only argument/result words, X8 and NZCV.
             expected.x[..9].copy_from_slice(&frame.x[..9]);
             expected.status = frame.status;
@@ -109,6 +116,8 @@ impl Binding {
 
 struct Running {
     ready: RoundRobin<SLOTS>,
+    #[cfg(feature = "remote-ipc")]
+    deferred: [Option<u64>; SLOTS],
     saved: [Frame; SLOTS],
     active: Option<(Owner, AddressSpaceHandle, usize)>,
 }
@@ -186,7 +195,7 @@ impl Bank {
 
 // Only the primary constructs bank contents. A capability table is a
 // distinct static slot. The primary never sends a raw pointer to a peer.
-fn register(here: &Access, cpu: usize, index: usize, image: &LoadedImage) {
+fn register(here: &Access, cpu: usize, index: usize, image: &LoadedImage, actor: bool) {
     let mut management = crate::BOOTSTRAP_AS_TABLE.borrow_mut(here);
     let CapObject::AddressSpace(handle) = management
         .lookup(image.as_cap)
@@ -259,6 +268,7 @@ fn register(here: &Access, cpu: usize, index: usize, image: &LoadedImage) {
             handle,
             space,
         },
+        actor,
         index,
         entry,
         top,
@@ -270,21 +280,30 @@ fn register(here: &Access, cpu: usize, index: usize, image: &LoadedImage) {
 }
 
 #[inline(never)]
-fn populate(here: &Access, cpu: usize, mixed: &LoadedImage) {
+fn populate(here: &Access, cpu: usize, mixed: &LoadedImage, cpus: usize) {
+    require(cpu < cpus);
     let local = &BANKS[cpu];
     let count = if cpu == 0 { 3 } else { 1 };
     for index in 0..count {
         if index == 2 {
-            register(here, cpu, index, mixed);
+            register(here, cpu, index, mixed, true);
             continue;
         }
+        #[cfg(feature = "remote-ipc")]
+        let (program, actor) = if (cpu, index) == remote::server(cpus) {
+            (remote::SERVER, true)
+        } else {
+            (PULSE, false)
+        };
+        #[cfg(not(feature = "remote-ipc"))]
+        let (program, actor) = (PULSE, false);
         let mut table = crate::BOOTSTRAP_AS_TABLE.borrow_mut(here);
         let mut arena = crate::AS_ARENA.borrow_mut(here);
         let image = crate::PMM
             .get(here)
             .try_with(CPU.get(here), |pmm| {
                 load_image(
-                    PULSE,
+                    program,
                     pmm,
                     crate::MMU.get(here),
                     &mut table,
@@ -299,11 +318,13 @@ fn populate(here: &Access, cpu: usize, mixed: &LoadedImage) {
             .unwrap_or_else(|_| fail());
         drop(arena);
         drop(table);
-        register(here, cpu, index, &image);
+        register(here, cpu, index, &image, actor);
     }
     let state = Running {
         ready: RoundRobin::new(count).unwrap_or_else(|| fail()),
         active: None,
+        #[cfg(feature = "remote-ipc")]
+        deferred: [None; SLOTS],
         saved: core::array::from_fn(|i| {
             if i < count {
                 local.binding(i).initial()
@@ -326,8 +347,10 @@ pub(crate) fn boot(count: u32, target: u32, mixed: &LoadedImage) {
     let here = require_primary();
     require(!started() && (1..=4).contains(&count));
     for cpu in 0..count as usize {
-        populate(&here, cpu, mixed);
+        populate(&here, cpu, mixed, count as usize);
     }
+    #[cfg(feature = "remote-ipc")]
+    remote::prepare(&here, count as usize);
     // C1 records a distinct, empty bootstrap scheduler on each core.
     crate::SCHED.init(&here, RefCell::new(tyrne_kernel::sched::Scheduler::new()));
     mmu::seal();
@@ -389,6 +412,8 @@ unsafe extern "C" {
 
 fn select(here: &Local, local: &Bank, state: &mut Running, frame: &mut Frame) {
     check_stop();
+    #[cfg(feature = "remote-ipc")]
+    remote::poll(here, state, false);
     if let Some(i) = state.ready.select() {
         let b = local.binding(i);
         require(b.index == i);
@@ -411,6 +436,8 @@ fn select(here: &Local, local: &Bank, state: &mut Running, frame: &mut Frame) {
 }
 
 pub(super) fn initial(here: &Local) -> Frame {
+    #[cfg(feature = "remote-ipc")]
+    remote::start(here);
     let local = Bank::local(here);
     let mut frame = Frame::EMPTY;
     select(here, local, &mut local.state(), &mut frame);
@@ -433,6 +460,8 @@ pub(super) fn interrupt(here: &Local, frame: &mut Frame, timer: bool) {
         require(frame.pc == delivery || frame.pc == delivery.wrapping_add(4));
         if timer {
             increment(here, WAKE);
+            #[cfg(feature = "remote-ipc")]
+            remote::poll(here, &mut Bank::local(here).state(), true);
         } else {
             check_stop();
         }
@@ -447,7 +476,9 @@ pub(super) fn interrupt(here: &Local, frame: &mut Frame, timer: bool) {
             check_stop();
             return;
         }
-        if i != 2 {
+        #[cfg(feature = "remote-ipc")]
+        remote::poll(here, state, true);
+        if !b.actor {
             let word = &TYRNE_OBS[id][if i == 0 { FIRST } else { SECOND }];
             let previous = word.load(Relaxed);
             let progress = u32::try_from(frame.x[0]).unwrap_or_else(|_| fail());
@@ -464,7 +495,10 @@ pub(super) fn interrupt(here: &Local, frame: &mut Frame, timer: bool) {
                 );
             }
             let row = &TYRNE_OBS[id];
-            if id == 0 && row[FIRST_DONE].load(Relaxed) == 0 && row[SECOND_DONE].load(Relaxed) == 0
+            if id == 0
+                && (!cfg!(feature = "remote-ipc") || TYRNE_SETUP.load(Acquire) > 1)
+                && row[FIRST_DONE].load(Relaxed) == 0
+                && row[SECOND_DONE].load(Relaxed) == 0
             {
                 require(row[ALTERNATING].load(Relaxed) as usize % 2 == i);
                 increment(here, ALTERNATING);
@@ -531,19 +565,26 @@ fn syscall(here: &Local, local: &Bank, i: usize, frame: &Frame) -> SyscallEffect
         number: frame.x[8],
         args: core::array::from_fn(|j| frame.x[j]),
     };
-    let (effect, notify) = dispatch_pinned(
-        &mut ipc,
-        b.root.owner,
-        caller,
-        console,
-        &QemuVirtMmu::new(),
-        args,
-    );
-    require(notify.is_none());
-    if matches!(effect, SyscallEffect::Terminate(_)) {
-        ipc.retire(b.root.owner);
+    #[cfg(feature = "remote-ipc")]
+    {
+        remote::invoke(here, &mut ipc, b.root.owner, caller, console, args)
     }
-    effect
+    #[cfg(not(feature = "remote-ipc"))]
+    {
+        let (effect, notify) = tyrne_kernel::syscall::dispatch::dispatch_pinned(
+            &mut ipc,
+            b.root.owner,
+            caller,
+            console,
+            &QemuVirtMmu::new(),
+            args,
+        );
+        require(notify.is_none());
+        if matches!(effect, SyscallEffect::Terminate(_)) {
+            ipc.retire(b.root.owner);
+        }
+        effect
+    }
 }
 
 /// # Safety
@@ -586,17 +627,33 @@ unsafe extern "C" fn tyrne_svc_entry(raw: *mut Frame) {
         SyscallEffect::Reschedule => {
             frame.x[0] = tyrne_kernel::syscall::OK_STATUS;
             state.saved[i] = *frame;
-            require(state.ready.finish(i, Transition::Rotate));
+            #[cfg(feature = "remote-ipc")]
+            let transition = remote::yielding(&here, local, state, i);
+            #[cfg(not(feature = "remote-ipc"))]
+            let transition = Transition::Rotate;
+            require(state.ready.finish(i, transition));
             increment(&here, YIELDS);
             select(&here, local, state, frame);
         }
         SyscallEffect::Terminate(code) => {
             // Observe the fixture separately. Every exit word retires
             // its caller under the same ABI.
-            if code == if i == 2 { 0 } else { LIMIT } {
+            #[cfg(feature = "remote-ipc")]
+            remote::retire(&here, local, i);
+            let actor_exit = if cfg!(feature = "remote-ipc") {
+                0xc4
+            } else {
+                0
+            };
+            let expected = if local.binding(i).actor {
+                actor_exit
+            } else {
+                LIMIT
+            };
+            if code == expected {
                 increment(&here, EXPECTED_EXIT);
             }
-            if i != 2 {
+            if !local.binding(i).actor {
                 increment(&here, if i == 0 { FIRST_DONE } else { SECOND_DONE });
             }
             require(state.ready.finish(i, Transition::Exit));
@@ -618,6 +675,8 @@ extern "C" fn tyrne_idle_check() -> *mut Frame {
         let local = Bank::local(&here);
         let mut state = local.state();
         require(state.active.is_none());
+        #[cfg(feature = "remote-ipc")]
+        remote::poll(&here, &mut state, false);
         if state.ready.select().is_some() {
             let raw = slot(&here);
             // SAFETY: The idle trampoline reserves the full aligned slot
@@ -632,6 +691,15 @@ extern "C" fn tyrne_idle_check() -> *mut Frame {
         }
     }
     check_stop();
+    #[cfg(feature = "remote-ipc")]
+    remote::idle(&here);
+    #[cfg(not(feature = "remote-ipc"))]
+    terminal_idle(&here);
+    core::ptr::null_mut()
+}
+
+#[cfg(not(feature = "remote-ipc"))]
+fn terminal_idle(here: &Local) {
     let n = TYRNE_SETUP.load(Acquire) as usize;
     TYRNE_OBS[here.id()][IDLE].store(1, Release);
     if here.id() == 0
@@ -643,5 +711,4 @@ extern "C" fn tyrne_idle_check() -> *mut Frame {
         // local tick must still wake CPU 0 and every sleeping peer.
         TYRNE_STOP.store(1, Release);
     }
-    core::ptr::null_mut()
 }

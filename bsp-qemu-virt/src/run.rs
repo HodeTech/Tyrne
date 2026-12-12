@@ -30,7 +30,8 @@ use tyrne_hal::IrqController;
 // require Execute and the private stack. Only assembly can save before
 // any prologue and restore after the last borrow.
 // Audit: UNSAFE-2026-0042 and UNSAFE-2026-0044.
-global_asm!(include_str!("run_vectors.s"), preempt=const cfg!(feature="preempt") as usize);
+global_asm!(include_str!("run_vectors.s"), preempt=const cfg!(feature="preempt") as usize,
+    remote=const cfg!(feature="remote-ipc") as usize);
 
 // SAFETY: Only the addresses of these linked symbols are used. The
 // aligned vector table and stackless loop are in run_vectors.s. The
@@ -357,6 +358,12 @@ fn service(here: &Local) -> bool {
         return false;
     };
     let line = ack.line();
+    #[cfg(feature = "remote-ipc")]
+    if line.0 < 16 {
+        let source = gic.finish(ack);
+        mode::signal(here, line.0, source);
+        return false;
+    }
     let (ctl, mask): (u64, u64);
     // SAFETY: No nesting. Stop the local level source before EOIR.
     // No safe timer or DAIF read exists. Audit: UNSAFE-2026-0021.
@@ -395,6 +402,8 @@ fn check_high() {
 unsafe extern "C" fn tyrne_timer_entry(raw: *mut Frame) {
     let here = Local::admitted();
     require(raw == slot(&here));
+    #[cfg(feature = "remote-ipc")]
+    let before = mode::delivered(&here);
     let timer = service(&here);
     #[cfg(feature = "preempt")]
     if TYRNE_FAILED.load(Acquire) != 0 {
@@ -408,5 +417,7 @@ unsafe extern "C" fn tyrne_timer_entry(raw: *mut Frame) {
     // construct a hardware exception frame. Audit: UNSAFE-2026-0042.
     let frame = unsafe { &mut *raw };
     check_high();
+    #[cfg(feature = "remote-ipc")]
+    mode::record_delivery(&here, before, frame.status);
     mode::interrupt(&here, frame, timer);
 }

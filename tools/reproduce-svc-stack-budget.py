@@ -111,7 +111,7 @@ def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK
         if address in path:
             raise ValueError(('recursive edge', names[address], path))
         function = names[address]
-        if function in ('tyrne_run_fault', 'tyrne_run_failure', 'tyrne_run_stop'):
+        if function in ('tyrne_run_fault', 'tyrne_run_failure', 'tyrne_notify_stop', 'tyrne_run_stop'):
             assert not any(re.search(r'\bsp\b', args) or op in ('bl', 'blr') for _, op, args in functions[address])
         if entry == 'syscall_entry' and function.startswith('core::panicking::'):
             # Historical ADR-0048 compatibility budget is for returning SVCs.
@@ -216,7 +216,7 @@ def capture_image(directory, profile, variant, feature, llvm, output, tested):
     }
     for suffix, command in commands.items():
         (output / f"{stem}.{suffix}").write_bytes(run(command, directory))
-    if feature.startswith("preempt"):
+    if feature.startswith(("preempt", "remote-ipc")):
         for entry, spill in (("tyrne_run_ready", 832), ("tyrne_timer_entry", 832),
                              ("tyrne_svc_entry", 832), ("tyrne_idle_check", 832)):
             verify(output, stem, entry, spill, 16384 - 16)
@@ -234,11 +234,12 @@ def main():
     parser.add_argument("--revision", default=SOURCE, help="Git revision to rebuild and review")
     parser.add_argument("--irq", action="store_true", help="check the isolated C3 IRQ and terminal stacks")
     parser.add_argument("--preempt", action="store_true", help="bound C3 preemptive run-mode stacks")
+    parser.add_argument("--remote", action="store_true", help="bound C4 run-mode stacks")
     parser.add_argument("--tested", type=Path, help="compare the test-irq.sh guest images with bounded text")
     args = parser.parse_args()
     if args.tested:
-        if not (args.irq or args.preempt):
-            parser.error("--tested requires --irq or --preempt")
+        if not (args.irq or args.preempt or args.remote):
+            parser.error("--tested requires --irq, --preempt or --remote")
         args.tested = args.tested.resolve()
     if not __debug__:
         parser.error("run without Python optimization so verification assertions are enabled")
@@ -258,6 +259,10 @@ def main():
             if args.irq:
                 parser.error("select only one run mode")
             features = (("preempt", "preempt"), ("preempt-console", "preempt,debug-console"))
+        if args.remote:
+            if args.irq or args.preempt:
+                parser.error("select only one run mode")
+            features = (("remote", "remote-ipc"), ("remote-console", "remote-ipc,debug-console"))
         for profile in ("debug", "release"):
             for variant, feature in features:
                 capture_image(directory, profile, variant, feature, llvm, output, args.tested)

@@ -142,3 +142,7 @@ Per-core task state and shootdown belong to [Phase C](../roadmap/phases/phase-c.
 - [CPU/context implementation](../../bsp-qemu-virt/src/cpu.rs), [MMU](../../bsp-qemu-virt/src/mmu.rs), [GIC](../../bsp-qemu-virt/src/gic.rs), [console](../../bsp-qemu-virt/src/console.rs).
 - [Scheduler](scheduler.md), [exceptions](exceptions.md), [task loader](task-loader.md), [unsafe audit](../audits/unsafe-log.md).
 - [Architecture index and freshness convention](README.md#conventions).
+
+## Directed QEMU notifications
+
+[ADR-0053](../decisions/0053-cross-core-ipc.md) adds a board-specific operation alongside the four controller methods. Only the validated C4 path may write SGIR on peers. Distributor configuration remains primary-only. The [routing checks](../../bsp-qemu-virt/src/wake.rs) reject absent, invalid and self targets. Before release the board verifies C1's one-hot interface bits match the affinity indices. SGIs 1, 2 and 3 denote work, stop and transport qualification respectively. The [driver](../../bsp-qemu-virt/src/gic.rs) verifies banked enable, priority and group settings. It brackets SGIR with DSB SY. Completion consumes the original token once and returns the acknowledged SGI source to board dispatch only after EOIR completes. An IRQ with no real token never supplies a wake publication or a completion value.
