@@ -179,7 +179,7 @@ if [[ ! -x "$RUN_QEMU" ]]; then
 fi
 
 # Pre-flight: confirm the kernel ELF the run-qemu helper will pick exists.
-TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+TARGET_DIR="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}"
 [[ "$TARGET_DIR" == /* ]] || TARGET_DIR="$REPO_ROOT/$TARGET_DIR"
 KERNEL_ELF="$TARGET_DIR/aarch64-unknown-none/$PROFILE_LABEL/tyrne-bsp-qemu-virt"
 if [[ ! -f "$KERNEL_ELF" ]]; then

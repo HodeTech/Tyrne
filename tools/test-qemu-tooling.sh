@@ -98,4 +98,6 @@ mkdir -p "$(dirname "$ALT_ELF")"
 touch "$ALT_ELF"
 check_run 0 env CARGO_TARGET_DIR="$ALT_TARGET" tools/run-qemu.sh
 [[ "$(tail -n 1 "$QEMU_TEST_ARGS")" == "$ALT_ELF" ]]
+check_run 0 env -u CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR="$ALT_TARGET" tools/run-qemu.sh
+[[ "$(tail -n 1 "$QEMU_TEST_ARGS")" == "$ALT_ELF" ]]
 printf 'PASS: %s QEMU tooling argument cases (stubbed QEMU; no SMP claim)\n' "$CASES"

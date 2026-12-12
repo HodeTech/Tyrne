@@ -26,12 +26,14 @@ esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-echo "build-userland: cargo build -p tyrne-userland-hello --target aarch64-unknown-none (${PROFILE})" >&2
+# Select the same artifact location for Cargo and objcopy.
+TARGET_DIR="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}"
+BUILD=(cargo build -p tyrne-userland-hello --target aarch64-unknown-none --target-dir "$TARGET_DIR")
 if [[ "$PROFILE" == "release" ]]; then
-    cargo build -p tyrne-userland-hello --target aarch64-unknown-none --release
-else
-    cargo build -p tyrne-userland-hello --target aarch64-unknown-none
+    BUILD+=(--release)
 fi
+echo "build-userland: building aarch64-unknown-none hello ($PROFILE) in $TARGET_DIR" >&2
+"${BUILD[@]}"
 
 # Resolve rust-objcopy from the active toolchain's llvm-tools (no Cargo dep).
 # Resolve rust-objcopy deterministically: target-libdir is
@@ -48,9 +50,6 @@ if [[ -z "$OBJCOPY" || ! -x "$OBJCOPY" ]]; then
     exit 1
 fi
 
-# Respect CARGO_TARGET_DIR (set in some CI / nested-build layouts); default to
-# the workspace `target/` dir cargo uses otherwise.
-TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 ELF="${TARGET_DIR}/aarch64-unknown-none/${PROFILE}/hello"
 BIN="userland/hello/hello.bin"
 if [[ ! -f "$ELF" ]]; then

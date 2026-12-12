@@ -113,3 +113,7 @@ T-027 closes steps 5 (the build pipeline + the two crates + the embedded real im
 - [tools/smoke.sh](../../tools/smoke.sh) — the canonical integration entry point the build script chains into.
 - [`cargo-xtask` pattern (matklad)](https://github.com/matklad/cargo-xtask) — the named B7+ multi-binary upgrade path.
 - [The `embedded-bootimage` / blog_os build-step pattern](https://os.phil-opp.com/) — prior art for objcopy-and-embed orchestration of a bare-metal artifact.
+
+## Revision notes
+
+- **2026-12-12 — Select matching artifact paths.** [T-065](../analysis/tasks/phase-b2/T-065-debug-console-feature-flag.md) makes the repository-managed userland and smoke builds select their Cargo output directory explicitly. The scripts use `CARGO_TARGET_DIR` first, then `CARGO_BUILD_TARGET_DIR`, then the checkout's `target/`. Objcopy and QEMU consume the selected location. Operators pass an explicit ELF to boot artifacts built in another location. Feature and profile selection remain independent.

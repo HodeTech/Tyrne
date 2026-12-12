@@ -82,7 +82,10 @@ if ! [[ "$SMP" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 if [[ -z "$KERNEL" ]]; then
-    KERNEL="${CARGO_TARGET_DIR:-target}/aarch64-unknown-none/${BUILD_PROFILE}/tyrne-bsp-qemu-virt"
+    REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+    TARGET_DIR="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}"
+    [[ "$TARGET_DIR" == /* ]] || TARGET_DIR="$REPO_ROOT/$TARGET_DIR"
+    KERNEL="$TARGET_DIR/aarch64-unknown-none/$BUILD_PROFILE/tyrne-bsp-qemu-virt"
 fi
 
 if [[ ! -f "$KERNEL" ]]; then

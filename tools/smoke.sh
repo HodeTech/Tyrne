@@ -77,8 +77,11 @@ fi
 # build.rs panics otherwise) and then the kernel, making this the one-command
 # integration entry point. An explicit ELF argument is used as-is (no build).
 if [[ -z "$KERNEL" ]]; then
-    USERLAND_BUILD=("$(dirname "$0")/build-userland.sh")
-    KERNEL_BUILD=(cargo kernel-build)
+    REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+    TARGET_DIR="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}"
+    [[ "$TARGET_DIR" == /* ]] || TARGET_DIR="$REPO_ROOT/$TARGET_DIR"
+    USERLAND_BUILD=("$REPO_ROOT/tools/build-userland.sh")
+    KERNEL_BUILD=(cargo kernel-build --target-dir "$TARGET_DIR")
     if [[ "$PROFILE" == "release" ]]; then
         USERLAND_BUILD+=(--release)
         KERNEL_BUILD+=(--release)
@@ -87,10 +90,10 @@ if [[ -z "$KERNEL" ]]; then
         KERNEL_BUILD+=(--features debug-console)
     fi
     "${USERLAND_BUILD[@]}"
-    "${KERNEL_BUILD[@]}"
+    (cd "$REPO_ROOT" && "${KERNEL_BUILD[@]}")
+    KERNEL="$TARGET_DIR/aarch64-unknown-none/$PROFILE/tyrne-bsp-qemu-virt"
 fi
 
-[[ -z "$KERNEL" ]] && KERNEL="${CARGO_TARGET_DIR:-target}/aarch64-unknown-none/${PROFILE}/tyrne-bsp-qemu-virt"
 if [[ ! -f "$KERNEL" ]]; then
     echo "error: kernel image not found at $KERNEL (run 'cargo kernel-build' first)" >&2
     exit 1

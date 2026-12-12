@@ -82,6 +82,11 @@ cargo kernel-build-release
 cargo kernel-run-release
 ```
 
+The repository scripts use `CARGO_TARGET_DIR`, then
+`CARGO_BUILD_TARGET_DIR`, then the checkout's `target/` directory. Smoke
+builds and boots from that same location. For an ELF built with a custom
+Cargo configuration, pass its path to either runner.
+
 The release ELF is `target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt`. Restore the debug userland with `tools/build-userland.sh` before returning to a debug kernel or perf-bench build.
 
 For a bounded run that builds both images first, captures the trace and checks the debug EL0 markers and fault classes:

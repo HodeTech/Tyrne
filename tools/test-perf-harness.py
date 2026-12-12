@@ -16,13 +16,21 @@ class HarnessTests(unittest.TestCase):
         (self.root / "tools").mkdir()
         (self.root / "bin").mkdir()
         (self.root / "docs/analysis/reports").mkdir(parents=True)
-        elf = self.root / "target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt"
-        elf.parent.mkdir(parents=True)
-        elf.write_text("synthetic fixture, never executed")
+        target = self.root / "fixture target"
+        for profile in ("debug", "release"):
+            elf = target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt"
+            elf.parent.mkdir(parents=True)
+            elf.write_text("synthetic fixture, never executed")
         shutil.copy2(Path(__file__).with_name("perf-harness.sh"), self.root / "tools/perf-harness.sh")
         scripts = {
             "tools/run-qemu.sh": '''#!/usr/bin/env bash
 set -euo pipefail
+profile=debug
+if [[ "${1:-}" == --release ]]; then
+    profile=release
+    shift
+fi
+[[ "$#" -eq 1 && "$1" == "$PERF_FIXTURE_TARGET/aarch64-unknown-none/$profile/tyrne-bsp-qemu-virt" ]]
 count=0
 [[ ! -f "$PERF_COUNTER" ]] || count=$(cat "$PERF_COUNTER")
 count=$((count + 1))
@@ -52,12 +60,13 @@ esac
             path.write_text(source)
             path.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.root / "bin") + os.pathsep + os.environ["PATH"],
+                        CARGO_TARGET_DIR=target.name, PERF_FIXTURE_TARGET=str(target),
                         PERF_COUNTER=str(self.root / "counter"), PERF_STATE="clean", PERF_SAMPLES="all",
                         PERF_PRIVATE_PATH=str(self.root / "private checkout"))
 
-    def run_harness(self, iterations=3):
+    def run_harness(self, iterations=3, *args):
         return subprocess.run(["/bin/bash", str(self.root / "tools/perf-harness.sh"),
-                               f"--iterations={iterations}", "--report=fixture"], env=self.env,
+                               f"--iterations={iterations}", "--report=fixture", *args], env=self.env,
                               text=True, capture_output=True, timeout=15)
 
     def report(self):
@@ -129,6 +138,11 @@ esac
         report = self.report().read_text()
         self.assertIn("| Iterations valid | 2 |", report)
         self.assertIn("| Iterations failed | 1 |", report)
+
+    def test_release_boots_the_selected_target_elf(self):
+        run = self.run_harness(1, "--release")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("/release/tyrne-bsp-qemu-virt", self.report().read_text())
 
     def test_failed_measurement_stays_failed_through_explicit_bash_tee(self):
         self.env["PERF_SAMPLES"] = "zero"
