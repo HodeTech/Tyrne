@@ -840,6 +840,100 @@ mod tests {
     // ── send / recv ──────────────────────────────────────────────────────────
 
     #[test]
+    fn pinned_dispatch_notifies_only_after_transfer_and_preserves_failed_retry() {
+        use crate::ipc::pinned::{Owner, PinnedIpc};
+        use crate::obj::TaskHandle;
+        let owner = |cpu| Owner {
+            cpu,
+            task: TaskHandle::test_handle(1, 7),
+        };
+        let (mut tx, mut rx) = (CapabilityTable::new(), CapabilityTable::new());
+        let mut ipc = PinnedIpc::default();
+        let (s, r) = ipc.grant(&mut tx, &mut rx, owner(1)).unwrap();
+        let token = |t: &mut CapabilityTable| {
+            t.insert_root(Capability::new(
+                CapRights::TRANSFER,
+                CapObject::Task(owner(0).task),
+            ))
+            .unwrap()
+        };
+        let one = token(&mut tx);
+        let two = token(&mut tx);
+        let (mmu, space) = empty_mmu_as();
+        let mut invoke = |cpu, table: &mut CapabilityTable, args| {
+            let caller = bind_test_caller(table, UserAccessWindow::empty(), &space);
+            let (effect, notify) = super::dispatch_pinned(
+                &mut ipc,
+                owner(cpu),
+                caller,
+                &FakeConsole::new(),
+                &mmu,
+                args,
+            );
+            let SyscallEffect::Resume(result) = effect else {
+                panic!("unexpected suspension")
+            };
+            (result, notify)
+        };
+        let recv = || {
+            call(
+                SyscallNumber::Recv,
+                [encode_cap_handle(Some(r)), 0, 0, 0, 0, 0],
+            )
+        };
+        let send = |cap| {
+            call(
+                SyscallNumber::Send,
+                [
+                    encode_cap_handle(Some(s)),
+                    9,
+                    1,
+                    2,
+                    3,
+                    encode_cap_handle(Some(cap)),
+                ],
+            )
+        };
+        assert_eq!(
+            invoke(1, &mut rx, recv()),
+            (
+                SyscallReturn::ok().with_payload::<0>(RECV_OUTCOME_PENDING),
+                None
+            )
+        );
+        assert_eq!(
+            invoke(0, &mut tx, send(one)),
+            (SyscallReturn::ok(), Some(owner(1)))
+        );
+        assert!(tx.lookup(one).is_err());
+        assert_eq!(
+            invoke(0, &mut tx, send(two)),
+            (
+                SyscallReturn::error(SyscallError::Ipc(IpcError::QueueFull)),
+                None
+            )
+        );
+        assert!(tx.lookup(two).is_ok());
+        let (result, notify) = invoke(1, &mut rx, recv());
+        assert_eq!((result.status, notify), (0, None));
+        assert_eq!(result.payload[..5], [RECV_OUTCOME_RECEIVED, 9, 1, 2, 3]);
+        assert_eq!(
+            rx.lookup(decode_cap_handle(result.payload[5]).unwrap())
+                .unwrap()
+                .object(),
+            CapObject::Task(owner(0).task)
+        );
+        assert_eq!(
+            invoke(0, &mut tx, send(two)),
+            (
+                SyscallReturn::ok().with_payload::<0>(SEND_OUTCOME_ENQUEUED),
+                Some(owner(1))
+            )
+        );
+        assert!(tx.lookup(two).is_err());
+    }
+
+    #[test]
     fn send_with_no_receiver_enqueues_and_returns_ok() {
         let mut ep_arena = EndpointArena::default();
         let mut queues = IpcQueues::new();

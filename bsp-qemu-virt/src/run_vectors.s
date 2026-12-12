@@ -1,6 +1,6 @@
 /* ADR-0052. Dedicated post-admission VBAR. Each supported entry
  * masks all classes architecturally. Failure never uses the active stack.
- * Audit: UNSAFE-2026-0041 and UNSAFE-2026-0042.
+ * Audit: UNSAFE-2026-0041, UNSAFE-2026-0042 and UNSAFE-2026-0044.
  */
 .section .text.vectors, "ax"
 .balign 2048

@@ -646,6 +646,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, commit 4c5f922): Linked operand.** `mmu.rs::switch_low` derives the first operand from the aligned empty symbol in a separate output register. The linker checks the physical range. Matching only instruction names would admit an incorrect operand.
 
+**Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Sealed owner activation.** mmu::activate_run checks the RunRoot owner against Local. Only the admitted CPU may switch to its frozen root or the idle regime with interrupts masked. The high regime and per-owner stack survive the empty L0 interval. Reusing a peer root or trusting cached identity could cross task authority. Every returning IRQ, including an unacknowledged IRQ, validates the interrupted regime.
+
 ### UNSAFE-2026-0024 — `TLBI VAE1` / `TLBI VMALLE1` asm + barriers in `QemuVirtMmu::invalidate_tlb_*`
 
 - **Introduced:** 2026-05-08, [T-016 — MMU activation](../analysis/tasks/phase-b/T-016-mmu-activation.md) Stage 3 (`bsp-qemu-virt/src/mmu.rs` skeleton).
@@ -977,6 +979,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 2a4af80): Pinned copy.** `syscall.rs::dispatch_current` holds verified identity, AS and table ownership over the last bounded copy. Page probes alone do not pin the backing.
 
+**Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Pinned caller.** preempt::syscall requires the generation-bearing binding, unique table slot and actual owner root. The exclusive table guard, unchanged mappings and retained physical leaves cover the entire call. A missing table or window selects private empty authority. A guard conflict or a different nonempty window is terminal. An unchecked pointer would not enforce exclusivity.
+
 ### UNSAFE-2026-0031 — boot-time high-half migration trampoline + `TTBR0_EL1` free
 
 - **Introduced:** 2026-05-30, [T-022 — high-half kernel mapping](../analysis/tasks/phase-b/T-022-high-half-kernel-mapping.md) / [ADR-0033](../decisions/0033-kernel-high-half-migration.md). The boot-time migration that moves the running kernel from the low identity (`TTBR0_EL1`) to the high half (`TTBR1_EL1`), freeing `TTBR0_EL1` for per-task userspace.
@@ -1131,6 +1135,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 69605fb and T-081 first review): Optional release after Ready.** startup::tyrne_peer_main takes the new run::publish tail only on the isolated image. No payload access follows release. Ready cannot authorize execution without a separate acquisition. Reusing the permanent WFE path would leave the peer unavailable for this test.
 
+**Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Ready and execution.** The secondary entry still publishes Ready only after installing the high fault table. Setup is separately released. Allowing an immediate task handoff could admit work before all failure paths are usable. No bootstrap stack is reused.
+
 ### UNSAFE-2026-0037 — QEMU firmware conduit and state witnesses
 
 - **Introduced:** 2026-12-12, T-079.
@@ -1160,6 +1166,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Status:** Active.
 
 **Amendment (2026-12-12, commit 69605fb and T-081 first review): Admitted local banks.** primary::Local::admitted reconstructs nontransferable identity from full hardware affinity, membership and release. IRQ service reads only immutable CPU and controller handles, after one-shot initialization. No pointer received from another CPU authorizes access.
+
+**Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Separate task storage.** Local::admitted and the initialized controller banks remain affinity bound. The C1 scheduler stays empty for the preemption image. Only the separately initialized 0043 banks provide live task storage. Sharing bootstrap task cells would permit mutable aliasing.
 
 ### UNSAFE-2026-0039 — Private EL1 root replacement control
 
@@ -1201,6 +1209,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 69605fb and T-081 first review): Protect the complete handoff.** Install run fault vectors on the peer before Ready and on CPU 0 before the setup release. The nominal guard and top frame are prepared on the bootstrap stack. A naked tail switches SP before tyrne_run_ready publishes its report. A post-publication stack change would leave a window with the wrong active stack.
 
+**Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Setup stack.** run::publish prepares the guard and reserves the full initialized empty slot. Only after switching SP and acquiring Execute may tyrne_run_ready select and activate a task, then write the return slot. An earlier selection could run a partially admitted bank.
+
 ### UNSAFE-2026-0042 — Complete asynchronous entry and return
 
 - **Introduced:** 2026-12-12, T-081.
@@ -1217,6 +1227,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Review recording (2026-12-12, T-081):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-irq.md) cover UNSAFE-2026-0040 through 0042 plus the amended legacy sites and the corresponding amendments.
 
+**Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Shared entry.** run_vectors.s saves full frames for the qualification and scheduling images. run::tyrne_timer_entry validates the exact local spill, guard, high root and interrupted regime even without a real acknowledgement. qualification.rs retains the isolated register workload. Reusing the cooperative save would omit asynchronous control state.
+
 ### UNSAFE-2026-0043 — Retained preemptive banks
 
 - **Introduced:** 2026-12-12, T-082.
@@ -1227,6 +1239,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Reviewed by:** Implementing agent, independent verdicts follow source review.
 - **Status:** Active.
 
+**Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Optional authority.** The static table cell address stays unique even if empty. Only a populated table with a matching nonempty window can supply authority to a known execution. A shared fallback could alias a peer. The private no-table and no-window controls require a real NoCurrentTask result.
+
 ### UNSAFE-2026-0044 — Complete preemptive SVC, idle entry and terminal stop
 
 - **Introduced:** 2026-12-12, T-082.
@@ -1236,3 +1250,4 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Rejected alternatives:** The cooperative save cannot protect an arbitrary interruption. A Rust prologue could consume a suspect stack. A wake by store or SEV alone does not establish WFI delivery.
 - **Reviewed by:** Implementing agent, independent verdicts follow source review.
 - **Status:** Active.
+**Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Idle slot and terminal acknowledgement.** The idle poll writes a fully initialized frame only in its reserved 832 bytes. No Rust reference crosses the restore branch. Only the C1-validated fixed affinity may index the one-writer acknowledgement array. A separate returning prologue after release could touch abandoned state. The private wake control exercises three blocked-yield resumes and ordered sleeping snapshots.

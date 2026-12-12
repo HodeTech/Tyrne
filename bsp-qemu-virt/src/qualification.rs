@@ -67,7 +67,7 @@ pub(super) fn initial(here: &Local) -> Frame {
     Frame::pattern(here.id(), false)
 }
 
-pub(super) fn tick(here: &Local, frame: &mut Frame) {
+pub(super) fn interrupt(here: &Local, frame: &mut Frame, timer: bool) {
     let id = here.id();
     let tick = TICKS[id].load(Relaxed);
     let user = tick >= SAMPLES;
@@ -81,7 +81,7 @@ pub(super) fn tick(here: &Local, frame: &mut Frame) {
     // TCG may deschedule a vCPU between rearm and ERET. A fresh
     // expiration can then precede the next instruction. Require actual
     // progress in each privilege interval, with no regression.
-    if tick.wrapping_add(1).is_multiple_of(SAMPLES) {
+    if timer && tick.wrapping_add(1).is_multiple_of(SAMPLES) {
         require(frame.x[0] > expected.x[0]);
     }
     expected.pc = frame.pc;
@@ -89,6 +89,9 @@ pub(super) fn tick(here: &Local, frame: &mut Frame) {
     require(*frame == expected);
     if id == 0 {
         require(crate::mmu::installed(ROOT.load(Acquire)));
+    }
+    if !timer {
+        return;
     }
     let tick = tick.wrapping_add(1);
     TICKS[id].store(tick, Relaxed);

@@ -49,8 +49,14 @@ def image(console):
         mov(2, length)
         call(5, 3 if console else 1)  # FaultAddress or BadSyscallNumber
     mov(0, int(console))  # Genuine dropped endpoint slot in this user table.
-    ops.append(0x92800005)  # MOVN X5, #0 (null transfer)
+    mov(5, int(console) + 1)  # Live transferable capability.
     call(1, 0x201)  # Ipc(StaleHandle)
+    # The identical transfer to the same endpoint via its live handle
+    # must enqueue. A consumed cap, waiting receiver or occupied queue fails.
+    mov(0, int(console) + 2)
+    mov(5, int(console) + 1)
+    call(1)
+    ops.extend([0xb4000040, BRK, 0xf100043f, 0x54000040, BRK])  # X0=OK, X1=Enqueued
     mov(0, 0)
     call(4)
     ops.append(BRK)
@@ -82,21 +88,32 @@ def arrange(tree):
             let page = cap_unmap(table, cap, mmu, arena, supervisor).unwrap();
             assert_ne!(page, retained);
             PMM.get(&here).try_with(cpu, |pmm| {
-                cap_map(table, cap, mmu, pmm, arena, supervisor, page, MappingFlags::EMPTY)
+                cap_map(table, cap, mmu, pmm, arena, supervisor, page, MappingFlags::EMPTY).unwrap();
+                cap_map(table, cap, mmu, pmm, arena, loaded.stack_top_va, retained, MappingFlags::USER)
             }).unwrap().unwrap();
             let space = get_address_space(arena, handle).unwrap().inner();
             assert!(mmu.translate(space, loaded.entry_va).unwrap().1.contains(MappingFlags::USER));
+            assert_eq!(mmu.translate(space, loaded.stack_top_va).unwrap(), (retained, MappingFlags::USER));
             assert_eq!(mmu.translate(space, hole), Err(tyrne_hal::MmuError::NotMapped));
             assert_eq!(mmu.translate(space, supervisor).unwrap(), (page, MappingFlags::EMPTY));
         }
 
 """ + anchor)
+    anchor = "        EP_ARENA.init(ep_arena);"
+    replace(main, anchor, """        let private_ep = create_endpoint(&mut ep_arena, Endpoint::new(1)).unwrap();
+""" + anchor)
     anchor = "        USER_TASK_TABLE.init(user_task_table);"
     replace(main, anchor, """        let mut user_task_table = user_task_table;
         let stale = user_task_table.insert_root(Capability::new(
-            CapRights::SEND, CapObject::Endpoint(ep_handle))).unwrap();
+            CapRights::SEND, CapObject::Endpoint(private_ep))).unwrap();
         assert_eq!(stale.index(), u16::from(cfg!(feature = "debug-console")));
         assert_eq!(stale.generation(), 0);
+        for (delta, rights) in [(1, CapRights::TRANSFER), (2, CapRights::SEND)] {
+            let handle = user_task_table.insert_root(Capability::new(
+                rights, CapObject::Endpoint(private_ep))).unwrap();
+            assert_eq!(handle.index(), stale.index() + delta);
+            assert_eq!(handle.generation(), 0);
+        }
         user_task_table.cap_drop(stale).unwrap();
         assert!(user_task_table.lookup(stale).is_err());
 """ + anchor)
@@ -105,17 +122,19 @@ def arrange(tree):
 def verify(log, trace, count, console, symbols, cpus, pcs):
     require(count == 1 and log.count(guest.DISPATCH) == log.count(guest.COMPLETE) == 1,
             "missing normal completion")
+    require(log.count("received IPC (label=0xaaaa)") == log.count("received reply (label=0xbbbb)") == 1,
+            "changed cooperative delivery")
     before = "tyrne: task A -- sending IPC\n"
     require(log.count(before) == log.count(guest.EXIT) == 1 and before + guest.EXIT + "\n" in log,
             "partial console output or missing EL0 exit")
     require(log.index(guest.DISPATCH) < log.index(before) < log.index(guest.COMPLETE) and
             not any(word in log + trace for word in ("panic", "Abort", "Undefined", "fault", guest.HELLO)),
             "unexpected diagnostic or marker order")
-    require([line for line in trace.splitlines() if line.startswith("Taking exception")] == [guest.SVC] * 5
-            and trace.count(guest.SVC + "\n...from EL0 to EL1") == 5, "unexpected exception or SVC origin")
+    require([line for line in trace.splitlines() if line.startswith("Taking exception")] == [guest.SVC] * len(pcs)
+            and trace.count(guest.SVC + "\n...from EL0 to EL1") == len(pcs), "unexpected exception or SVC origin")
     require([int(addr, 16) for addr in re.findall(r"\.\.\.with ELR (0x[0-9a-f]+)", trace)] == pcs,
             "missing, reordered or misattributed SVC")
-    require(trace.count("Exception return from AArch64 EL1 to AArch64 EL0 PC ") == 5,
+    require(trace.count("Exception return from AArch64 EL1 to AArch64 EL0 PC ") == len(pcs),
             "unexpected resume after task exit")
     guest.check_row(next(line for line in log.splitlines() if line.startswith("tyrne: core ")),
                     0, 1, symbols, cpus[0])

@@ -68,15 +68,15 @@ struct Binding {
     top: VirtAddr,
     stack: PhysFrame,
     code: PhysFrame,
-    window: UserAccessWindow,
+    window: Option<UserAccessWindow>,
 }
 
 impl Binding {
     fn initial(&self) -> Frame {
         let cpu = self.root.owner.cpu;
-        let tag = 0x2000 | ((cpu as u64) << 9) | ((self.index as u64) << 7);
+        let tag = 0x2000 | ((cpu as u64) << 10) | ((self.index as u64) << 8);
         let mut frame = Frame::sentinels(cpu, tag, self.entry.0, self.top.0 as u64, true);
-        frame.x[0] = 0;
+        frame.x[0] = if self.index == 2 { 0x55 } else { 0 };
         frame.x[8] = 4;
         frame.fpcr = (self.index as u64).wrapping_add(1) << 22;
         frame.fpsr = 1 << self.index;
@@ -151,19 +151,13 @@ impl Bank {
             .unwrap_or_else(|| fail())
     }
 
-    fn table(&self, i: usize) -> &RefCell<CapabilityTable> {
-        self.tables
-            .get(i)
-            .and_then(OnceCell::get)
-            .unwrap_or_else(|| fail())
-    }
-
     fn identity(&self, i: usize) -> (Owner, AddressSpaceHandle, usize) {
         let b = self.binding(i);
         (
             b.root.owner,
             b.root.handle,
-            core::ptr::from_ref(self.table(i)) as usize,
+            // A missing value does not invalidate the retained slot.
+            core::ptr::from_ref(&self.tables[i]) as usize,
         )
     }
 
@@ -267,7 +261,7 @@ fn register(here: &Access, cpu: usize, index: usize, image: &LoadedImage) {
         top,
         stack,
         code,
-        window: UserAccessWindow::new(entry, top.0.wrapping_sub(entry.0)),
+        window: Some(UserAccessWindow::new(entry, top.0.wrapping_sub(entry.0))),
     };
     require(local.bindings[index].set(binding).is_ok());
 }
@@ -360,7 +354,8 @@ const SECOND_DONE: usize = 11;
 const ALTERNATING: usize = 12;
 const FIRST_ADVANCES: usize = 13;
 const SECOND_ADVANCES: usize = 14;
-const WIDTH: usize = 15;
+const EXPECTED_EXIT: usize = 15;
+const WIDTH: usize = 16;
 #[unsafe(no_mangle)]
 static TYRNE_OBS: [[AtomicU32; WIDTH]; 4] = [const { [const { AtomicU32::new(0) }; WIDTH] }; 4];
 #[unsafe(no_mangle)]
@@ -419,9 +414,11 @@ pub(super) fn initial(here: &Local) -> Frame {
     frame
 }
 
-pub(super) fn tick(here: &Local, frame: &mut Frame) {
+pub(super) fn interrupt(here: &Local, frame: &mut Frame, timer: bool) {
     let id = here.id();
-    increment(here, TICKS);
+    if timer {
+        increment(here, TICKS);
+    }
     if frame.status & 15 == 5 {
         require(
             frame.status & !0xf000_0000 == EL1H
@@ -431,7 +428,11 @@ pub(super) fn tick(here: &Local, frame: &mut Frame) {
         );
         let delivery = core::ptr::addr_of!(tyrne_idle_delivery) as u64;
         require(frame.pc == delivery || frame.pc == delivery.wrapping_add(4));
-        increment(here, WAKE);
+        if timer {
+            increment(here, WAKE);
+        } else {
+            check_stop();
+        }
     } else {
         check_stop();
         let local = Bank::local(here);
@@ -439,6 +440,10 @@ pub(super) fn tick(here: &Local, frame: &mut Frame) {
         let i = local.current(here, state);
         let b = local.binding(i);
         b.validate(frame);
+        if !timer {
+            check_stop();
+            return;
+        }
         if i != 2 {
             let word = &TYRNE_OBS[id][if i == 0 { FIRST } else { SECOND }];
             let previous = word.load(Relaxed);
@@ -478,7 +483,9 @@ pub(super) fn tick(here: &Local, frame: &mut Frame) {
         }
     }
     guard(here);
-    arm(CPU.get(here).frequency_hz());
+    if timer {
+        arm(CPU.get(here).frequency_hz());
+    }
 }
 
 struct Silent;
@@ -488,7 +495,7 @@ impl Console for Silent {
 
 fn syscall(here: &Local, local: &Bank, i: usize, frame: &Frame) -> SyscallEffect {
     let b = local.binding(i);
-    let mut table = local.table(i).try_borrow_mut().unwrap_or_else(|_| fail());
+    let mut table;
     let mut ipc = local
         .ipc
         .get()
@@ -496,14 +503,21 @@ fn syscall(here: &Local, local: &Bank, i: usize, frame: &Frame) -> SyscallEffect
         .try_borrow_mut()
         .unwrap_or_else(|_| fail());
     let mut fallback;
-    let caller = if b.window == UserAccessWindow::new(b.entry, b.top.0.wrapping_sub(b.entry.0)) {
+    let caller = if let (Some(slot), Some(window)) = (local.tables[i].get(), b.window) {
+        require(window == UserAccessWindow::new(b.entry, b.top.0.wrapping_sub(b.entry.0)));
+        table = slot.try_borrow_mut().unwrap_or_else(|_| fail());
         // SAFETY: The exact task and root are verified against frozen
         // generations. The loader allocated distinct retained user pages.
         // Both exclusive guards last through dispatch under all masks.
         // Safe Rust cannot establish physical ownership. Audit: UNSAFE-2026-0030.
-        unsafe { SyscallCaller::bound(&mut table, b.window, &b.root.space) }
+        unsafe { SyscallCaller::bound(&mut table, window, &b.root.space) }
     } else {
-        fallback = local.fallback.get().unwrap_or_else(|| fail()).borrow_mut();
+        fallback = local
+            .fallback
+            .get()
+            .unwrap_or_else(|| fail())
+            .try_borrow_mut()
+            .unwrap_or_else(|_| fail());
         SyscallCaller::fail_closed(&mut fallback, &b.root.space)
     };
     let console: &dyn Console = if here.id() == 0 {
@@ -569,7 +583,11 @@ unsafe extern "C" fn tyrne_svc_entry(raw: *mut Frame) {
             select(&here, local, state, frame);
         }
         SyscallEffect::Terminate(code) => {
-            require(code == if i == 2 { 0 } else { LIMIT });
+            // Observe the fixture separately. Every exit word retires
+            // its caller under the same ABI.
+            if code == if i == 2 { 0 } else { LIMIT } {
+                increment(&here, EXPECTED_EXIT);
+            }
             if i != 2 {
                 increment(&here, if i == 0 { FIRST_DONE } else { SECOND_DONE });
             }

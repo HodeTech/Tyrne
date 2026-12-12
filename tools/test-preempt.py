@@ -25,7 +25,9 @@ def module(name):
 irq = module("check-irq")
 guest, require = irq.guest, irq.require
 replace = module("test-core-bindings").replace
-WIDTH = 15
+WIDTH = 16
+FAILURES = ("fault", "panic", "spurious", "no-window", "no-table")
+CASES = (*FAILURES, "sleep", "no-timer", "missing")
 
 
 def words(request, symbols, label, count=1):
@@ -43,6 +45,8 @@ def snapshot(request, symbols):
 
 
 def ready(request, symbols, args):
+    if args.failure == "sleep":
+        witness_sleep(request, symbols, args)
     if args.failure == "no-timer":
         observed = words(request, symbols, "TYRNE_STOP") == [1]
     else:
@@ -62,14 +66,18 @@ def inspect(request, symbols, args, version):
     print("terminal snapshot", final)
     require(final == getattr(args, "final", None), "incomplete or unstable terminal state")
     symbols["terminal"] = final
-    symbols["trace_spsr"] = version["major"] >= 9
+    if args.failure == "sleep":
+        check_sleep(args.samples, final)
+    if args.failure in ("panic", "spurious"):
+        symbols["probe"] = words(request, symbols, "TYRNE_PROBE")
+        print("fault probe", symbols["probe"])
 
 
 def verify(log, trace, count, console, symbols, cpus, case):
     del console
     state = symbols["terminal"]
-    require(state["SETUP"] == [count] and state["FAILED"] == [int(case in ("panic", "fault"))]
-            and state["STOP"] == [int(case not in ("panic", "fault"))], "wrong terminal decision")
+    require(state["SETUP"] == [count] and state["FAILED"] == [int(case in FAILURES)]
+            and state["STOP"] == [int(case not in FAILURES)], "wrong terminal decision")
     expected = [int(i < count) for i in range(4)]
     if case == "missing":
         expected[1] = 0
@@ -100,21 +108,42 @@ def verify(log, trace, count, console, symbols, cpus, case):
             "firmware event mismatch")
     require(not any(word in trace for word in ("Abort", "fault", "unimplemented", "Undefined")),
             "unexpected exception diagnostic")
-    if case in ("fault", "panic"):
-        witness = ("Taking exception 7 [Breakpoint] on CPU 0" if case == "fault" else guest.SVC)
-        require(events.count(witness) == 1 and
-                all(e == witness or e in [irq.IRQ + str(i) for i in range(count)] for e in events[calls:]),
+    if case == "spurious":
+        require(events == [irq.IRQ + "0"] and not any(state["OBS"])
+                and symbols["probe"] == [1] and trace.count("Exception return from AArch64 EL1 to AArch64 EL0 PC ") == 1,
+                "spurious return failed to validate")
+        return
+    if case in FAILURES:
+        panic = case == "panic"
+        missing = case.startswith("no-")
+        brk = "Taking exception 7 [Breakpoint] on CPU 0"
+        traps = [e for e in events[calls:] if e not in [irq.IRQ + str(i) for i in range(count)]]
+        require(traps == ([guest.SVC, brk] if missing else [guest.SVC] if panic else [brk]),
                 "missing fault witness or unexpected event")
-        require(rows[0][12] >= 2 and not any(row[6] for row in rows), "fault outside concurrent work")
+        for event in traps:
+            tail = trace.split(event + "\n", 1)[1]
+            esr, pc = (("0x15/0x56000000", 8) if event == guest.SVC
+                       else ("0x3c/0xf2000000", 20 if missing else 0))
+            require("...from EL0 to EL1" in tail and f"...with ESR {esr}" in tail and
+                    f"...with ELR {0x800000 + pc:#x}" in tail, "wrong private trap")
+        require(rows[0][12] >= 2 and rows[0][9] > 0 and rows[1][1] > 0 and
+                irq.IRQ + "1" in events[:events.index(traps[0])] and not any(row[6] for row in rows),
+                "fault outside concurrent work")
+        if panic:
+            require(symbols["probe"] == [2], "panic handler not reached")
+        if missing:
+            require(rows[0][5] == 1 and rows[0][4] == 0, "missing NoCurrentTask resume")
         return
     totals = Counter()
     observations = irq.bank_events(trace, count)
     for i, row in enumerate(rows[:count]):
-        ticks, a, b, rotations, yields, resumes, exits, idle, wakes, overlap, done_a, done_b, turns, adv_a, adv_b = row
+        ticks, a, b, rotations, yields, resumes, exits, idle, wakes, overlap, done_a, done_b, turns, adv_a, adv_b, expected_exit = row
+        extra = int(case == "sleep" and i == 0)
+        require(expected_exit == exits - extra, "incorrect fixture exit values")
         require(0 < a <= 2**26 and adv_a >= 2 and done_a == idle == 1, f"no forward progress on CPU {i}")
         if i == 0:
             require(0 < b <= 2**26 and adv_b >= 2 and turns >= 4 and rotations >= turns - 1 and
-                    (yields, resumes, exits, done_b) == (1, 1, 3, 1), "incomplete A/B rotation, SVC or exit")
+                    (yields, resumes, exits, done_b) == ((3, 0, 3, 1) if extra else (1, 1, 3, 1)), "incomplete A/B rotation, SVC or exit")
         else:
             require((b, rotations, yields, resumes, exits, done_b, turns, adv_b) == (0, 0, 0, 0, 1, 0, 0, 0),
                     "wrong peer task ownership")
@@ -122,7 +151,7 @@ def verify(log, trace, count, console, symbols, cpus, case):
             require(overlap > 0, f"no overlap with CPU {i}")
         require((wakes == 0 if case == "no-timer" else wakes > 0) and ticks > wakes, "missing idle wake")
         totals[irq.IRQ + str(i)] = ticks
-        totals[guest.SVC[:-1] + str(i)] = 5 if i == 0 else 1
+        totals[guest.SVC[:-1] + str(i)] = 5 + extra if i == 0 else 1
         cycle = [("level", 1), ("read", 12, 27), ("level", 0), ("write", 16, 27)]
         expected_ops = [("read", 12, 1023)] + cycle * ticks
         require(observations[i] in (expected_ops, expected_ops + [("level", 1), ("level", 0)]),
@@ -131,23 +160,139 @@ def verify(log, trace, count, console, symbols, cpus, case):
     wake = sum(row[8] for row in rows)
     ticks = sum(row[0] for row in rows)
     vectors = symbols["tyrne_run_vectors"]
-    for offset, expected_n in [(0x280, wake), (0x480, ticks - wake), (0x400, count + 4)]:
+    svcs = count + 4 + int(case == "sleep")
+    for offset, expected_n in [(0x280, wake), (0x480, ticks - wake), (0x400, svcs)]:
         require(trace.count(f"...to EL1 PC {vectors+offset:#x} PSTATE 0x3c5") == expected_n,
                 f"incorrect vector count at {offset:#x}")
     require(trace.count("...from EL1 to EL1") == wake and
-            trace.count("...from EL0 to EL1") == ticks - wake + count + 4, "wrong EL origin")
-    require(trace.count("Exception return from AArch64 EL1 to AArch64 EL0 PC ") == ticks - wake + count + 4,
+            trace.count("...from EL0 to EL1") == ticks - wake + svcs, "wrong EL origin")
+    require(trace.count("Exception return from AArch64 EL1 to AArch64 EL0 PC ") == ticks - wake + svcs,
             "wrong number of user returns")
+
+
+def sleep_fixture(mode):
+    # Only this fixture suspends an explicit yield. Drive three real
+    # returns to EL0, then request stop while CPU 1 sleeps. A longer
+    # compare makes the two during-sleep snapshots externally observable.
+    import struct
+    ops = [0xd2800aa0, 0xd2800068, 0xd4000001, 0xb4000040, 0xd4200000] * 3
+    ops += [0xd2800540, 0xd2800088, 0xd4000001, 0xd4200000]  # exit(42)
+    binary = struct.pack(f"<{len(ops)}I", *ops)
+    source = mode.read_text()
+    start = source.index("pub(crate) const MIXED:")
+    replace(mode, source[start:source.index("];", start)+2],
+            f"pub(crate) const MIXED: &[u8] = &{list(binary)};")
+    replace(mode, "require(state.ready.finish(i, Transition::Rotate));\n            increment(&here, YIELDS);",
+            "require(state.ready.finish(i, Transition::Block));\n            increment(&here, YIELDS);")
+    hook = "        require(state.active.is_none());"
+    replace(mode, hook, hook + """
+        let stage = TYRNE_PROBE.load(Acquire);
+        if here.id() == 0 && matches!(stage, 0 | 2 | 5) {
+            require(state.ready.wake(2) && !state.ready.wake(2));
+            TYRNE_PROBE.store(stage + 1, Release);
+        }
+""")
+    hook = "    TYRNE_OBS[here.id()][IDLE].store(1, Release);"
+    replace(mode, hook, """
+    let hz = CPU.get(&here).frequency_hz();
+    let stage = TYRNE_PROBE.load(Acquire);
+    if here.id() == 0 && stage != 6 {
+        match stage {
+            1 => TYRNE_PROBE.store(2, Release),
+            3 => {
+                arm(hz * 100);
+                TYRNE_PROBE.store(4, Release);
+            }
+            _ => fail(),
+        }
+        return core::ptr::null_mut();
+    }
+    if here.id() == 1 && stage == 4 {
+        arm(hz * 200);
+        let start = super::count();
+        while super::count().wrapping_sub(start) < hz / 6 { core::hint::spin_loop() }
+        TYRNE_PROBE.store(5, Release);
+    }
+""" + hook)
+
+
+def witness_sleep(request, symbols, args):
+    phase = words(request, symbols, "TYRNE_PROBE")[0]
+    if phase not in (4, 5, 6) or phase in args.samples:
+        return
+    request("stop")
+    try:
+        if words(request, symbols, "TYRNE_PROBE")[0] != phase:
+            return
+        registers = request("human-monitor-command", **{"command-line": "info registers -a"})
+        cpus = guest.stopped_cpus(registers, 2)
+        targets = {4: [0], 5: [0, 1], 6: [1]}[phase]
+        if all(cpus[i]["PC"] == symbols["tyrne_idle_delivery"] - 4 and
+               cpus[i]["PSTATE"] & 0x3cf == 0x3c5 for i in targets):
+            sample = snapshot(request, symbols)
+            if sample["STOP"] == [int(phase == 6)]:
+                args.samples[phase] = sample
+                print("masked WFI", phase, cpus, sample)
+    finally:
+        request("cont")
+
+
+def check_sleep(samples, final):
+    require(list(samples) == [4, 5, 6], "missing ordered WFI samples")
+    before, after, stopped = samples.values()
+    require(before["OBS"][:WIDTH] == after["OBS"][:WIDTH] and before["OBS"][8] > 0
+            and before["OBS"][4] == 3 and before["OBS"][6] == 2
+            and final["OBS"][8] >= after["OBS"][8] + 2, "work wake absent or premature")
+    require(after["OBS"][WIDTH:] == stopped["OBS"][WIDTH:] and
+            final["OBS"][WIDTH+8] == stopped["OBS"][WIDTH+8] + 1
+            and stopped["STOPPED"][1] == 0, "missing timer wake after stop")
 
 
 def private(tree, case):
     mode = tree / "bsp-qemu-virt/src/preempt.rs"
     vectors = tree / "bsp-qemu-virt/src/run_vectors.s"
-    if case == "fault":
+    run = mode.with_name("run.rs")
+    if case in ("sleep", "panic", "spurious"):
+        replace(mode, "const SLOTS: usize = 3;", """const SLOTS: usize = 3;
+#[unsafe(no_mangle)]
+pub(crate) static TYRNE_PROBE: AtomicU32 = AtomicU32::new(0);""")
+    if case == "sleep":
+        sleep_fixture(mode)
+    elif case == "spurious":
+        # No acknowledgement. The damaged bank sentinel must still
+        # stop the no-switch return before any ERET or timer change.
+        replace(run, "    let timer = service(&here);", "    let timer = false;")
+        replace(run, "    mode::interrupt(&here, frame, timer);", """
+    mode::TYRNE_PROBE.store(1, Release);
+    frame.bank = 0;
+    mode::interrupt(&here, frame, timer);""")
+    elif case in ("no-table", "no-window"):
+        if case == "no-table":
+            anchor = "    require(\n        local.tables[index]"
+            replace(mode, anchor, "    if index != 2 {\n" + anchor)
+            replace(mode, "    let binding = Binding {", "    }\n    let binding = Binding {")
+        else:
+            replace(mode, "window: Some(UserAccessWindow::new(",
+                    "window: if index == 2 { None } else { Some(UserAccessWindow::new(")
+            replace(mode, "top.0.wrapping_sub(entry.0))),", "top.0.wrapping_sub(entry.0))) },")
+        # CMP X0,NoCurrentTask / B.EQ over wrong BRK / expected BRK
+        replace(mode, "0x00, 0x01, 0x00, 0xb5,",
+                "0x1f, 0x10, 0x00, 0xf1, 0x40, 0x00, 0x00, 0x54,"
+                "0x00, 0x00, 0x20, 0xd4, 0x00, 0x00, 0x20, 0xd4,")
+    elif case == "fault":
         replace(mode, "0x68, 0x00, 0x80, 0xd2,", "0x00, 0x00, 0x20, 0xd4,")
     elif case == "panic":
         anchor = "    let effect = syscall(&here, local, i, frame);"
-        replace(mode, anchor, '    assert!(i != 2, "private panic during SVC");\n' + anchor)
+        replace(mode, anchor, """    if i == 2 {
+        TYRNE_PROBE.store(1, Release);
+        panic!("private panic during SVC");
+    }
+""" + anchor)
+        replace(run, "mod mode;\nuse crate", "mod mode;\npub(crate) use mode::TYRNE_PROBE;\nuse crate")
+        replace(mode.with_name("main.rs"), "    if run::started() {\n        run::fail();", """
+    if run::started() {
+        run::TYRNE_PROBE.fetch_add(1, core::sync::atomic::Ordering::Release);
+        run::fail();""")
     elif case == "no-timer":
         replace(vectors, "    wfi", "    msr cntv_ctl_el0, xzr\n    isb\n    wfi")
     elif case == "missing":
@@ -156,7 +301,7 @@ def private(tree, case):
 
 def exercise(elf, n, console, case):
     args = argparse.Namespace(elf=elf, smp=n, debug_console=console, el2=False, unimp=True,
-                              timeout=30, failure=case)
+                              timeout=30, failure=case, samples={})
     def check(log, trace, count, enabled, symbols, cpus, failure):
         verify(log, trace, count, enabled, symbols, cpus, failure)
         if not failure and count == 2:
@@ -175,7 +320,7 @@ def exercise(elf, n, console, case):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, required=True)
-    parser.add_argument("--case", choices=("normal", "panic", "fault", "no-timer", "missing"))
+    parser.add_argument("--case", choices=("normal", *CASES))
     args = parser.parse_args()
     dest = args.artifacts.resolve()
     dest.mkdir(parents=True, exist_ok=True)
@@ -183,7 +328,7 @@ def main():
     print("Source tree", source, flush=True)
     archive = subprocess.check_output(["git", "archive", source], cwd=ROOT)
     llvm = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], cwd=ROOT, text=True).strip()).parent / "bin"
-    for case in (None, "fault", "panic", "no-timer", "missing"):
+    for case in (None, *CASES):
         if args.case and args.case != (case or "normal"):
             continue
         with tempfile.TemporaryDirectory(prefix="tyrne-preempt-") as tmp:
@@ -208,7 +353,7 @@ def main():
                         dis = subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn",
                                                        "--print-imm-hex", elf], text=True)
                         irq.check_frame(dis, preempt=True)
-                    for n in ((1,) if case == "no-timer" else (2,) if case else (1, 2, 4)):
+                    for n in ((1,) if case in ("no-timer", "spurious") else (2,) if case else (1, 2, 4)):
                         exercise(elf, n, console, case)
 
 
