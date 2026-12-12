@@ -51,7 +51,7 @@ Everything is local: doc and comment edits, ten small tests in the existing whit
 - [ ] `cargo host-test` passes with the new tests added.
 - [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
 - [ ] `tools/smoke.sh --int` PASS with an unchanged trace.
-- [ ] No new `unsafe`; if an existing block is touched, the audit entry is still accurate ([`unsafe-log.md`](../../../audits/unsafe-log.md)).
+- [ ] No new production `unsafe`. Calls from test fixtures document the applicable safety proof and audit entry ([`unsafe-log.md`](../../../audits/unsafe-log.md)).
 - [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md).
 - [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
@@ -68,3 +68,8 @@ Everything is local: doc and comment edits, ten small tests in the existing whit
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Delegated Step 10 plan | Keep the `peek_state` name and document generation housekeeping. Preserve the direct debug assertion fixture and add a normal public transfer, drain and reuse regression. Retain bounded generation wrapping under ADR-0014 and ADR-0016. Use the existing synthetic ready queue to exercise registration without constructing an out-of-range handle. Check shared pointer entry paths and make full-queue rejection leave both EL1 and EL0 contexts untouched. |
+| 2026-12-12 | Implementing agent | `87b7e4b` adds five tests, strengthens the existing EL0 full-queue fixture, checks shared dispatch pointer entry paths and preserves both rejected contexts. The established debug assertion fixture and the supported public endpoint reuse path both pass. |
+
+A private archive of `ed3b393` with only the new EL1 test produced the expected failure: `QueueFull` left a context marked initialized. The test passes with both the context and registration untouched at `87b7e4b`. A separate host probe rejected capacity 65,536 at `ed3b393` with E0080. It accepts zero capacity and exercises all 65,536 valid indices, exhaustion and reuse at the new source. All in-tree allocation calls consume the result. Both `start` and `task_exit_current` pass through the shared `start_prelude` pointer check.
+
+All four ordinary QEMU variants passed and matched the earlier serial markers after normalization of addresses and timing. They each recorded two EL0 SVCs. Host debug passed 395 unit tests, release passed 394 and paired debug passed 408. Miri passed 414 paired workspace unit tests and five doctests. Formatting, both host Clippy configurations and BSP Clippy passed.

@@ -98,7 +98,7 @@ impl<T, const N: usize> Arena<T, N> {
     /// list. The first allocation returns index `0`.
     ///
     /// Every slot index must fit in `u16`, so the capacity can be at most
-    /// `u16::MAX + 1`. The `const` assertion rejects larger capacities
+    /// 65,536. The `const` assertion rejects larger capacities
     /// at compile time.
     #[must_use]
     pub fn new() -> Self {
