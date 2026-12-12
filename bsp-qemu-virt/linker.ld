@@ -109,6 +109,7 @@ SECTIONS {
     }
 
     . = ALIGN(16);
+    __stack_bottom = .;
     . = . + 64K;
     __stack_top = .;
 
@@ -126,6 +127,22 @@ SECTIONS {
         "kernel: .bss load address must match the high-half offset")
     ASSERT(KERNEL_IMAGE_PHYS_BASE >= PMM_EXTENT_START,
         "kernel: image starts below the PMM RAM window")
+    /* All loaded sections belong to the physical reservation before the stack. */
+    KERNEL_IMAGE_PHYS_LIMIT = __stack_bottom - KERNEL_HH_OFFSET;
+    ASSERT(LOADADDR(.text) == KERNEL_IMAGE_PHYS_BASE &&
+        LOADADDR(.text) + SIZEOF(.text) <= KERNEL_IMAGE_PHYS_LIMIT,
+        "kernel: .text must fit in the reserved image before the boot stack")
+    ASSERT(SIZEOF(.rodata) == 0 ||
+        (LOADADDR(.rodata) >= KERNEL_IMAGE_PHYS_BASE &&
+         LOADADDR(.rodata) + SIZEOF(.rodata) <= KERNEL_IMAGE_PHYS_LIMIT),
+        "kernel: .rodata must fit in the reserved image before the boot stack")
+    ASSERT(SIZEOF(.data) == 0 ||
+        (LOADADDR(.data) >= KERNEL_IMAGE_PHYS_BASE &&
+         LOADADDR(.data) + SIZEOF(.data) <= KERNEL_IMAGE_PHYS_LIMIT),
+        "kernel: .data must fit in the reserved image before the boot stack")
+    ASSERT(LOADADDR(.bss) >= KERNEL_IMAGE_PHYS_BASE &&
+        LOADADDR(.bss) + SIZEOF(.bss) <= KERNEL_IMAGE_PHYS_LIMIT,
+        "kernel: .bss must fit in the reserved image before the boot stack")
     ASSERT(ALIGN(__stack_top - KERNEL_HH_OFFSET, 4096) <= PMM_EXTENT_END,
         "kernel: image and page-rounded boot stack exceed the PMM RAM window")
 
