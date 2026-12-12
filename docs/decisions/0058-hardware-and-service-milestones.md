@@ -1,6 +1,6 @@
 # 0058 — Hardware and service milestones
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-13
 - **Deciders:** @cemililik (requested roadmap revision, drafted by Codex)
 
