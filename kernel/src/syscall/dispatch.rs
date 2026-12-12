@@ -351,7 +351,7 @@ fn validate_debug_console_cap(
 mod tests {
     use super::{dispatch, SyscallContext};
     #[cfg(debug_assertions)]
-    use super::{SyscallReturn, CONSOLE_WRITE_CHUNK, MAX_CONSOLE_WRITE_LEN};
+    use super::{SyscallReturn, CONSOLE_WRITE_CHUNK};
     use crate::cap::{CapHandle, CapObject, CapRights, Capability, CapabilityTable};
     use crate::ipc::IpcError;
     use crate::ipc::IpcQueues;
@@ -368,6 +368,9 @@ mod tests {
     #[cfg(debug_assertions)]
     use tyrne_test_hal::FakeUserMem;
     use tyrne_test_hal::{FakeAddressSpace, FakeConsole, FakeMmu};
+
+    #[cfg(debug_assertions)]
+    const ABI_CONSOLE_LIMIT: usize = 4096;
 
     // ── fixtures ─────────────────────────────────────────────────────────────
 
@@ -1008,7 +1011,7 @@ mod tests {
         let (mut table, cap) = table_with_console_cap();
         let console = FakeConsole::new();
         let mem = FakeUserMem::new(0x40_0000, 2, MappingFlags::USER | MappingFlags::WRITE);
-        let bytes = vec![0x5A; MAX_CONSOLE_WRITE_LEN];
+        let bytes = vec![0x5A; ABI_CONSOLE_LIMIT];
         // An unaligned buffer of exactly one page spans two mappings.
         mem.write(1, &bytes);
         let effect = run_console_write(
@@ -1036,7 +1039,7 @@ mod tests {
             UserAccessWindow::new(mem.base_va(), mem.region_len()),
             encode_cap_handle(Some(cap)),
             (mem.base_va() + 1) as u64,
-            (MAX_CONSOLE_WRITE_LEN + 1) as u64,
+            (ABI_CONSOLE_LIMIT + 1) as u64,
         );
         assert_eq!(
             effect,
@@ -1069,7 +1072,7 @@ mod tests {
                 UserAccessWindow::empty(),
                 word,
                 u64::MAX,
-                (MAX_CONSOLE_WRITE_LEN + 1) as u64,
+                (ABI_CONSOLE_LIMIT + 1) as u64,
             );
             assert_eq!(
                 effect,
