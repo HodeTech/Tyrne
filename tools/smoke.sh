@@ -90,7 +90,7 @@ if [[ -z "$KERNEL" ]]; then
     "${KERNEL_BUILD[@]}"
 fi
 
-[[ -z "$KERNEL" ]] && KERNEL="target/aarch64-unknown-none/${PROFILE}/tyrne-bsp-qemu-virt"
+[[ -z "$KERNEL" ]] && KERNEL="${CARGO_TARGET_DIR:-target}/aarch64-unknown-none/${PROFILE}/tyrne-bsp-qemu-virt"
 if [[ ! -f "$KERNEL" ]]; then
     echo "error: kernel image not found at $KERNEL (run 'cargo kernel-build' first)" >&2
     exit 1

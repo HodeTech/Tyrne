@@ -179,7 +179,9 @@ if [[ ! -x "$RUN_QEMU" ]]; then
 fi
 
 # Pre-flight: confirm the kernel ELF the run-qemu helper will pick exists.
-KERNEL_ELF="$REPO_ROOT/target/aarch64-unknown-none/$PROFILE_LABEL/tyrne-bsp-qemu-virt"
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+[[ "$TARGET_DIR" == /* ]] || TARGET_DIR="$REPO_ROOT/$TARGET_DIR"
+KERNEL_ELF="$TARGET_DIR/aarch64-unknown-none/$PROFILE_LABEL/tyrne-bsp-qemu-virt"
 if [[ ! -f "$KERNEL_ELF" ]]; then
     echo "error: kernel image not found at $KERNEL_ELF" >&2
     if [[ "$PROFILE_LABEL" = "release" ]]; then
@@ -287,7 +289,7 @@ while [[ "$i" -le "$ITERATIONS" ]]; do
     # expected outcome on a *successful* iteration).
     OUTPUT=""
     set +e
-    OUTPUT=$(run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG 2>&1)
+    OUTPUT=$(run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG "$KERNEL_ELF" 2>&1)
     set -e
 
     # Extract the first boot-to-end ns sample from the captured output.

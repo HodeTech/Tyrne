@@ -82,7 +82,7 @@ if ! [[ "$SMP" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 if [[ -z "$KERNEL" ]]; then
-    KERNEL="target/aarch64-unknown-none/${BUILD_PROFILE}/tyrne-bsp-qemu-virt"
+    KERNEL="${CARGO_TARGET_DIR:-target}/aarch64-unknown-none/${BUILD_PROFILE}/tyrne-bsp-qemu-virt"
 fi
 
 if [[ ! -f "$KERNEL" ]]; then

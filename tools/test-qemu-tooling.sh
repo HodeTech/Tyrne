@@ -92,4 +92,10 @@ done
 check_smp 1 tools/smoke.sh --timeout 1 --int "$ELF"
 check_smp 1 env QEMU_TEST_GREETING=1 tools/smoke.sh --release --debug-console "$ELF"
 check_smp 1 tools/run-qemu.sh --release --int-log "$ELF"
+ALT_TARGET="$PROBE_DIR/target with spaces"
+ALT_ELF="$ALT_TARGET/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt"
+mkdir -p "$(dirname "$ALT_ELF")"
+touch "$ALT_ELF"
+check_run 0 env CARGO_TARGET_DIR="$ALT_TARGET" tools/run-qemu.sh
+[[ "$(tail -n 1 "$QEMU_TEST_ARGS")" == "$ALT_ELF" ]]
 printf 'PASS: %s QEMU tooling argument cases (stubbed QEMU; no SMP claim)\n' "$CASES"
