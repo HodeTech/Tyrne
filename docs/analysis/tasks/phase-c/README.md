@@ -8,7 +8,7 @@ Tasks belonging to [Phase C](../../../roadmap/phases/phase-c.md).
 
 | ID | Title | Milestone | Status |
 |----|-------|-----------|--------|
-| [T-077](T-077-decide-secondary-start-contract.md) | Decide the secondary-start contract | C1 | Draft |
+| [T-077](T-077-decide-secondary-start-contract.md) | Decide the secondary-start contract | C1 | In Progress |
 | [T-078](T-078-establish-bootstrap-ownership.md) | Establish bootstrap ownership | C1 | Draft |
 | [T-079](T-079-start-secondary-cores.md) | Start secondary cores | C1 | Draft |
 | [T-080](T-080-establish-per-core-task-ownership.md) | Establish per-core task ownership | C2 | Draft |
