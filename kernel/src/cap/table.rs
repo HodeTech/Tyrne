@@ -438,12 +438,9 @@ impl CapabilityTable {
     /// aggregate cost is `O(watcher_tables × CAP_TABLE_CAPACITY)` — i.e.
     /// bounded by the total capability space, not by a small constant or
     /// a derivation subtree. This is the one operation in the module
-    /// whose complexity is not subtree-bounded; it is acceptable at
-    /// Phase A's scale (C1-002). When the watcher-set grows, replace the
-    /// scan with a reverse index (object → referencing slots) or a
-    /// per-object refcount maintained at `insert_root` / `cap_derive` /
-    /// `cap_drop`; this pairs with the ADR-0023 cross-table-CDT
-    /// question (both ask "who references this object across tables").
+    /// whose complexity is not subtree-bounded. Any future reverse index
+    /// or reference count must account for every insertion and removal,
+    /// including peers, transfers and subtree revocations (ADR-0023).
     ///
     /// [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
     #[must_use]
