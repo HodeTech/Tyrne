@@ -6,7 +6,7 @@
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-075](../phase-b2/T-075-phase-b2-closure.md)
-- **Informs:** [D1 BSP scaffolding](../../../roadmap/phases/phase-d.md#milestone-d1--bsp-pi4-scaffolding) and [D7 SD-card boot](../../../roadmap/phases/phase-d.md#milestone-d7--sd-card-boot)
+- **Informs:** [T-087](T-087-scaffold-pi4-bsp.md) and [D7 SD-card boot](../../../roadmap/phases/phase-d.md#milestone-d7--sd-card-boot)
 - **ADRs required:** [ADR-D1-pi4-boot-flow](../../../roadmap/phases/phase-d.md#adr-d1-pi4-boot-flow)
 
 ---

@@ -14,7 +14,7 @@
 
 ## Milestone D1 — `bsp-pi4` scaffolding
 
-Start with [T-086](../../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md), the boot flow decision. Once it is Accepted, the D1 implementation will add a minimal reset path in a new BSP crate for `aarch64-unknown-none`. HAL implementations follow in later milestones.
+Start with [T-086](../../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md), the boot flow decision. Once the decision is Accepted, [T-087](../../analysis/tasks/phase-d/T-087-scaffold-pi4-bsp.md) will add a minimal reset path in a new BSP crate for `aarch64-unknown-none`. HAL implementations follow in later milestones.
 
 ### Sub-breakdown
 
