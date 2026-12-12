@@ -13,7 +13,7 @@
  *   +0x100 FIQ    curr_el_sp0
  *   +0x180 SError curr_el_sp0
  *   +0x200 sync   curr_el_spx
- *   +0x280 IRQ    curr_el_spx   ← the only entry that fires in v1
+ *   +0x280 IRQ    curr_el_spx   ← only handled IRQ slot in v1
  *   +0x300 FIQ    curr_el_spx
  *   +0x380 SError curr_el_spx
  *   +0x400 sync   lower_el_aarch64
@@ -31,8 +31,8 @@
  * AArch64) route to the SVC sync trampoline (T-021): on ESR_EL1.EC ==
  * SVC64 they save the full register frame and call the Rust syscall
  * dispatcher; any other sync cause falls through to the panic path.
- * In v1 only the +0x200 path fires (an EL1 kernel-stub `SVC`); the
- * +0x400 (real EL0) path is wired now but exercised at runtime in B6.
+ * Ordinary v1 smoke exercises +0x400 through the live EL0 task. +0x200
+ * still routes SVCs from EL1. Timer delivery through +0x280 is unverified.
  * FIQ/SError on any class, and sync on the unused SP_EL0 / AArch32
  * categories, still trampoline to a panic.
  *
@@ -56,7 +56,7 @@ tyrne_vectors:
     .balign 0x80
     b       tyrne_unhandled_exception_trampoline    // +0x180 SError
 
-    // ── Current EL with SP_ELx (the live category in v1) ──────────────
+    // ── Current EL with SP_ELx (EL1h) ──────────────
     .balign 0x80
     b       tyrne_sync_trampoline                   // +0x200 sync (SVC→dispatch; else→panic) ★
     .balign 0x80
@@ -66,7 +66,7 @@ tyrne_vectors:
     .balign 0x80
     b       tyrne_unhandled_exception_trampoline    // +0x380 SError
 
-    // ── Lower EL using AArch64 (the real EL0 syscall path; B6) ───────
+    // ── Lower EL using AArch64 (live EL0 syscall path) ───────
     .balign 0x80
     b       tyrne_sync_trampoline                   // +0x400 sync (EL0 SVC path; runtime-verified in B6)
     .balign 0x80
@@ -280,9 +280,9 @@ tyrne_unhandled_exception_trampoline:
  * ── Unhandled-IRQ trampoline (lower-EL or curr_el_sp0; should not
  *    fire in v1) ────────────────────────────────────────────────────
  *
- * V1 supports a cooperative AArch64 EL0 workload. IRQs from lower EL
- * or current EL using SP_EL0 reach this unhandled slot. Phase C must
- * define and verify lower-EL IRQ delivery before timer preemption.
+ * V1 runs AArch64 EL0 with IRQs masked on entry (ADR-0037). IRQs from
+ * lower EL or current EL using SP_EL0 reach this unhandled slot. Phase C
+ * must verify lower-EL IRQ delivery before timer preemption.
  */
 tyrne_unhandled_irq_trampoline:
     sub     sp, sp, #16

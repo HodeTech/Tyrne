@@ -26,7 +26,7 @@ Bring secondary cores online via PSCI `CPU_ON`. Each core arrives at a kernel en
 4. **Per-core state struct** introduced here (fully fleshed out in C2).
 5. **Tests** — QEMU run with `-smp 4` brings all four cores to a known checkpoint; serial shows each core announcing itself.
 
-Before issuing `CPU_ON`, close the [StaticCell ownership](#c-readiness-staticcell) and [shared PMM serialization](#c-readiness-pmm-cross-core) gates. Validate [core identity](#c-readiness-core-affinity), [stack separation](#c-readiness-per-core-stacks), and [secondary entry and park](#c-readiness-secondary-park). Use the [readiness index](#phase-c-readiness-index) for all C1 prerequisites.
+Before issuing `CPU_ON`, close the [StaticCell ownership](#c-readiness-staticcell) and [shared PMM serialization](#c-readiness-pmm-cross-core) gates. Establish [exclusive same-address-space table mutation](#c-readiness-mmu-edit-lock) before a secondary can share or edit those tables. Validate [core identity](#c-readiness-core-affinity), [stack separation](#c-readiness-per-core-stacks), [secondary entry and park](#c-readiness-secondary-park), and [GIC initialization order](#c-readiness-gic-split). Use the [readiness index](#phase-c-readiness-index) for all C1 prerequisites.
 
 ### Acceptance criteria
 
@@ -167,7 +167,7 @@ Items identified during Phase B closure that survive into Phase C:
 
 Use this index before scoping each milestone. The source links retain the review's original observations. The state column records the current disposition.
 
-The C1 boot gate requires both StaticCell sharing and shared PMM allocation to be safe before `CPU_ON`. Local interrupt masking is necessary where interrupt and task paths share resources. Cross-core resource ownership also needs synchronization.
+The C1 boot gate requires safe StaticCell sharing, shared PMM allocation and exclusive same-address-space table mutation before `CPU_ON`. Local interrupt masking controls same-core reentrancy. Shared resources also require a cross-core ownership and synchronization proof.
 
 | Item | Origin | Milestone | Owner | State |
 |------|--------|-----------|-------|-------|
@@ -211,7 +211,7 @@ The C1 boot gate requires both StaticCell sharing and shared PMM allocation to b
 | Live EL0 and unsupported IRQ vector comments | [July review §3](#c-readiness-vectors-comment) | [C3](#milestone-c3--preemptive-scheduler-with-timer-tick) | [T-076](../../analysis/tasks/phase-b2/T-076-v1-boot-audit-and-irq-comments.md) | B.2 source comments corrected by [T-076](../../analysis/tasks/phase-b2/T-076-v1-boot-audit-and-irq-comments.md). Lower-EL IRQ delivery stays in C. |
 | Syscall frame size and latency | [July review §3](#c-readiness-svc-frame) | [C3](#milestone-c3--preemptive-scheduler-with-timer-tick) | [ADR-C3-scheduler-topology](#adr-c3-scheduler-topology) | T-070 pins the existing ABI layout. A measured change belongs to the scheduler design. |
 | Local and cross-core TLB invalidation | [July review §4](#c-readiness-tlbi-broadcast) | [C5](#milestone-c5--multi-core-tlb-shootdown) | [ADR-C5-tlb-shootdown](#adr-c5-tlb-shootdown) | Keep in C. B.2 tokens validate a local root association. |
-| Table-walk mutation exclusion | [July review §4](#c-readiness-mmu-edit-lock) | [C3](#milestone-c3--preemptive-scheduler-with-timer-tick), [C5](#milestone-c5--multi-core-tlb-shootdown) | [ADR-C5-tlb-shootdown](#adr-c5-tlb-shootdown) | Keep in C. Same-AS mutation and reuse require an explicit owner. |
+| Table-walk mutation exclusion | [July review §4](#c-readiness-mmu-edit-lock) | [C1](#milestone-c1--secondary-core-start), [C3](#milestone-c3--preemptive-scheduler-with-timer-tick), [C5](#milestone-c5--multi-core-tlb-shootdown) | [ADR-C1-secondary-core-start](#adr-c1-secondary-core-start) | C1 establishes per-address-space exclusion before enabling a secondary. C3 and C5 preserve and extend it for live mutation and reclamation. |
 | Secondary boot park and entry guard | [July review §4](#c-readiness-secondary-park) | [C1](#milestone-c1--secondary-core-start) | [ADR-C1-secondary-core-start](#adr-c1-secondary-core-start) | Keep in C. Required before increasing the live core count. |
 | GIC distributor and per-core interface setup | [July review §4](#c-readiness-gic-split) | [C1](#milestone-c1--secondary-core-start), [C4](#milestone-c4--cross-core-ipc) | [ADR-C1-secondary-core-start](#adr-c1-secondary-core-start) | Keep in C. Define one-time and per-core ordering. |
 | Timer IRQ delivery and end-to-end evidence | [July review §4](#c-readiness-timer-irq) | [C3](#milestone-c3--preemptive-scheduler-with-timer-tick), [C4](#milestone-c4--cross-core-ipc) | [ADR-C3-scheduler-topology](#adr-c3-scheduler-topology) | Keep in C. Single-core hello smoke has no timer delivery claim. |
