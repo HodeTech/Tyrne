@@ -68,6 +68,7 @@ The ADR-0040 approval follow-up in this index is explicitly an independent appro
 | 2026-12-12 | B.2 Step 3: T-040, translation root identity for flush tokens | [2026-12-12-phase-b2-step3.md](2026-12-12-phase-b2-step3.md) |
 | 2026-12-12 | B.2 Step 4: typed addresses, boot link guards and trap-frame layout | [2026-12-12-phase-b2-step4.md](2026-12-12-phase-b2-step4.md) |
 | 2026-12-12 | B.2 Step 5: T-058 capability arena rebase | [2026-12-12-phase-b2-step5.md](2026-12-12-phase-b2-step5.md) |
+| 2026-12-12 | B.2 Step 7 — copy walk, shared HAL operations and memory contracts | [2026-12-12-phase-b2-step7.md](2026-12-12-phase-b2-step7.md) |
 | 2026-12-12 | B.2 Step 6: capability resolution, syscall status and binding checks | [2026-12-12-phase-b2-step6.md](2026-12-12-phase-b2-step6.md) |
 
 ## Companion plans

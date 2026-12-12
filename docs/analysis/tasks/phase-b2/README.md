@@ -83,8 +83,8 @@ All work stays on development. The maintainer explicitly authorized combined pub
 | [T-057](T-057-typed-addresses-phys-virt.md) | Give `PhysAddr`/`VirtAddr` an audited API and use typed addresses at public boundaries | B.2-4 | In Review | T-042, T-043 |
 | [T-058](T-058-capability-table-on-arena.md) | Rebase `CapabilityTable` storage on the shared `Arena` | B.2-4 | In Review | — |
 | [T-059](T-059-capability-resolve-typed-primitive.md) | Introduce a single typed capability-resolution primitive | B.2-4 | In Review | T-058 |
-| [T-060](T-060-user-access-walk-helper-dedup.md) | Deduplicate the copy-user per-page walk | B.2-4 | In Progress | T-043, T-057 |
-| [T-061](T-061-mechanical-dedup-bundle.md) | Remove mechanical duplication (object boilerplate, bitflag types, descriptor encoders, GIC enable/disable) | B.2-4 | In Progress | T-057 |
+| [T-060](T-060-user-access-walk-helper-dedup.md) | Deduplicate the copy-user per-page walk | B.2-4 | In Review | T-043, T-057 |
+| [T-061](T-061-mechanical-dedup-bundle.md) | Remove mechanical duplication (object boilerplate, bitflag types, descriptor encoders, GIC enable/disable) | B.2-4 | In Review | T-057 |
 | [T-062](T-062-linker-and-boot-consistency-checks.md) | Add linker and boot consistency checks | B.2-4 | In Review | — |
 | [T-063](T-063-syscall-error-taxonomy-polish.md) | Polish the kernel `SyscallError` taxonomy | B.2-4 | In Review | — |
 | [T-064](T-064-tyrne-user-api-polish.md) | Polish the `tyrne-user` API (CapWord, error decode, docs) | B.2-4 (+B.2-5) | Ready | T-037, T-038 |
@@ -94,7 +94,7 @@ All work stays on development. The maintainer explicitly authorized combined pub
 | [T-068](T-068-kernel-tests-and-nits-bundle.md) | Close kernel test gaps and clean up nits | B.2-4 | Ready | — |
 | [T-069](T-069-unsafe-log-corrections.md) | Correct the unsafe audit log entries | B.2-5 | Ready | — |
 | [T-070](T-070-trap-frame-offset-assertions.md) | Pin trap-frame layouts with `offset_of!` assertions | B.2-5 | In Review | — |
-| [T-071](T-071-unsafe-contract-hardening.md) | Make unsafe preconditions enforceable (`FrameProvider::alloc_frame`, `add_user_task`) | B.2-5 | In Progress | — |
+| [T-071](T-071-unsafe-contract-hardening.md) | Make unsafe preconditions enforceable (`FrameProvider::alloc_frame`, `add_user_task`) | B.2-5 | In Review | — |
 | [T-072](T-072-doc-comment-hygiene.md) | Correct stale doc comments across kernel, HAL, and BSP | B.2-5 | Ready | T-042, T-062 |
 | [T-073](T-073-console-write-copy-path-performance-decision.md) | Decide the `console_write` copy-path performance items | B.2-6 | Draft | T-039 |
 | [T-074](T-074-phase-c-readiness-sweep.md) | Run the Phase C readiness sweep | readiness | Draft | T-033, T-034, T-047, T-054 |

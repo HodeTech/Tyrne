@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -23,13 +23,13 @@ Opened under [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md
 
 ## Acceptance criteria
 
-- [ ] An append-only revision-note rider on ADR-0009 (`## Revision notes`, precedent: the 2026-05-31 `translate` rider) records that `FrameProvider` becomes an `unsafe trait` (D1 decided) and states the contract that implementers promise, added in the same change.
-- [ ] D1 implemented: `FrameProvider` is declared `unsafe trait`, and its documentation carries a `# Safety` section listing the contract every implementer must uphold: each frame returned by `alloc_frame` is zero-initialised, page-aligned, and not owned or referenced by anything else. Ownership passes to the caller; when the caller installs the frame as an intermediate translation-table frame, it belongs to that address space until the address space is destroyed (the trait has no return path, so nothing is handed back to the provider). `Pmm` (`kernel/src/mm/pmm.rs:722`), `NullFrameProvider` (`bsp-qemu-virt/src/mmu.rs:457`) and `VecFrameProvider` (`test-hal/src/mmu.rs:52`) become `unsafe impl`, each with a doc comment and a `// SAFETY:` comment explaining how the contract is upheld ([`unsafe-policy.md`](../../../standards/unsafe-policy.md) section 4); `walk_or_alloc_table` (`bsp-qemu-virt/src/mmu.rs:622-631`) cites that contract. If `alloc_frame` additionally becomes `unsafe fn`, both trait-dispatch call sites (`bsp-qemu-virt/src/mmu.rs:623`, `test-hal/src/mmu.rs:397`) carry conforming `// SAFETY:` comments. A debug-only assertion that reads `new_table` is **not** an accepted substitute: it would read frame memory that the provider is only claimed to have initialised (test-hal's `VecFrameProvider` does not zero-fill), which is itself unsound.
-- [ ] Audit log: an Amendment on UNSAFE-2026-0025 (the consumer; its Operation, log line 536, names this allocation and its justification changes with the new contract) and on UNSAFE-2026-0026 (the producer, `Pmm`'s zero-fill); each production `unsafe impl` (`Pmm`, `NullFrameProvider`) is covered by one of these entries or by a new entry, while the test-only `VecFrameProvider` is exempt from an audit entry under the test-only exemption ([`unsafe-policy.md`](../../../standards/unsafe-policy.md) section 3) but keeps its SAFETY comment. Each Amendment uses the `**Amendment (YYYY-MM-DD, commit SHA): <short title>.**` header, is appended at the entry's end with no existing line edited (`git diff` of the log shows no removed line), carries a `Reviewed by` line, and states the second-reviewer requirement ([`unsafe-policy.md`](../../../standards/unsafe-policy.md) section 3, Review items 3-4). The UNSAFE tag cross-check from [T-069](T-069-unsafe-log-corrections.md) Approach still prints nothing.
-- [ ] Decision D2 (`add_user_task` posture for `kernel_stack_top` and `user_sp`) is recorded in the review history.
-- [ ] D2 implemented. Either (a) a null or misaligned `kernel_stack_top`, or a misaligned `user_sp`, is refused in release builds before `init_user_context` runs, leaving no partial registration, with the `# Errors` section (`:408-412`) extended and one host test per rejected input; or (b) the `# Safety` section (`:414-434`) states why only `cap_table` warranted release-mode hardening and the debug asserts stay.
-- [ ] Tests: `cargo host-test` and `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` pass; `cargo kernel-build`, `cargo kernel-clippy` and `tools/smoke.sh --int` pass with an unchanged trace.
-- [ ] The security review required for memory-management, scheduler and `unsafe` changes ([`security-review.md`](../../../standards/security-review.md)) is filed; the commit carries `Audit:` trailers for each amended tag and a `Security-Review:` trailer.
+- [x] An append-only revision-note rider on ADR-0009 (`## Revision notes`, precedent: the 2026-05-31 `translate` rider) records that `FrameProvider` becomes an `unsafe trait` (D1 decided) and states the contract that implementers promise, added in the same change.
+- [x] D1 implemented: `FrameProvider` is declared `unsafe trait`, and its documentation carries a `# Safety` section listing the contract every implementer must uphold: each frame returned by `alloc_frame` is zero-initialised, page-aligned, and not owned or referenced by anything else. Ownership passes to the caller; when the caller installs the frame as an intermediate translation-table frame, it belongs to that address space until the address space is destroyed (the trait has no return path, so nothing is handed back to the provider). `Pmm` (`kernel/src/mm/pmm.rs:722`), `NullFrameProvider` (`bsp-qemu-virt/src/mmu.rs:457`) and `VecFrameProvider` (`test-hal/src/mmu.rs:52`) become `unsafe impl`, each with a doc comment and a `// SAFETY:` comment explaining how the contract is upheld ([`unsafe-policy.md`](../../../standards/unsafe-policy.md) section 4); `walk_or_alloc_table` (`bsp-qemu-virt/src/mmu.rs:622-631`) cites that contract. If `alloc_frame` additionally becomes `unsafe fn`, both trait-dispatch call sites (`bsp-qemu-virt/src/mmu.rs:623`, `test-hal/src/mmu.rs:397`) carry conforming `// SAFETY:` comments. A debug-only assertion that reads `new_table` is **not** an accepted substitute: it would read frame memory that the provider is only claimed to have initialised (test-hal's `VecFrameProvider` does not zero-fill), which is itself unsound.
+- [x] Audit log: an Amendment on UNSAFE-2026-0025 (the consumer; its Operation, log line 536, names this allocation and its justification changes with the new contract) and on UNSAFE-2026-0026 (the producer, `Pmm`'s zero-fill); each production `unsafe impl` (`Pmm`, `NullFrameProvider`) is covered by one of these entries or by a new entry, while the test-only `VecFrameProvider` is exempt from an audit entry under the test-only exemption ([`unsafe-policy.md`](../../../standards/unsafe-policy.md) section 3) but keeps its SAFETY comment. Each Amendment uses the `**Amendment (YYYY-MM-DD, commit SHA): <short title>.**` header, is appended at the entry's end with no existing line edited (`git diff` of the log shows no removed line), carries a `Reviewed by` line, and states the second-reviewer requirement ([`unsafe-policy.md`](../../../standards/unsafe-policy.md) section 3, Review items 3-4). The UNSAFE tag cross-check from [T-069](T-069-unsafe-log-corrections.md) Approach still prints nothing.
+- [x] Decision D2 (`add_user_task` posture for `kernel_stack_top` and `user_sp`) is recorded in the review history.
+- [x] D2 implemented. Either (a) a null or misaligned `kernel_stack_top`, or a misaligned `user_sp`, is refused in release builds before `init_user_context` runs, leaving no partial registration, with the `# Errors` section (`:408-412`) extended and one host test per rejected input; or (b) the `# Safety` section (`:414-434`) states why only `cap_table` warranted release-mode hardening and the debug asserts stay.
+- [x] Tests: `cargo host-test` and `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` pass; `cargo kernel-build`, `cargo kernel-clippy` and `tools/smoke.sh --int` pass with an unchanged trace.
+- [x] The security review required for memory-management, scheduler and `unsafe` changes ([`security-review.md`](../../../standards/security-review.md)) is filed; the commit carries `Audit:` trailers for each amended tag and a `Security-Review:` trailer.
 
 ## Out of scope
 
@@ -46,15 +46,15 @@ The two decisions are independent and can land as separate commits. For D1, the 
 
 Beyond the acceptance criteria:
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo kernel-clippy` clean.
-- [ ] `cargo host-test` passes with any new tests added.
-- [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (hal, kernel and test-hal code change).
-- [ ] `tools/smoke.sh --int` PASS (BSP and kernel code change).
-- [ ] Every `](…)` target in the edited docs (`unsafe-log.md`, and `0009-mmu-trait.md`) resolves.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040` (and `Refs: ADR-0009` for the rider), `Audit: UNSAFE-2026-0025` (and `-0026`) and `Security-Review: <reviewer>` trailers.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo kernel-clippy` clean.
+- [x] `cargo host-test` passes with any new tests added.
+- [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (hal, kernel and test-hal code change).
+- [x] `tools/smoke.sh --int` PASS (BSP and kernel code change).
+- [x] Every `](…)` target in the edited docs (`unsafe-log.md`, and `0009-mmu-trait.md`) resolves.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040` (and `Refs: ADR-0009` for the rider), `Audit: UNSAFE-2026-0025` (and `-0026`) and `Security-Review: <reviewer>` trailers.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -71,3 +71,4 @@ Beyond the acceptance criteria:
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Delegated design decision | ADR-0047 accepts the unsafe trait with a safe method, unsafe PMM construction and reclamation, and release-mode stack rejection before context or queue changes. |
+| 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step7.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step7.md) | Both rounds approve through `89fdd4b`, with audit recording through `1f026c0`. ADR-0047 enforces provider and MMU obligations, real backing and safe reclaim. Stack rejection and capacity checks precede initialization. QEMU normal smoke covers the supported boot path, and host fixtures cover simulated rollback. |

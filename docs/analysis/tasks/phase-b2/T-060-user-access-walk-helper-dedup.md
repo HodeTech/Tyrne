@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-043](T-043-user-access-hardening.md), [T-057](T-057-typed-addresses-phys-virt.md)
@@ -23,13 +23,13 @@ This is the userspace-to-kernel trust boundary (a trigger in [`security-review.m
 
 ## Acceptance criteria
 
-- [ ] A private generic `walk_user_pages<M: Mmu>(mmu, task_as, user_ptr, len, require_write, per_page: impl FnMut(...)) -> Result<(), SyscallError>` owns the cursor arithmetic, the per-page translate, the flag checks and the cursor advance; `copy_from_user` and `copy_to_user` pass only a short direction-specific closure. `grep -n 'PAGE_SIZE.wrapping_sub(in_page)' kernel/src/syscall/user_access.rs` returns exactly one line (two today: `:211` and `:294`).
-- [ ] The two `unsafe` blocks stay distinct: non-test `user_access.rs` still contains exactly two `unsafe {` blocks, each with its own `// SAFETY:` comment that states its direction, range, ownership/permission, disjointness and no-interleaving invariants (the four in the current comments); no single block serves both directions.
-- [ ] Permission semantics are preserved exactly: both directions re-check `USER` and exclude `DEVICE`. The write direction also re-checks `WRITE` (via `require_write`), and a non-`USER` or non-writable leaf still returns `SyscallError::FaultAddress` before any byte moves, including everything [T-043](T-043-user-access-hardening.md) added.
-- [ ] Tests: every existing `user_access` test and the `console_write` tests in `dispatch.rs` pass with no edited assertion, including `copy_from_user_range_ending_in_top_page_does_not_spuriously_fault` (`user_access.rs:601`) and the `copy_to_user` counterpart added by T-043; `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (these tests perform real copies); `tools/smoke.sh --int` PASS (hello's `console_write` exercises the read path).
-- [ ] Intact copy and walk fixtures cover uneven page runs and reject prohibited leaf flags in both directions. The callback receives no rejected span and the public probe rejects an invalid later page before moving any bytes.
-- [ ] Audit: UNSAFE-2026-0030 is re-read against the new code. If its Location wording ("the single `unsafe` block in each of `copy_from_user` and `copy_to_user`") no longer matches, an **Amendment** is appended per [`unsafe-policy.md`](../../../standards/unsafe-policy.md) (Amendment mechanism, line 74; second reviewer required for this trust-boundary entry) following [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md); either way "re-read, accurate" or the amendment is noted in the review history. The stale `copy_nonoverlapping` heading is [T-069](T-069-unsafe-log-corrections.md)'s.
-- [ ] Security review recorded in the review history and the `Security-Review:` trailer (Trust-boundaries and Memory-safety checklists).
+- [x] A private generic `walk_user_pages<M: Mmu>(mmu, task_as, user_ptr, len, require_write, per_page: impl FnMut(...)) -> Result<(), SyscallError>` owns the cursor arithmetic, the per-page translate, the flag checks and the cursor advance; `copy_from_user` and `copy_to_user` pass only a short direction-specific closure. `grep -n 'PAGE_SIZE.wrapping_sub(in_page)' kernel/src/syscall/user_access.rs` returns exactly one line (two today: `:211` and `:294`).
+- [x] The two `unsafe` blocks stay distinct: non-test `user_access.rs` still contains exactly two `unsafe {` blocks, each with its own `// SAFETY:` comment that states its direction, range, ownership/permission, disjointness and no-interleaving invariants (the four in the current comments); no single block serves both directions.
+- [x] Permission semantics are preserved exactly: both directions re-check `USER` and exclude `DEVICE`. The write direction also re-checks `WRITE` (via `require_write`), and a non-`USER` or non-writable leaf still returns `SyscallError::FaultAddress` before any byte moves, including everything [T-043](T-043-user-access-hardening.md) added.
+- [x] Tests: every existing `user_access` test and the `console_write` tests in `dispatch.rs` pass with no edited assertion, including `copy_from_user_range_ending_in_top_page_does_not_spuriously_fault` (`user_access.rs:601`) and the `copy_to_user` counterpart added by T-043; `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (these tests perform real copies); `tools/smoke.sh --int` PASS (hello's `console_write` exercises the read path).
+- [x] Intact copy and walk fixtures cover uneven page runs and reject prohibited leaf flags in both directions. The callback receives no rejected span and the public probe rejects an invalid later page before moving any bytes.
+- [x] Audit: UNSAFE-2026-0030 is re-read against the new code. If its Location wording ("the single `unsafe` block in each of `copy_from_user` and `copy_to_user`") no longer matches, an **Amendment** is appended per [`unsafe-policy.md`](../../../standards/unsafe-policy.md) (Amendment mechanism, line 74; second reviewer required for this trust-boundary entry) following [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md); either way "re-read, accurate" or the amendment is noted in the review history. The stale `copy_nonoverlapping` heading is [T-069](T-069-unsafe-log-corrections.md)'s.
+- [x] Security review recorded in the review history and the `Security-Review:` trailer (Trust-boundaries and Memory-safety checklists).
 
 ## Out of scope
 
@@ -47,15 +47,15 @@ Extract the shared per-page loop into a private generic helper, as the item desc
 
 Beyond the acceptance criteria:
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo kernel-clippy` clean.
-- [ ] `cargo host-test` passes.
-- [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
-- [ ] `tools/smoke.sh --int` PASS (kernel code changed).
-- [ ] Audit entry UNSAFE-2026-0030 verified or amended as above; no new `unsafe` block.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`, `Audit: UNSAFE-2026-0030` (if amended) and a `Security-Review: <reviewer>` trailer.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo kernel-clippy` clean.
+- [x] `cargo host-test` passes.
+- [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
+- [x] `tools/smoke.sh --int` PASS (kernel code changed).
+- [x] Audit entry UNSAFE-2026-0030 verified or amended as above; no new `unsafe` block.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`, `Audit: UNSAFE-2026-0030` (if amended) and a `Security-Review: <reviewer>` trailer.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -68,3 +68,4 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step7.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step7.md) | Both rounds approve through `89fdd4b`. The shared walk retains the full probe and the rechecks for USER, DEVICE exclusion and WRITE. Intact callback and copy fixtures cover uneven runs and rejected leaves. The two byte moves remain separate under UNSAFE-2026-0030. |

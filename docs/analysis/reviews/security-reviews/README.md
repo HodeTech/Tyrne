@@ -65,4 +65,5 @@ A security review is a **separate pass** from the code review — it is performe
 | 2026-12-12 | B.2 Step 3: root-bound flush tokens and committed mutation recovery | Independent code and security review | [2026-12-12-phase-b2-step3.md](2026-12-12-phase-b2-step3.md) |
 | 2026-12-12 | B.2 Step 4: address and trap-frame contracts | Independent code and security review | [2026-12-12-phase-b2-step4.md](2026-12-12-phase-b2-step4.md) |
 | 2026-12-12 | B.2 Step 5: capability slot identity and derivation tree | Independent code and security review | [2026-12-12-phase-b2-step5.md](2026-12-12-phase-b2-step5.md) |
+| 2026-12-12 | B.2 Step 7 — memory ownership, user copy, scheduler and GIC | Independent code and security review | [2026-12-12-phase-b2-step7.md](2026-12-12-phase-b2-step7.md) |
 | 2026-12-12 | B.2 Step 6: caller isolation and ABI error ordering | Independent code and security review | [2026-12-12-phase-b2-step6.md](2026-12-12-phase-b2-step6.md) |
