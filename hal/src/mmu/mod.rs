@@ -298,7 +298,9 @@ impl PhysFrame {
 /// ADR.
 ///
 /// Its bitwise operations are shared with the kernel rights type through
-/// a local macro. See [ADR-0009 revision notes][adr-0009-rev].
+/// a local macro. See [ADR-0009 revision notes][mmu-flags-decision].
+///
+/// [mmu-flags-decision]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0009-mmu-trait.md#revision-notes
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct MappingFlags(u32);
 
@@ -384,7 +386,9 @@ pub enum MmuError {
 /// `None` transfers no ownership. See [ADR-0047][adr-0047].
 ///
 /// [adr-0047]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0047-frame-provider-ownership-contract.md
-// Audit: UNSAFE-2026-0025.
+// SAFETY: the implementation guarantees ownership and initialization for
+// every returned frame. Arithmetic checks or inspecting a numeric frame
+// cannot prove the validity of its backing. Audit: UNSAFE-2026-0025.
 pub unsafe trait FrameProvider {
     /// Allocate a zero-initialized [`PhysFrame`].
     ///
@@ -396,7 +400,7 @@ pub unsafe trait FrameProvider {
 /// Pending local TLB invalidation returned by [`Mmu::map`] and [`Mmu::unmap`].
 ///
 /// The token carries the changed VA and the root frame of the live target
-/// address space. Use [`Self::flush`] with the minting MMU and that target
+/// address space, or requires full local invalidation. Use [`Self::flush`] with the minting MMU and that target
 /// before releasing or reusing its root. Root equality identifies a live
 /// translation context within one MMU instance. The check relies on the caller
 /// keeping that instance and context alive.
@@ -413,15 +417,29 @@ pub unsafe trait FrameProvider {
 #[derive(Debug, Eq, PartialEq)]
 pub struct MapperFlush {
     va: VirtAddr,
-    root: PhysFrame,
+    root: PhysAddr,
 }
 
 impl MapperFlush {
+    // An aligned PhysFrame, including physical zero, cannot match this.
+    const UNBOUND_ROOT: PhysAddr = PhysAddr(1);
+
     /// Mint a token after a successful mapping change at `va` in `root`.
     ///
     /// Public so BSP implementations in other crates can mint tokens.
     pub const fn new(va: VirtAddr, root: PhysFrame) -> Self {
-        Self { va, root }
+        Self {
+            va,
+            root: root.addr(),
+        }
+    }
+
+    /// Mint a token that must be discharged by a full local invalidation.
+    pub const fn requiring_full_invalidation(va: VirtAddr) -> Self {
+        Self {
+            va,
+            root: Self::UNBOUND_ROOT,
+        }
     }
 
     /// Return the virtual address this token covers.
@@ -434,11 +452,11 @@ impl MapperFlush {
     ///
     /// # Errors
     ///
-    /// If the root differs, return the pending token without invalidating
-    /// anything. The caller can retry with the original target or cover the
-    /// mutation with a full invalidation.
+    /// If the root differs or the token requires full invalidation, return
+    /// it without issuing an invalidation. A root-bound token can be retried
+    /// with the original target.
     pub fn flush<M: Mmu + ?Sized>(self, mmu: &M, target: &M::AddressSpace) -> Result<(), Self> {
-        if self.root != mmu.address_space_root(target) {
+        if self.root != mmu.address_space_root(target).addr() {
             return Err(self);
         }
         mmu.invalidate_tlb_address(self.va);
@@ -480,10 +498,29 @@ impl MapperFlush {
 /// [ADR-0009 §Revision notes][adr-0009-rev] for the additive-extension
 /// record.
 ///
+/// # Safety
+///
+/// Implementations must preserve the identity of each live root and faithfully
+/// report a leaf's frame and flags. A successful map installs the given leaf
+/// and a failed map leaves the old leaf and caller's ownership intact.
+/// Unmap success removes the matching leaf and returns its actual frame.
+/// Each returned token identifies the changed VA and the live target root,
+/// or requires a full local invalidation. Invalidation must complete for the
+/// documented local scope before return.
+///
+/// Numeric frame values describe mappings. Callers that dereference a frame
+/// separately prove the backing and access are valid. Host fakes may model
+/// identities, leaf changes and invalidation without accessing backing memory
+/// or hardware. See [ADR-0047][adr-0047].
+///
+/// [adr-0047]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0047-frame-provider-ownership-contract.md
 /// [ADR-0009]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0009-mmu-trait.md
 /// [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
 /// [adr-0009-rev]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0009-mmu-trait.md#revision-notes
-pub trait Mmu: Send + Sync {
+// SAFETY: generic consumers rely on the implementer's leaf and invalidation
+// guarantees when reclaiming physical pages. Neither root comparison nor
+// alignment checks can establish those effects. Audit: UNSAFE-2026-0025.
+pub unsafe trait Mmu: Send + Sync {
     /// Per-BSP address-space structure.
     type AddressSpace: Send;
 
@@ -493,7 +530,9 @@ pub trait Mmu: Send + Sync {
     ///
     /// `root` must be a [`PAGE_SIZE`]-sized physical frame that is
     /// exclusively owned by the caller for the lifetime of the resulting
-    /// address space, and zero-initialized.
+    /// address space, and zero-initialized. For a software implementation
+    /// that explicitly supports opaque roots and never accesses them as
+    /// memory, the caller may use a distinct synthetic root identity.
     unsafe fn create_address_space(&self, root: PhysFrame) -> Self::AddressSpace;
 
     /// Return the root translation-table frame of the given address space.

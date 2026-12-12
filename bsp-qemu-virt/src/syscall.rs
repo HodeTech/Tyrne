@@ -133,7 +133,7 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 /// task's own capability table (a BSP static recorded by `add_user_task` via the
 /// [ADR-0021] raw-pointer bridge), lexically contained to this one `dispatch`
 /// call and never crossing a switch; with no current task, missing task window,
-/// or stale / absent task address-space handle, it is the empty `FAILCLOSED_TABLE`
+/// capability table, or stale / absent task address-space handle, it is the empty `FAILCLOSED_TABLE`
 /// (every lookup → `InvalidHandle`) and `task_as` the never-dereferenced
 /// bootstrap-AS placeholder behind an empty window, so an incomplete running-task
 /// context names no capability and copies no byte (UNSAFE-2026-0014 Amendment).
@@ -171,8 +171,11 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
     // in both ordinary and benchmark boot. Single-core plus masked interrupts
     // prevent aliasing. The references drop after `dispatch` and never cross
     // a switch. The `&mut *table_ptr` is the gate-#3 cap-table dereference
-    // (M4 — UNSAFE-2026-0014 Amendment; see this fn's `# Safety`). Audit:
-    // UNSAFE-2026-0010 + UNSAFE-2026-0014 + UNSAFE-2026-0029.
+    // (M4 — UNSAFE-2026-0014 Amendment; see this fn's `# Safety`). The
+    // running task's live user leaves were installed over dedicated PMM
+    // allocations, disjoint from kernel buffers. Fixed mappings and masked
+    // interrupts keep this proof valid through dispatch. Audit:
+    // UNSAFE-2026-0010 + UNSAFE-2026-0014 + UNSAFE-2026-0029 + UNSAFE-2026-0030.
     let effect = unsafe {
         let sched = (*crate::SCHED.0.get()).assume_init_ref();
         let current_table = sched.current_user_table();

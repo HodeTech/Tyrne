@@ -159,7 +159,13 @@ impl QemuVirtMmu {
     }
 }
 
-impl Mmu for QemuVirtMmu {
+/// Uses the live root and its hardware-format leaves to identify mappings.
+// SAFETY: map commits the leaf last, unmap returns the frame read from the
+// removed leaf, and translate decodes only the actual present leaf. Tokens
+// retain the live root and VA. Local TLBI completes with DSB and ISB. An
+// alignment check cannot verify any of those effects.
+// Audit: UNSAFE-2026-0025 + UNSAFE-2026-0024.
+unsafe impl Mmu for QemuVirtMmu {
     type AddressSpace = QemuVirtAddressSpace;
 
     /// # Safety

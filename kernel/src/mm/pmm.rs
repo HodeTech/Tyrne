@@ -533,11 +533,15 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
     ///
     /// For a frame accepted by the checks above, the caller must own
     /// this PMM's outstanding allocation and end all use before freeing
-    /// it. Remove translations, complete required TLB invalidation and
-    /// release any other access or borrow before calling. No stale
+    /// it. Remove mappings granting access to the previous allocation,
+    /// complete required TLB invalidation and end any other accesses or
+    /// borrows. The permanent direct map stays installed for PMM access.
+    /// No stale
     /// frame identity may be used to free a later allocation.
     ///
     /// Audit: UNSAFE-2026-0026.
+    // SAFETY: callers discharge the former allocation and all its uses.
+    // Bitmap and range checks can establish neither. Audit: UNSAFE-2026-0026.
     pub unsafe fn free_frame(&mut self, frame: PhysFrame) -> Result<(), PmmError> {
         let pa = frame.addr();
         if !pa.0.is_multiple_of(PAGE_SIZE) {
@@ -851,12 +855,12 @@ mod tests {
     fn new_marks_reserved_ranges_and_initialises_counters() {
         let (_backing, ptr) = aligned_backing(16);
         let base = ptr as usize;
-        // Extent: 16 frames at 0x4000_0000..0x4001_0000 (64 KiB).
+        // Extent: 16 frames (64 KiB) in the host backing.
         let extent = PhysFrameRange::new(PhysAddr(base), PhysAddr(base + 0x10000));
         let reserved = [
-            // Frame 0 (kernel-image stand-in): 0x4000_0000..0x4000_1000.
+            // Frame 0 stands in for the kernel image.
             PhysFrameRange::new(PhysAddr(base), PhysAddr(base + 0x1000)),
-            // Frame 8 (boot-stack stand-in): 0x4000_8000..0x4000_9000.
+            // Frame 8 stands in for the boot stack.
             PhysFrameRange::new(PhysAddr(base + 0x8000), PhysAddr(base + 0x9000)),
         ];
 

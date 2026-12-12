@@ -79,8 +79,19 @@ pub struct SyscallCaller<'a, Space> {
 
 impl<'a, Space> SyscallCaller<'a, Space> {
     /// Bind the complete context of a running task.
+    ///
+    /// # Safety
+    ///
+    /// The table, window and live address space must belong to this task.
+    /// Within the window, every readable ordinary USER leaf must have
+    /// initialized direct-mapped backing disjoint from the kernel's live
+    /// buffers. Mappings and backing must stay stable and free of competing
+    /// writes through dispatch. See [`copy_from_user`].
     #[must_use]
-    pub const fn bound(
+    // SAFETY: binding selects the task's actual trusted mappings. Neither
+    // possession of the address-space value nor bounds checking proves
+    // physical backing or its lifetime. Audit: UNSAFE-2026-0030.
+    pub const unsafe fn bound(
         table: &'a mut CapabilityTable,
         window: UserAccessWindow,
         space: &'a Space,
@@ -297,13 +308,20 @@ fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) ->
         let Some(chunk_ptr) = ptr.checked_add(offset) else {
             return SyscallReturn::error(SyscallError::FaultAddress);
         };
-        if let Err(e) = copy_from_user(
-            ctx.mmu,
-            ctx.caller.space,
-            &ctx.caller.window,
-            chunk_ptr,
-            &mut buf[..chunk],
-        ) {
+        // SAFETY: a bound caller guarantees live ordinary USER backing
+        // disjoint from the kernel stack buffer throughout dispatch.
+        // The fallback's empty window never admits a nonempty run. Pointer
+        // and page permissions are still checked by copy_from_user.
+        // Audit: UNSAFE-2026-0030.
+        if let Err(e) = unsafe {
+            copy_from_user(
+                ctx.mmu,
+                ctx.caller.space,
+                &ctx.caller.window,
+                chunk_ptr,
+                &mut buf[..chunk],
+            )
+        } {
             return SyscallReturn::error(e);
         }
         ctx.console.write_bytes(&buf[..chunk]);
@@ -385,6 +403,17 @@ mod tests {
 
     // ── fixtures ─────────────────────────────────────────────────────────────
 
+    fn bind_test_caller<'a>(
+        table: &'a mut CapabilityTable,
+        window: UserAccessWindow,
+        task_as: &'a FakeAddressSpace,
+    ) -> SyscallCaller<'a, FakeAddressSpace> {
+        // SAFETY: the test pairs the table with its own fake address
+        // space. Admitted leaves refer to live FakeUserMem pages, separate
+        // from the kernel buffer and stable until dispatch returns.
+        unsafe { SyscallCaller::bound(table, window, task_as) }
+    }
+
     /// Mint a debug-console capability with `CONSOLE_WRITE` in a fresh table,
     /// returning `(table, handle)`.
     fn table_with_console_cap() -> (CapabilityTable, CapHandle) {
@@ -436,7 +465,7 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::bound(table, window, task_as),
+            caller: bind_test_caller(table, window, task_as),
             console,
             mmu,
         };
@@ -458,7 +487,7 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
+            caller: bind_test_caller(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
             mmu: &mmu,
         };
@@ -488,7 +517,7 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
+            caller: bind_test_caller(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
             mmu: &mmu,
         };
@@ -517,7 +546,7 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
+            caller: bind_test_caller(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
             mmu: &mmu,
         };
@@ -537,7 +566,7 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
+            caller: bind_test_caller(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
             mmu: &mmu,
         };
@@ -569,7 +598,7 @@ mod tests {
                 (mask & 4 != 0).then_some(&task_as),
             );
             let caller = match selected {
-                Some((table, window, space)) => SyscallCaller::bound(table, window, space),
+                Some((table, window, space)) => bind_test_caller(table, window, space),
                 None => SyscallCaller::fail_closed(&mut fallback, &bootstrap),
             };
             let table_actual = core::ptr::from_ref(&*caller.table);
@@ -660,7 +689,7 @@ mod tests {
         let console = FakeConsole::new();
         let (mmu, task_as) = empty_mmu_as();
         let caller = match select_task_bindings(Some(&mut task_table), None, Some(&task_as)) {
-            Some((table, window, space)) => SyscallCaller::bound(table, window, space),
+            Some((table, window, space)) => bind_test_caller(table, window, space),
             None => SyscallCaller::fail_closed(&mut fallback, &task_as),
         };
         let mut ctx = SyscallContext {
@@ -736,7 +765,7 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
+            caller: bind_test_caller(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
             mmu: &mmu,
         };
@@ -772,7 +801,7 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
+            caller: bind_test_caller(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
             mmu: &mmu,
         };
@@ -810,7 +839,7 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
+            caller: bind_test_caller(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
             mmu: &mmu,
         };
@@ -878,7 +907,7 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
+            caller: bind_test_caller(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
             mmu: &mmu,
         };
@@ -939,7 +968,7 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
+            caller: bind_test_caller(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
             mmu: &mmu,
         };
@@ -977,7 +1006,7 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
+            caller: bind_test_caller(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
             mmu: &mmu,
         };

@@ -605,44 +605,11 @@ pub fn cap_create_address_space<M: Mmu>(
     // frame is no longer at risk of leaking.
     let root = pmm.alloc_frame().ok_or(AddressSpaceError::OutOfFrames)?;
 
-    // Step 4: materialise the BSP-specific inner value.
-    //
-    // SAFETY:
-    // **Why unsafe is needed.** [`Mmu::create_address_space`] is
-    // declared `unsafe fn` at the HAL trait surface per [ADR-0009] —
-    // the trait method's contract requires the caller to guarantee
-    // `root` is page-aligned, zero-filled, and exclusively owned at
-    // the call site. The unsafety lives at the trait declaration;
-    // for the [`bsp-qemu-virt::mmu::QemuVirtMmu`] impl the body is
-    // a trivial struct wrap (`QemuVirtAddressSpace { root }`) with
-    // no MMIO, no system-register write, no memory write — so the
-    // call site does not extend any existing audit-log entry's
-    // operation field. Future BSP impls that perform real work in
-    // their `create_address_space` body (e.g., pre-populating
-    // kernel-half mappings) would introduce their own audit entry
-    // covering that work.
-    //
-    // **Invariants upheld.** (1) Page-alignment: the [`PhysFrame`]
-    // type encodes alignment statically; `pmm.alloc_frame()` returns
-    // `Option<PhysFrame>` where the `Some` case is page-aligned by
-    // construction. (2) Zero-fill: PMM's `alloc_frame` zero-fills
-    // the returned frame per [UNSAFE-2026-0026]'s contract; the
-    // 4 KiB region is all zeros when this wrapper observes it.
-    // (3) Exclusive ownership: the `PhysFrame` value is owned by
-    // this stack frame at the call site; no other code path has
-    // (or will have) a reference to it until `arena.allocate`
-    // moves it into the arena slot at step 6.
-    //
-    // **Why safer alternatives were rejected.** The unsafe is on
-    // [`Mmu::create_address_space`]'s trait declaration; the wrapper
-    // cannot replace it with a safe alternative without changing the
-    // HAL trait (rejected per ADR-0028 §Decision outcome's HAL
-    // stability driver). The trait-level unsafe is the project's
-    // way of forcing every caller (not just BSPs with side-effecting
-    // bodies) through an audit-disciplined site.
-    //
-    // [ADR-0009]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0009-mmu-trait.md
-    // [UNSAFE-2026-0026]: https://github.com/HodeTech/Tyrne/blob/main/docs/audits/unsafe-log.md
+    // SAFETY: FrameProvider transferred an initialized, page-aligned root
+    // with exclusive backing for this address space's lifetime. No reference
+    // to its memory was made before ownership passed to the arena. Numeric
+    // alignment alone would not justify constructing a live hardware root.
+    // Audit: UNSAFE-2026-0025 + UNSAFE-2026-0026.
     let inner = unsafe { mmu.create_address_space(root) };
 
     // Step 6: arena slot. Preflight at step 3 guarantees `arena`
@@ -1237,9 +1204,9 @@ mod tests {
     }
 
     #[test]
-    fn cap_map_and_unmap_preserve_committed_results_when_flush_root_differs() {
+    fn cap_map_and_unmap_preserve_committed_results_when_full_invalidation_is_required() {
         let (table, cap, handle, mmu, mut arena) = bootstrap_setup();
-        let mmu = mmu.with_flush_token_root(frame(0x5000_0000));
+        let mmu = mmu.with_full_invalidation();
         let mut frames = VecFrameProvider::default();
         let va = VirtAddr(0x0001_0000);
         let pa = frame(0x7000_0000);

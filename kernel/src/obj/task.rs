@@ -81,7 +81,7 @@ create: create_task,
 /// v1 does not itself walk capability tables to enforce reachability;
 /// callers that hold references to live tables should check via
 /// [`CapabilityTable::references_object`][crate::cap::CapabilityTable::references_object]
-/// first and pass [`ObjError::StillReachable`] back to their own caller
+/// first and pass [`ObjError::StillReachable`][super::ObjError::StillReachable] back to their own caller
 /// if any table still names this handle. A successor ADR will bundle
 /// the check into this function once the kernel owns a registry of
 /// tables.

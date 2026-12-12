@@ -27,7 +27,8 @@ impl VecFrameProvider {
 /// A successful allocation moves a distinct backed page out of the provider.
 // SAFETY: default supplies nothing. ZeroedFrameBacking::provider supplies
 // distinct initialized pages under its exclusivity and lifetime contract.
-// Moving frames out with pop prevents their reissuance.
+// Moving frames out with pop prevents their reissuance. Numeric addresses
+// alone cannot prove the backing. Audit: UNSAFE-2026-0025.
 unsafe impl FrameProvider for VecFrameProvider {
     fn alloc_frame(&mut self) -> Option<PhysFrame> {
         self.available.pop()
@@ -57,8 +58,12 @@ impl<const N: usize> ZeroedFrameBacking<N> {
     ///
     /// Keep this storage alive and at a stable address while the provider or
     /// any issued allocation is live, including installed fake tables. Do
-    /// not access, reborrow or issue any of these pages during that time.
+    /// not access or reborrow the storage through this backing object, or
+    /// issue any of these pages again, during that time.
     #[must_use]
+    // SAFETY: callers keep the pages exclusive and stable until all issued
+    // frames are retired. A borrow of the provider cannot express that
+    // lifetime for a copied frame address. Audit: UNSAFE-2026-0025.
     pub unsafe fn provider(&mut self) -> VecFrameProvider {
         const { assert!(PAGE_SIZE == 4096) };
         self.0.fill([0; PAGE_SIZE]);
@@ -142,7 +147,7 @@ impl FakeAddressSpace {
 /// [bsp]: https://github.com/HodeTech/Tyrne/blob/main/bsp-qemu-virt/src/mmu.rs
 pub struct FakeMmu {
     state: Mutex<FakeMmuState>,
-    flush_token_root: Option<PhysFrame>,
+    require_full_invalidation: bool,
 }
 
 struct FakeMmuState {
@@ -161,17 +166,23 @@ impl FakeMmu {
                 tlb_address_invalidations: Vec::new(),
                 tlb_all_count: 0,
             }),
-            flush_token_root: None,
+            require_full_invalidation: false,
         }
     }
 
-    /// Record `root` in tokens from successful mapping changes.
-    ///
-    /// Used to exercise recovery when a fake HAL reports the wrong root.
+    /// Issue full-invalidation tokens after a successful mapping change.
     #[must_use]
-    pub const fn with_flush_token_root(mut self, root: PhysFrame) -> Self {
-        self.flush_token_root = Some(root);
+    pub const fn with_full_invalidation(mut self) -> Self {
+        self.require_full_invalidation = true;
         self
+    }
+
+    fn flush_token(&self, va: VirtAddr, root: PhysFrame) -> MapperFlush {
+        if self.require_full_invalidation {
+            MapperFlush::requiring_full_invalidation(va)
+        } else {
+            MapperFlush::new(va, root)
+        }
     }
 
     /// Return the root frame of the currently activated address space, if
@@ -228,26 +239,24 @@ fn validate_map_input(va: VirtAddr, flags: MappingFlags) -> Result<(), MmuError>
     Ok(())
 }
 
-impl Mmu for FakeMmu {
+/// Reports the mapping stored in its host-side leaf table.
+// SAFETY: The fake uses stable roots and stores the exact supplied identities
+// and permissions. It returns errors before a leaf change and returns
+// the removed entry on unmap. Tokens and local invalidations model the
+// hardware effects in memory. Identities may be opaque in simulation.
+// Audit: UNSAFE-2026-0025.
+unsafe impl Mmu for FakeMmu {
     type AddressSpace = FakeAddressSpace;
 
     /// # Safety
     ///
-    /// Inherits the [`Mmu::create_address_space`] trait-declaration
-    /// contract (`root` page-aligned, exclusively owned, zero-filled).
-    /// `FakeMmu` upholds it *vacuously*: the body never dereferences
-    /// `root`'s physical memory — it stores the `PhysFrame` value (an
-    /// aligned address) into a host-side `HashMap`-backed
-    /// [`FakeAddressSpace`]. The zero-fill and exclusive-ownership
-    /// pre-conditions therefore cannot be observed; alignment is enforced
-    /// upstream by [`PhysFrame::from_aligned`].
+    /// The aligned root may be an opaque test identity under the
+    /// [`Mmu::create_address_space`] contract. Use a distinct root identity
+    /// for each live simulated address space.
+    // SAFETY: the fake stores the root and never uses it as backing.
+    // It implements the same API as the hardware walker, whose constructor
+    // requires live table backing. Audit: UNSAFE-2026-0025.
     unsafe fn create_address_space(&self, root: PhysFrame) -> FakeAddressSpace {
-        // SAFETY: no unsafe operation in this body — `root` is stored, not
-        // dereferenced. Per unsafe-policy §4, this alloc-free trait-impl
-        // `unsafe fn` inherits the trait declaration's `# Safety` contract;
-        // it is a host-only test double and warrants no audit-log entry
-        // (test-harness `unsafe` is exempt from individual log entries when
-        // confined to test doubles — see unsafe-policy §3 / X3-003).
         FakeAddressSpace::new(root)
     }
 
@@ -278,8 +287,7 @@ impl Mmu for FakeMmu {
             return Err(MmuError::AlreadyMapped);
         }
         as_.mappings.insert(va, (pa, flags));
-        let root = self.flush_token_root.unwrap_or(as_.root);
-        Ok(MapperFlush::new(va, root))
+        Ok(self.flush_token(va, as_.root))
     }
 
     fn unmap(
@@ -292,10 +300,10 @@ impl Mmu for FakeMmu {
         if !va.0.is_multiple_of(PAGE_SIZE) {
             return Err(MmuError::MisalignedAddress);
         }
-        let root = self.flush_token_root.unwrap_or(as_.root);
+        let token = self.flush_token(va, as_.root);
         as_.mappings
             .remove(&va)
-            .map(|(pa, _)| (MapperFlush::new(va, root), pa))
+            .map(|(pa, _)| (token, pa))
             .ok_or(MmuError::NotMapped)
     }
 
@@ -392,7 +400,13 @@ impl Default for OutOfFramesMmu {
     }
 }
 
-impl Mmu for OutOfFramesMmu {
+/// Preserves leaf identity and reports exhaustion before committing a leaf.
+// SAFETY: The exhaustion branch returns before delegating a leaf change. All
+// successful changes, queries and local invalidations use the faithful
+// FakeMmu model. Intermediate-frame accounting transfers only real
+// provider allocations.
+// Audit: UNSAFE-2026-0025.
+unsafe impl Mmu for OutOfFramesMmu {
     type AddressSpace = FakeAddressSpace;
 
     /// # Safety
@@ -548,7 +562,12 @@ impl Default for BlockMappedMmu {
     }
 }
 
-impl Mmu for BlockMappedMmu {
+/// Models an occupied block while forwarding page operations.
+// SAFETY: A blocked leaf returns the method-specific error without mutating
+// the fake leaf table. Non-blocked changes, translation and invalidation
+// use the same FakeMmu identities and semantics.
+// Audit: UNSAFE-2026-0025.
+unsafe impl Mmu for BlockMappedMmu {
     type AddressSpace = FakeAddressSpace;
 
     /// # Safety
@@ -985,6 +1004,28 @@ mod tests {
 
         pending.flush(&mmu, &target).unwrap();
         assert_eq!(mmu.tlb_address_invalidations(), vec![va]);
+    }
+
+    #[test]
+    fn mapper_flush_requiring_full_invalidation_never_matches_a_root() {
+        let mmu = FakeMmu::new();
+        let zero = FakeAddressSpace::new(frame(0));
+        let other = FakeAddressSpace::new(frame(0x1000));
+        let va = VirtAddr(0x4000);
+        let token = MapperFlush::requiring_full_invalidation(va);
+
+        let token = token
+            .flush(&mmu, &zero)
+            .expect_err("full invalidation required");
+        let token = token
+            .flush(&mmu, &other)
+            .expect_err("full invalidation required");
+        assert_eq!(token.virt_addr(), va);
+        assert!(mmu.tlb_address_invalidations().is_empty());
+        assert_eq!(mmu.tlb_all_count(), 0);
+        token.ignore();
+        mmu.invalidate_tlb_all();
+        assert_eq!(mmu.tlb_all_count(), 1);
     }
 
     #[test]

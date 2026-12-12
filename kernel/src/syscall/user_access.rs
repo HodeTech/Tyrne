@@ -228,7 +228,19 @@ fn walk_user_pages<M: Mmu>(
 ///
 /// [`SyscallError::FaultAddress`] if the range is out of the window, wraps, or
 /// any spanned page fails to translate to a non-device `USER` leaf.
-pub fn copy_from_user<M: Mmu>(
+///
+/// # Safety
+///
+/// The address space and its ordinary USER pages in the range must
+/// remain stable throughout the copy. Any page the runtime checks admit
+/// must have initialized, readable backing via the kernel direct map
+/// (host identity in tests), disjoint from `dst` and free of competing
+/// writers. Translation checks permissions but does not establish those
+/// memory properties.
+// SAFETY: the caller guarantees live, disjoint backing and lack of
+// competing writes across both passes. Safe slice construction would
+// require the same proof. Audit: UNSAFE-2026-0030.
+pub unsafe fn copy_from_user<M: Mmu>(
     mmu: &M,
     task_as: &M::AddressSpace,
     window: &UserAccessWindow,
@@ -298,8 +310,18 @@ pub fn copy_from_user<M: Mmu>(
 /// [`SyscallError::FaultAddress`] if the range is out of the window, wraps, or
 /// any spanned page fails to translate to a writable non-device `USER` leaf.
 ///
-/// [adr-0030]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0030-syscall-abi.md
-pub fn copy_to_user<M: Mmu>(
+/// # Safety
+///
+/// The address space and its writable ordinary USER pages in the range
+/// must stay stable for the copy. Any page the checks admit must have
+/// writable backing via the kernel direct map (host identity in tests),
+/// disjoint from `src` and free of competing accesses and live borrows.
+///
+////// [adr-0030]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0030-syscall-abi.md
+// SAFETY: the caller guarantees stable, exclusive backing disjoint from
+// src. The page flags and integer addresses cannot prove those facts.
+// Audit: UNSAFE-2026-0030.
+pub unsafe fn copy_to_user<M: Mmu>(
     mmu: &M,
     task_as: &M::AddressSpace,
     window: &UserAccessWindow,
@@ -350,9 +372,7 @@ pub fn copy_to_user<M: Mmu>(
     reason = "tests may use pragmas forbidden in production kernel code"
 )]
 mod tests {
-    use super::{
-        copy_from_user, copy_to_user, probe_user_pages, walk_user_pages, UserAccessWindow,
-    };
+    use super::{probe_user_pages, walk_user_pages, UserAccessWindow};
     use crate::syscall::error::SyscallError;
     use tyrne_hal::{MappingFlags, Mmu, PhysAddr, PhysFrame, VirtAddr, PAGE_SIZE};
     use tyrne_test_hal::{BlockMappedMmu, FakeUserMem};
@@ -364,6 +384,33 @@ mod tests {
     // allocates page-aligned host pages, maps a synthetic user VA range onto
     // them in a `FakeMmu` AS with the given per-page flags, and exposes
     // provenance so the int-to-pointer rebase recovers it under Miri.
+
+    // These test calls target owned FakeUserMem pages or VAs the checked
+    // path rejects before access. The host fixtures keep their allocations
+    // alive and separate from the test buffers, with no concurrent access.
+    fn copy_from_user<M: Mmu>(
+        mmu: &M,
+        space: &M::AddressSpace,
+        window: &UserAccessWindow,
+        user_ptr: VirtAddr,
+        dst: &mut [u8],
+    ) -> Result<(), SyscallError> {
+        // SAFETY: the admitted test pages have readable backing and no alias
+        // with dst. The fake maps and backing are fixed throughout the copy.
+        unsafe { super::copy_from_user(mmu, space, window, user_ptr, dst) }
+    }
+
+    fn copy_to_user<M: Mmu>(
+        mmu: &M,
+        space: &M::AddressSpace,
+        window: &UserAccessWindow,
+        user_ptr: VirtAddr,
+        src: &[u8],
+    ) -> Result<(), SyscallError> {
+        // SAFETY: the admitted test pages have exclusive writable backing
+        // disjoint from src, with no competing readers, writers or borrows.
+        unsafe { super::copy_to_user(mmu, space, window, user_ptr, src) }
+    }
 
     /// The whole-region window for `mem` (the cheap range first-gate).
     fn whole_window(mem: &FakeUserMem) -> UserAccessWindow {
