@@ -54,15 +54,15 @@ fn measure<T>(cpu: &QemuVirtCpu, mut operation: impl FnMut() -> T) -> u64 {
 // proof from the trusted startup workload. Audit: UNSAFE-2026-0030.
 #[inline(never)]
 unsafe fn measured_copy(
-    mmu: &QemuVirtMmu,
-    space: &QemuVirtAddressSpace,
+    mmu: QemuVirtMmu,
+    space: QemuVirtAddressSpace,
     window: &UserAccessWindow,
     start: VirtAddr,
     buffer: &mut [u8],
 ) -> Result<(), SyscallError> {
     // SAFETY: all pointer and backing requirements are carried by this
     // wrapper's caller. The full checks still execute. Audit: UNSAFE-2026-0030.
-    let result = unsafe { copy_from_user(mmu, space, window, start, buffer) };
+    let result = unsafe { copy_from_user(&mmu, &space, window, start, buffer) };
     let _ = black_box(buffer);
     result
 }
@@ -135,7 +135,7 @@ pub(super) unsafe fn run(
             // pages. The boot stack buffer is outside PMM's allocation
             // pool, and the run starts before tasks can mutate the mapping.
             // Numeric bounds alone cannot prove this. Audit: UNSAFE-2026-0030.
-            unsafe { measured_copy(mmu, space, &window, start, &mut buffer[..len]) }
+            unsafe { measured_copy(*mmu, *space, &window, start, &mut buffer[..len]) }
         };
         copy().expect("perf user copy: valid input must copy successfully");
         let copy_ns = measure(cpu, copy);
