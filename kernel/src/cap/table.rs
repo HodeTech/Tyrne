@@ -4,11 +4,13 @@
 //! Shape and rationale: [ADR-0014][adr-0014]. This module implements the
 //! data structure and the four public operations — `cap_copy`,
 //! `cap_derive`, `cap_revoke`, `cap_drop` — plus `insert_root` for
-//! bootstrapping. No `unsafe`, no heap.
+//! bootstrapping. Shared [`Arena`] storage owns slot reuse and generation
+//! checks. The table owns derivation links and authority checks.
 //!
 //! [adr-0014]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0014-capability-representation.md
 
 use super::{CapError, CapObject, CapRights, Capability};
+use crate::obj::arena::{Arena, SlotId};
 
 /// Maximum number of capabilities in a single table.
 ///
@@ -67,11 +69,9 @@ impl CapHandle {
     /// This is the **ABI-decode constructor**: the syscall layer
     /// ([`crate::syscall`], [T-021][t021]) unpacks a userspace-supplied
     /// register word into its components and rebuilds the `CapHandle` here.
-    /// The reconstructed handle is **not trusted** — every `CapHandle` is
-    /// validated against the live slot's generation by
-    /// [`CapabilityTable::lookup`] before any use, so a forged, stale, or
-    /// out-of-range `(index, generation)` simply fails lookup with
-    /// [`CapError::InvalidHandle`]; it can never alias a live capability.
+    /// Lookup verifies that the index and generation identify a live
+    /// slot in the caller's table. A stale handle, empty slot or
+    /// out-of-range index returns [`CapError::InvalidHandle`].
     /// Mirrors [`CapRights::from_raw`][crate::cap::CapRights::from_raw]'s
     /// "land the ABI-boundary constructor with its first consumer"
     /// discipline (Forward-API note C1-007).
@@ -81,14 +81,14 @@ impl CapHandle {
     pub const fn from_raw(index: u16, generation: u32) -> Self {
         Self { index, generation }
     }
-}
 
-/// A slot in the [`CapabilityTable`]. Either holds a populated
-/// [`SlotEntry`] or participates in the free list.
-struct Slot {
-    entry: Option<SlotEntry>,
-    generation: Generation,
-    next_free: Option<Index>,
+    fn slot_id(self) -> SlotId {
+        SlotId::from_parts(self.index, self.generation)
+    }
+
+    fn from_slot_id(id: SlotId) -> Self {
+        Self::from_raw(id.index(), id.generation())
+    }
 }
 
 /// Populated slot contents.
@@ -106,8 +106,7 @@ struct SlotEntry {
 /// table holds every capability the owning task can reach; the
 /// derivation tree is embedded inside it via slot indices.
 pub struct CapabilityTable {
-    slots: [Slot; CAP_TABLE_CAPACITY],
-    free_head: Option<Index>,
+    entries: Arena<SlotEntry, CAP_TABLE_CAPACITY>,
 }
 
 impl Default for CapabilityTable {
@@ -120,38 +119,8 @@ impl CapabilityTable {
     /// Construct an empty table with every slot in the free list.
     #[must_use]
     pub fn new() -> Self {
-        // Build the slot array with each slot's `next_free` pointing at
-        // the subsequent index, so the free list covers all slots at
-        // construction time.
-        //
-        // Invariant: `CAP_TABLE_CAPACITY` is a small `const` well below
-        // `Index::MAX`, so every `index.wrapping_add(1)` fits in `Index`.
-        // Inline `const { assert!(...) }` matches the form used in
-        // `Arena::new`; either failure is a hard build error rather
-        // than a runtime panic.
-        const { assert!(CAP_TABLE_CAPACITY <= Index::MAX as usize) };
-        let slots: [Slot; CAP_TABLE_CAPACITY] = core::array::from_fn(|i| {
-            let next_idx = i.wrapping_add(1);
-            let next_free = if next_idx < CAP_TABLE_CAPACITY {
-                // Safe cast: `next_idx < CAP_TABLE_CAPACITY <= Index::MAX`.
-                #[allow(
-                    clippy::cast_possible_truncation,
-                    reason = "bounded by CAP_TABLE_CAPACITY <= Index::MAX"
-                )]
-                Some(next_idx as Index)
-            } else {
-                None
-            };
-            Slot {
-                entry: None,
-                generation: 0,
-                next_free,
-            }
-        });
-
         Self {
-            slots,
-            free_head: Some(0),
+            entries: Arena::new(),
         }
     }
 
@@ -165,18 +134,13 @@ impl CapabilityTable {
     /// Returns [`CapError::CapsExhausted`] when no free slot is
     /// available.
     pub fn insert_root(&mut self, cap: Capability) -> Result<CapHandle, CapError> {
-        let index = self.pop_free().ok_or(CapError::CapsExhausted)?;
-        // The newly-popped slot is guaranteed free; no descendants to
-        // worry about.
-        let generation = self.slots[index as usize].generation;
-        self.slots[index as usize].entry = Some(SlotEntry {
+        self.allocate_entry(SlotEntry {
             capability: cap,
             parent: None,
             first_child: None,
             next_sibling: None,
             depth: 0,
-        });
-        Ok(CapHandle { index, generation })
+        })
     }
 
     /// Install a peer capability with the same kind and object, narrower
@@ -216,27 +180,12 @@ impl CapabilityTable {
             return Err(CapError::WidenedRights);
         }
 
-        // Allocate a new slot.
-        let new_index = self.pop_free().ok_or(CapError::CapsExhausted)?;
-        let generation = self.slots[new_index as usize].generation;
-
-        // Splice `new_index` into the parent's child list as the new
-        // head (or leave it a root if the source has no parent), and
-        // recover the former head to chain as `next_sibling`. Shared with
-        // `cap_derive` via `link_child` (C1-008).
-        let former_first_child = self.link_child(parent, new_index)?;
-
-        self.slots[new_index as usize].entry = Some(SlotEntry {
+        self.allocate_entry(SlotEntry {
             capability: Capability::new(new_rights, object),
             parent,
             first_child: None,
-            next_sibling: former_first_child,
+            next_sibling: None,
             depth,
-        });
-
-        Ok(CapHandle {
-            index: new_index,
-            generation,
         })
     }
 
@@ -263,7 +212,7 @@ impl CapabilityTable {
     ) -> Result<CapHandle, CapError> {
         // `entry_of` already validates the handle and resolves to a live
         // slot; its input handle gives us the index we need for the new
-        // entry's `parent` link without a second `resolve_handle` call.
+        // entry's `parent` link without a second `entry_of` call.
         // `kind` moved onto `CapObject` in ADR-0016, so we no longer
         // snapshot it here — the new entry's kind is carried by
         // `new_object`'s variant.
@@ -297,25 +246,12 @@ impl CapabilityTable {
         )]
         let new_depth = new_depth_usize as u8;
 
-        let new_index = self.pop_free().ok_or(CapError::CapsExhausted)?;
-        let generation = self.slots[new_index as usize].generation;
-
-        // Splice `new_index` as the new head of the parent's child list
-        // (cap_derive always has a concrete parent: `src` itself) and
-        // recover the former head. Shared with `cap_copy` (C1-008).
-        let former_first_child = self.link_child(Some(parent_index), new_index)?;
-
-        self.slots[new_index as usize].entry = Some(SlotEntry {
+        self.allocate_entry(SlotEntry {
             capability: Capability::new(new_rights, new_object),
             parent: Some(parent_index),
             first_child: None,
-            next_sibling: former_first_child,
+            next_sibling: None,
             depth: new_depth,
-        });
-
-        Ok(CapHandle {
-            index: new_index,
-            generation,
         })
     }
 
@@ -327,16 +263,11 @@ impl CapabilityTable {
     /// - [`CapError::InsufficientRights`] if `src` lacks
     ///   [`CapRights::REVOKE`].
     pub fn cap_revoke(&mut self, src: CapHandle) -> Result<(), CapError> {
-        let src_index = self.resolve_handle(src)?;
-
-        // Rights check.
-        let rights = match &self.slots[src_index as usize].entry {
-            Some(entry) => entry.capability.rights(),
-            None => return Err(CapError::InvalidHandle),
-        };
-        if !rights.contains(CapRights::REVOKE) {
+        let entry = self.entry_of(src)?;
+        if !entry.capability.rights().contains(CapRights::REVOKE) {
             return Err(CapError::InsufficientRights);
         }
+        let mut child = entry.first_child;
 
         // Collect descendants via BFS on a fixed-size scratch array.
         //
@@ -346,14 +277,13 @@ impl CapabilityTable {
         // either `desc_len` bound check below fires at runtime, it means
         // the tree has a cycle or a duplicate node — an internal bug in
         // the table's bookkeeping, not a user-visible capacity issue.
-        // The `debug_assert!` surfaces that bug in tests; in release
-        // builds the extra entries are simply skipped so a bug cannot be
-        // escalated to a revocation that silently fails to free memory.
+        // The `debug_assert!` surfaces that bug in tests. The bound
+        // also stops traversal from writing past the scratch array.
         //
-        // Size proof: every live capability slot has exactly one parent
+        // Size proof: every descendant has exactly one parent
         // and appears in at most one parent's `first_child`/`next_sibling`
         // chain (the in-tree linked-list invariants `cap_copy` /
-        // `cap_derive` / `free_slot` maintain). Therefore each live node
+        // `cap_derive` / `cap_drop` maintain). Therefore each live node
         // is enqueued at most once, and the BFS visits at most
         // `CAP_TABLE_CAPACITY` distinct indices total — which fits in
         // the `descendants` array sized exactly at that capacity.
@@ -361,10 +291,6 @@ impl CapabilityTable {
         let mut desc_len: usize = 0;
 
         // Seed the queue with the direct children of `src`.
-        let mut child = match &self.slots[src_index as usize].entry {
-            Some(entry) => entry.first_child,
-            None => return Err(CapError::InvalidHandle),
-        };
         while let Some(c) = child {
             debug_assert!(
                 desc_len < CAP_TABLE_CAPACITY,
@@ -375,20 +301,14 @@ impl CapabilityTable {
             }
             descendants[desc_len] = c;
             desc_len = desc_len.saturating_add(1);
-            child = match &self.slots[c as usize].entry {
-                Some(entry) => entry.next_sibling,
-                None => None,
-            };
+            child = self.entries.get_at(c).and_then(|entry| entry.next_sibling);
         }
 
         // Expand: for each queued descendant, add its children.
         let mut scan: usize = 0;
         while scan < desc_len {
             let idx = descendants[scan];
-            let mut gc = match &self.slots[idx as usize].entry {
-                Some(entry) => entry.first_child,
-                None => None,
-            };
+            let mut gc = self.entries.get_at(idx).and_then(|entry| entry.first_child);
             while let Some(g) = gc {
                 debug_assert!(
                     desc_len < CAP_TABLE_CAPACITY,
@@ -399,21 +319,20 @@ impl CapabilityTable {
                 }
                 descendants[desc_len] = g;
                 desc_len = desc_len.saturating_add(1);
-                gc = match &self.slots[g as usize].entry {
-                    Some(entry) => entry.next_sibling,
-                    None => None,
-                };
+                gc = self.entries.get_at(g).and_then(|entry| entry.next_sibling);
             }
             scan = scan.saturating_add(1);
         }
 
         // Free every collected descendant.
         for &idx in &descendants[..desc_len] {
-            self.free_slot(idx);
+            if let Some(id) = self.entries.id_at(idx) {
+                let _ = self.entries.free(id);
+            }
         }
 
         // Clear src's first_child list now that every descendant is gone.
-        if let Some(entry) = self.slots[src_index as usize].entry.as_mut() {
+        if let Some(entry) = self.entries.get_mut(src.slot_id()) {
             entry.first_child = None;
         }
 
@@ -437,19 +356,7 @@ impl CapabilityTable {
     /// - [`CapError::HasChildren`] if the capability still has at least
     ///   one derived descendant in this table.
     pub fn cap_drop(&mut self, handle: CapHandle) -> Result<(), CapError> {
-        let index = self.resolve_handle(handle)?;
-
-        let has_children = match &self.slots[index as usize].entry {
-            Some(entry) => entry.first_child.is_some(),
-            None => return Err(CapError::InvalidHandle),
-        };
-        if has_children {
-            return Err(CapError::HasChildren);
-        }
-
-        self.unlink_from_siblings(index)?;
-        self.free_slot(index);
-        Ok(())
+        self.cap_take(handle).map(|_| ())
     }
 
     /// Remove the capability at `handle` from this table and return it,
@@ -465,24 +372,15 @@ impl CapabilityTable {
     /// - [`CapError::HasChildren`] if the capability still has descendants;
     ///   the caller must `cap_revoke` first.
     pub fn cap_take(&mut self, handle: CapHandle) -> Result<Capability, CapError> {
-        let index = self.resolve_handle(handle)?;
-        let has_children = match &self.slots[index as usize].entry {
-            Some(entry) => entry.first_child.is_some(),
-            None => return Err(CapError::InvalidHandle),
-        };
-        if has_children {
+        let entry = self.entry_of(handle)?;
+        if entry.first_child.is_some() {
             return Err(CapError::HasChildren);
         }
-        self.unlink_from_siblings(index)?;
-        // Extract the capability before freeing the slot so the slot's
-        // generation bump (inside free_slot) does not race the read.
-        let entry = self.slots[index as usize]
-            .entry
-            .take()
+        self.unlink_from_siblings(handle.index, entry.parent, entry.next_sibling)?;
+        let entry = self
+            .entries
+            .free(handle.slot_id())
             .ok_or(CapError::InvalidHandle)?;
-        // Slot entry is already None; free_slot handles the rest
-        // (generation bump, free-list prepend) identically to cap_drop.
-        self.free_slot(index);
         Ok(entry.capability)
     }
 
@@ -492,7 +390,7 @@ impl CapabilityTable {
     /// room for a transferred capability before the transfer is committed.
     #[must_use]
     pub fn is_full(&self) -> bool {
-        self.free_head.is_none()
+        self.entries.is_full()
     }
 
     /// Return the capability at `handle`, if the handle is still valid.
@@ -545,132 +443,65 @@ impl CapabilityTable {
     /// Phase A's scale (C1-002). When the watcher-set grows, replace the
     /// scan with a reverse index (object → referencing slots) or a
     /// per-object refcount maintained at `insert_root` / `cap_derive` /
-    /// `free_slot`; this pairs with the ADR-0023 cross-table-CDT
+    /// `cap_drop`; this pairs with the ADR-0023 cross-table-CDT
     /// question (both ask "who references this object across tables").
     ///
     /// [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
     #[must_use]
     pub fn references_object(&self, target: CapObject) -> bool {
-        self.slots
-            .iter()
-            .filter_map(|s| s.entry.as_ref())
+        self.entries
+            .values()
             .any(|entry| entry.capability.object() == target)
     }
 
     // ----- internals -----
 
-    /// Validate a handle and return the underlying slot index.
-    fn resolve_handle(&self, handle: CapHandle) -> Result<Index, CapError> {
-        let slot = self
-            .slots
-            .get(handle.index as usize)
-            .ok_or(CapError::InvalidHandle)?;
-        if slot.generation != handle.generation {
-            return Err(CapError::InvalidHandle);
-        }
-        if slot.entry.is_none() {
-            return Err(CapError::InvalidHandle);
-        }
-        Ok(handle.index)
-    }
-
-    /// Return a reference to the slot entry at `handle`, validating the
-    /// handle in the process.
+    /// Return a reference to the slot entry after validating the handle.
     fn entry_of(&self, handle: CapHandle) -> Result<&SlotEntry, CapError> {
-        let index = self.resolve_handle(handle)?;
-        match &self.slots[index as usize].entry {
-            Some(entry) => Ok(entry),
-            None => Err(CapError::InvalidHandle),
+        self.entries
+            .get(handle.slot_id())
+            .ok_or(CapError::InvalidHandle)
+    }
+
+    /// Allocate first, then publish the new first-child link.
+    fn allocate_entry(&mut self, mut entry: SlotEntry) -> Result<CapHandle, CapError> {
+        let parent = entry.parent;
+        if let Some(index) = parent {
+            entry.next_sibling = self
+                .entries
+                .get_at(index)
+                .ok_or(CapError::InvalidHandle)?
+                .first_child;
         }
+        let id = self
+            .entries
+            .allocate(entry)
+            .ok_or(CapError::CapsExhausted)?;
+
+        // A live parent stays live across allocation, which fills a free
+        // slot. This update cannot occur on an exhausted table.
+        if let Some(parent_entry) = parent.and_then(|index| self.entries.get_at_mut(index)) {
+            parent_entry.first_child = Some(id.index());
+        }
+        Ok(CapHandle::from_slot_id(id))
     }
 
-    /// Pop and return the next free slot index, or `None` if the table is full.
-    fn pop_free(&mut self) -> Option<Index> {
-        let head = self.free_head?;
-        self.free_head = self.slots[head as usize].next_free;
-        self.slots[head as usize].next_free = None;
-        Some(head)
-    }
-
-    /// Splice `new_index` in as the **head** of `parent`'s child list and
-    /// return the former head (to be chained as `new_index`'s
-    /// `next_sibling`). For a `None` parent (`new_index` is a root /
-    /// peer-of-root), returns `Ok(None)` and repoints nothing.
-    ///
-    /// Factored out of `cap_copy` and `cap_derive` (C1-008), which must
-    /// stay in lockstep so the linked-list invariants `cap_revoke` /
-    /// `unlink_from_siblings` rely on cannot diverge. The caller is
-    /// responsible for writing `new_index`'s `SlotEntry` (with
-    /// `next_sibling` set to the returned former head) *after* this call;
-    /// there is no intervening fallible step, so the parent pointer and
-    /// the child entry are always published together.
-    ///
-    /// # Errors
-    ///
-    /// [`CapError::InvalidHandle`] if `parent` names a slot whose entry is
-    /// absent (an internal inconsistency — every caller passes a parent
-    /// it has already resolved to a live slot).
-    fn link_child(
+    /// Remove the validated slot at `index` from its parent's child list.
+    fn unlink_from_siblings(
         &mut self,
+        index: Index,
         parent: Option<Index>,
-        new_index: Index,
-    ) -> Result<Option<Index>, CapError> {
-        let Some(parent_idx) = parent else {
-            // Root / peer-of-root: no parent to splice into.
-            return Ok(None);
-        };
-        let Some(parent_entry) = self.slots[parent_idx as usize].entry.as_mut() else {
-            return Err(CapError::InvalidHandle);
-        };
-        let former_first_child = parent_entry.first_child;
-        parent_entry.first_child = Some(new_index);
-        Ok(former_first_child)
-    }
-
-    /// Free the slot at `index`: clear the entry, bump the generation,
-    /// prepend to the free list.
-    ///
-    /// The `free_head` publish is the **last** write, gated on the
-    /// bounds check succeeding (C1-001): if `index` were ever
-    /// out-of-range, an early-published head would orphan the prior free
-    /// list and leave `free_head` pointing at a non-existent slot (the
-    /// next `pop_free` would then index out of bounds). Every current
-    /// caller derives `index` from a validated handle / tree walk, so
-    /// the out-of-range branch is unreachable — the `debug_assert!`
-    /// surfaces a future mis-call loudly in tests while release builds
-    /// fail safe as a clean no-op that leaves the free list intact.
-    fn free_slot(&mut self, index: Index) {
-        let old_free_head = self.free_head;
-        let Some(slot) = self.slots.get_mut(index as usize) else {
-            debug_assert!(false, "free_slot called with out-of-range index");
-            return;
-        };
-        slot.entry = None;
-        slot.generation = slot.generation.wrapping_add(1);
-        slot.next_free = old_free_head;
-        // Publish the new head only now that the slot is confirmed
-        // in-range and wired into the free list.
-        self.free_head = Some(index);
-    }
-
-    /// Remove the slot at `index` from its parent's child list.
-    /// Used by `cap_drop` before freeing.
-    fn unlink_from_siblings(&mut self, index: Index) -> Result<(), CapError> {
-        let (parent, next_sibling) = match &self.slots[index as usize].entry {
-            Some(entry) => (entry.parent, entry.next_sibling),
-            None => return Err(CapError::InvalidHandle),
-        };
-
+        next_sibling: Option<Index>,
+    ) -> Result<(), CapError> {
         let Some(parent_idx) = parent else {
             // Root capability — nothing to unlink.
             return Ok(());
         };
 
         // Walk the parent's child list to find us and remove.
-        let Some(parent_entry) = &self.slots[parent_idx as usize].entry else {
+        let Some(parent_entry) = self.entries.get_at(parent_idx) else {
             // C1-003: we hold a parent index but the parent slot is
-            // empty. Callers reach `unlink_from_siblings` only after
-            // `resolve_handle` has validated the handle, so this is
+            // empty. The caller already validated the handle, so this is
             // internal tree corruption, not a stale handle. Surface it
             // loudly in tests; release still returns conservatively
             // without mutating state. (Mirrors the `cap_revoke`
@@ -682,7 +513,7 @@ impl CapabilityTable {
 
         // Case 1: we are the head of the list.
         if cursor == Some(index) {
-            if let Some(parent_entry) = self.slots[parent_idx as usize].entry.as_mut() {
+            if let Some(parent_entry) = self.entries.get_at_mut(parent_idx) {
                 parent_entry.first_child = next_sibling;
             }
             return Ok(());
@@ -690,12 +521,9 @@ impl CapabilityTable {
 
         // Case 2: walk the sibling chain.
         while let Some(c) = cursor {
-            let c_next = match &self.slots[c as usize].entry {
-                Some(entry) => entry.next_sibling,
-                None => None,
-            };
+            let c_next = self.entries.get_at(c).and_then(|entry| entry.next_sibling);
             if c_next == Some(index) {
-                if let Some(c_entry) = self.slots[c as usize].entry.as_mut() {
+                if let Some(c_entry) = self.entries.get_at_mut(c) {
                     c_entry.next_sibling = next_sibling;
                 }
                 return Ok(());
@@ -705,7 +533,7 @@ impl CapabilityTable {
 
         // Not found — the slot claims this parent, but it is absent from
         // the parent's child list. Since the caller already validated the
-        // handle via `resolve_handle`, this can only mean the derivation
+        // handle via `entry_of`, this can only mean the derivation
         // tree's bookkeeping is inconsistent — an internal bug, not a
         // stale handle (C1-003). The `debug_assert!` distinguishes the
         // two in tests/CI; release returns `InvalidHandle` conservatively

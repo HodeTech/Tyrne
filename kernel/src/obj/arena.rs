@@ -6,10 +6,9 @@
 //! parts; a stale id fails lookup even if the underlying slot has been
 //! refilled.
 //!
-//! Shape and rationale: [ADR-0016][adr-0016]. The pattern mirrors the
-//! [`CapabilityTable`][`crate::cap::CapabilityTable`] from A2 — one
-//! audited arena shape, now generic, instantiated three times in the
-//! per-kind kernel-object modules.
+//! Shape and rationale: [ADR-0016][adr-0016]. Kernel-object stores and
+//! the [`CapabilityTable`][`crate::cap::CapabilityTable`] share this
+//! implementation of slot reuse and generation checks.
 //!
 //! [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
 
@@ -45,10 +44,8 @@ impl SlotId {
         self.generation
     }
 
-    /// Construct a `SlotId` from parts. Crate-internal; production code
-    /// obtains `SlotId`s only from [`Arena::allocate`]. Exposed for
-    /// unit-test scaffolding in sibling modules.
-    #[cfg(test)]
+    /// Reconstruct an ID at a crate boundary. A generation-checked arena
+    /// operation must still validate the returned value before using a slot.
     #[must_use]
     pub(crate) const fn from_parts(index: Index, generation: Generation) -> Self {
         Self { index, generation }
@@ -189,6 +186,31 @@ impl<T, const N: usize> Arena<T, N> {
         slot.entry.as_mut()
     }
 
+    /// Read a live entry through a trusted internal index link.
+    pub(crate) fn get_at(&self, index: Index) -> Option<&T> {
+        self.slots.get(usize::from(index))?.entry.as_ref()
+    }
+
+    /// Mutate a live entry through a trusted internal index link.
+    pub(crate) fn get_at_mut(&mut self, index: Index) -> Option<&mut T> {
+        self.slots.get_mut(usize::from(index))?.entry.as_mut()
+    }
+
+    /// Resolve a trusted internal index link to the current live slot ID.
+    pub(crate) fn id_at(&self, index: Index) -> Option<SlotId> {
+        let slot = self.slots.get(usize::from(index))?;
+        slot.entry.as_ref()?;
+        Some(SlotId {
+            index,
+            generation: slot.generation,
+        })
+    }
+
+    /// Iterate over live values for a bounded reachability scan.
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.slots.iter().filter_map(|slot| slot.entry.as_ref())
+    }
+
     /// Return `true` when `id` still names a live slot.
     #[must_use]
     pub fn contains(&self, id: SlotId) -> bool {
@@ -278,6 +300,36 @@ mod tests {
         let id = arena.allocate(1).unwrap();
         *arena.get_mut(id).unwrap() = 2;
         assert_eq!(arena.get(id), Some(&2));
+    }
+
+    #[test]
+    fn trusted_index_access_observes_only_live_entries() {
+        let mut arena: Arena<u8, 2> = Arena::new();
+        let old = arena.allocate(7).unwrap();
+        let second = arena.allocate(8).unwrap();
+        let index = old.index();
+
+        assert_eq!(arena.id_at(index), Some(old));
+        assert_eq!(arena.get_at(index), Some(&7));
+        *arena.get_at_mut(index).unwrap() = 9;
+        assert_eq!(arena.values().copied().collect::<Vec<_>>(), vec![9, 8]);
+
+        assert_eq!(arena.free(old), Some(9));
+        assert_eq!(arena.id_at(index), None);
+        assert_eq!(arena.get_at(index), None);
+        assert_eq!(arena.get_at_mut(index), None);
+        assert_eq!(arena.values().copied().collect::<Vec<_>>(), vec![8]);
+        let reused = arena.allocate(10).unwrap();
+        assert_eq!(arena.id_at(index), Some(reused));
+        assert_eq!(
+            arena.get(super::SlotId::from_parts(index, old.generation())),
+            None
+        );
+        assert_eq!(arena.get(second), Some(&8));
+
+        assert_eq!(arena.id_at(u16::MAX), None);
+        assert_eq!(arena.get_at(u16::MAX), None);
+        assert_eq!(arena.get_at_mut(u16::MAX), None);
     }
 
     #[test]
