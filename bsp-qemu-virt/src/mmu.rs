@@ -21,18 +21,11 @@
 //! [UNSAFE-2026-0023]: https://github.com/HodeTech/Tyrne/blob/main/docs/audits/unsafe-log.md
 //! [UNSAFE-2026-0024]: https://github.com/HodeTech/Tyrne/blob/main/docs/audits/unsafe-log.md
 
-// `QemuVirtMmu` and its `Mmu` impl are the post-bootstrap address-
-// space-management surface (per ADR-0027 §Decision outcome (c)). The
-// v1 cooperative demo does not call `Mmu::map` / `Mmu::unmap`
-// post-bootstrap — bootstrap covers everything v1 needs — so the
-// impl + helpers are infrastructure for the first B3+ task that
-// introduces a post-bootstrap mapping caller (e.g., a real PMM-driven
-// kernel-stack remap or the future userspace bring-up). They are
-// `pub` so future BSP / kernel callers can use them; the
-// `dead_code` allow disappears when that first caller lands.
+// The loader uses this post-bootstrap mapper for task address spaces.
+// Production boot uses only a subset of the supported HAL operations.
 #![allow(
     dead_code,
-    reason = "QemuVirtMmu post-bootstrap surface; first caller is a future B3+ task (no v1 demo caller per ADR-0027 §Out of scope)"
+    reason = "the BSP exposes HAL operations beyond the ordinary boot workload"
 )]
 
 use core::arch::asm;
@@ -66,11 +59,9 @@ const DESC_AF_BIT: u64 = 1 << 10;
 
 /// Address-space representation for [`QemuVirtMmu`].
 ///
-/// Carries the root translation-table frame (the L0 table that
-/// [`Mmu::activate`] writes into `TTBR0_EL1`). v1 has a single
-/// kernel-half address space populated at boot by `mmu_bootstrap`;
-/// post-MMU code that wants additional address spaces will allocate
-/// a fresh root frame, build the layout, then call `activate`.
+/// Carries the L0 frame used by [`Mmu::activate`] for `TTBR0_EL1`.
+/// Task address spaces use fresh roots from the loader. The high-half
+/// kernel mappings live separately in the shared `TTBR1_EL1` regime.
 #[derive(Copy, Clone, Debug)]
 pub struct QemuVirtAddressSpace {
     root: PhysFrame,
@@ -102,11 +93,10 @@ impl QemuVirtAddressSpace {
     /// The caller must guarantee that `root` is a valid, **populated**
     /// `VMSAv8` L0 translation table — i.e., a 4 KiB frame whose
     /// 512 × 8-byte entries are correctly-encoded `VMSAv8` table /
-    /// block / page descriptors, with at least the kernel-half
-    /// mappings populated. (The root need **not** be the *currently-installed*
-    /// `TTBR0`/`TTBR1` value — the wrap only stores the `PhysFrame` for later
-    /// `map`/`unmap`/`activate` to walk; post-T-022 the bootstrap root is a
-    /// populated-but-uninstalled table, see the caller note below.)
+    /// block / page descriptors. The retained bootstrap root still holds
+    /// its boot-created low identity mappings. The wrapper stores its
+    /// `PhysFrame` for later address-space operations and can wrap it
+    /// while it is uninstalled.
     /// Subsequent operations on the resulting
     /// `QemuVirtAddressSpace` (e.g., [`Mmu::map`] / [`Mmu::unmap`])
     /// perform `volatile` reads + writes through this root's descriptor
@@ -117,11 +107,10 @@ impl QemuVirtAddressSpace {
     /// supported v1 address widths and attributes.
     ///
     /// This contract is **distinct** from [`Mmu::create_address_space`]'s:
-    /// `create_address_space` requires the root to be *zero-filled*
-    /// (and the kernel-half mappings to be populated by the caller
-    /// post-construction); `from_existing_root` requires a populated
-    /// root with live backing. Both are caller-side
-    /// preconditions the type system cannot enforce.
+    /// `create_address_space` requires a zero-filled root from the
+    /// caller. The loader adds task mappings after creating that root.
+    /// `from_existing_root` requires populated, live backing. Both
+    /// contracts rely on the caller to establish the memory invariants.
     ///
     /// v1's only caller is `bsp-qemu-virt/src/main.rs::kernel_main_high`,
     /// which derives `root` from the `__boot_pt_l0` linker symbol — the L0
@@ -141,13 +130,11 @@ impl QemuVirtAddressSpace {
     }
 }
 
-/// `Mmu` impl for QEMU `virt` (`VMSAv8` page-table format, 4 KiB granule,
-/// 48-bit VA, 4-level translation, kernel in `TTBR0_EL1`).
+/// QEMU virt 4 KiB `VMSAv8` mapper with four levels and 48-bit virtual addresses.
 ///
-/// Zero-sized: the per-`Mmu`-instance state is empty because every
-/// method's effect is on a global system-register / TLB resource that
-/// is per-core, not per-instance. v1 instantiates this once in
-/// `kernel_entry`; future multi-CPU work may need per-core instances.
+/// `kernel_main_high` constructs this stateless driver. Its operations
+/// use caller-supplied table backing and core-local MMU state.
+/// Task roots use TTBR0, while TTBR1 supplies the shared kernel half.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct QemuVirtMmu;
 
