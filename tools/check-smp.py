@@ -93,7 +93,9 @@ def stopped_cpus(registers, count):
 
 def traces(log, trace, count, console, symbols, cpus, failure=None):
     lines = log.splitlines()
-    require(not any(word in log for word in ("panic", "fault", "Abort", "Undefined Instruction")), "guest fault")
+    for stream in (log, trace):
+        require(not any(word in stream for word in ("panic", "fault", "Abort", "Undefined Instruction")),
+                "guest fault")
     records = [line for line in lines if line.startswith("tyrne: core ")]
     events = [line for line in trace.splitlines() if line.startswith("Taking exception")]
     calls = 0 if count == 1 else 3 * count + 1

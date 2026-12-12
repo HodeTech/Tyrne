@@ -49,6 +49,14 @@ class WitnessTests(unittest.TestCase):
             with self.subTest(trace=bad), self.assertRaises(ValueError):
                 self.check(trace=bad)
 
+    def test_standalone_fault_diagnostics(self):
+        for fault in ("tyrne panic", "Translation fault", "Permission fault", "Data Abort",
+                      "Prefetch Abort", "Undefined Instruction"):
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                self.check(trace=self.trace + fault + "\n")
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                self.check(log=self.log + "\n" + fault)
+
     def test_uart_cannot_substitute_for_park(self):
         for wrong in [{"PC": 0x40080000}, {"PSTATE": 5}, {"SP": observer.OFFSET + 100000}]:
             original = self.cpus[1].copy()
