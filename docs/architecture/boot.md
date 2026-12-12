@@ -2,7 +2,7 @@
 
 The QEMU virt BSP takes a low physical ELF entry to a shared high-half EL1 kernel, builds a trusted EL0 image and its caller bindings, then starts cooperative scheduling. This chapter follows the actual reset assembly, linker layout and Rust setup rather than a future portable boot protocol. The EL1 IPC demo and EL0 hello interleave; the one-round completion path ends in Task A's busy-spin.
 
-> **Last verified against:** 2026-10-13; source da18ed5c2a2d8b3d61f82337a9da021d05d73451; owner [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md).
+> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -53,7 +53,7 @@ sequenceDiagram
     S->>S: finish EL1 reply; Task A prints and spins
 ```
 
-[Fresh debug/release evidence](../analysis/reports/2026-10-13-t045-architecture-verification.md) binds to unchanged executable source `4ad0b3d8a9d43310fcd937013131bffadcc803d7`. Both profiles show EL0 entry at `0x800000`, task exit and completion; only debug prints the greeting. Manual exception inspection finds two SVCs and no other exception events. Smoke gates markers/fault rejection, not the exact count. Release BadSyscallNumber is source-derived, not a printed return status. Neither run exercises timer delivery or idle/WFI.
+[Fresh debug/release evidence](../analysis/reports/2026-10-13-t045-architecture-verification.md) binds to unchanged executable source `4ad0b3d8a9d43310fcd937013131bffadcc803d7`. Both historical profiles show EL0 entry at `0x800000`, task exit and completion. Current development and release builds both support explicit console opt-in. Manual exception inspection finds two SVCs and no other exception events. Smoke gates markers/fault rejection, not the exact count. Release BadSyscallNumber is source-derived, not a printed return status. Neither run exercises timer delivery or idle/WFI.
 
 ### Memory map at boot
 
@@ -107,7 +107,7 @@ The BSP panic handler chooses the low/high UART alias based on the current stack
 
 ## Trade-offs
 
-Uniform high linking simplifies aliases and constrains the usable physical window. BSP-owned composition keeps boot concrete but is not yet portable machine discovery. Early UART aids diagnosis while remaining privileged and potentially unbounded polling. Fixed task stacks and fail-stop one-shot setup simplify bring-up without providing guard pages, full rollback or resource recovery.
+Uniform high linking simplifies aliases and constrains the usable physical window. BSP-owned composition keeps boot concrete but is not yet portable machine discovery. Early UART aids diagnosis through a privileged, bounded best-effort sink. The PL011 permits 1,024 full-FIFO observations per submitted slice and drops the unsent suffix on saturation. Fixed task stacks and fail-stop one-shot setup simplify bring-up without providing guard pages, full rollback or resource recovery.
 
 ## Open questions
 

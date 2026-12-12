@@ -2,7 +2,7 @@
 
 The QEMU BSP installs EL1 vectors, handles current-EL timer IRQs and dispatches live EL0 SVCs through the kernel's typed syscall boundary. Other synchronous execution faults remain panic-class. This chapter separates installed infrastructure from runtime evidence and distinguishes cooperative context preservation, initial EL0 scrubbing and the incomplete asynchronous FP/SIMD trap-state contract.
 
-> **Last verified against:** 2026-10-13; source da18ed5c2a2d8b3d61f82337a9da021d05d73451; owner [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md).
+> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -47,7 +47,7 @@ There is **no SIMD register save** in this IRQ frame. Boot enables FP/SIMD; coop
 
 ### Syscall dispatch (sync / SVC path) — T-021
 
-`SyscallTrapFrame` is 272 bytes: x0–x30, SP_EL0, ELR_EL1 and SPSR_EL1 (34 saved u64 values, with no padding). Its repr(C) field order mirrors assembly and its size is asserted at compile time. It likewise does not save full SIMD/FP state. The input ABI uses x8 for number and x0–x5 for arguments; status/payload return through x0–x7.
+`SyscallTrapFrame` is 272 bytes: x0–x30, SP_EL0, ELR_EL1 and SPSR_EL1 (34 saved u64 values, with no padding). Its `repr(C)` layout mirrors assembly. The build verifies size, alignment and every assembly-accessed field offset under [ADR-0046](../decisions/0046-compile-time-assembly-layout-checks.md). It likewise does not save full SIMD/FP state. The input ABI uses x8 for number and x0–x5 for arguments; status/payload return through x0–x7.
 
 Actual EL0 SVC processing has a returning and a non-returning arm.
 
@@ -79,7 +79,7 @@ sequenceDiagram
 
 The BSP gets table/window by current scheduler slot and generation-resolves the AS. Any missing/stale required component selects the empty table/window and disables current-task controls. No Task-generation or table-pointer identity revalidation is performed; trusted registration/lifetimes are the current assumption.
 
-The decoder recognizes four default calls and number 5 with the `debug-console` feature. Disabled builds reject number 5 before capability lookup. When enabled, dispatch checks DebugConsole and CONSOLE_WRITE, then validates the complete range and USER page translations before copying or output. IPC syscalls use bare primitives; blocking EL1 bridges are separate. [T-025](../analysis/tasks/phase-b/T-025-user-access-translation.md), [T-026](../analysis/tasks/phase-b/T-026-current-task-cap-table.md) and [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md) supply the live user-memory/binding boundary.
+The decoder recognizes four default calls and number 5 with the `debug-console` feature. Disabled builds reject number 5 before capability lookup. When enabled, dispatch checks DebugConsole and CONSOLE_WRITE, then enforces the 4,096-byte limit. It validates the full range and normal USER pages before any output. Each 256-byte chunk rechecks its range and each page translation and permissions just before reading. DEVICE pages fault. The returned count covers bytes accepted for best-effort submission. IPC syscalls use bare primitives; blocking EL1 bridges are separate. [T-025](../analysis/tasks/phase-b/T-025-user-access-translation.md), [T-026](../analysis/tasks/phase-b/T-026-current-task-cap-table.md) and [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md) supply the live user-memory/binding boundary.
 
 `task_exit` dispatches away without reclamation. `task_yield` is wired but hello does not call it. Typed syscall-input errors must not be mistaken for general fault supervision. Specific exception panic diagnostics do not imply every kernel panic dumps registers.
 

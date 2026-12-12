@@ -2,7 +2,7 @@
 
 Tyrne's scheduler is single-core, cooperative and FIFO. It owns per-slot saved contexts and registration bindings, dispatches EL1 demo tasks and a real EL0 task, and switches through a raw-pointer bridge whose temporary mutable references end before the architectural switch. This chapter describes that current composition, including idle fallback, address-space activation and non-reclaiming task exit.
 
-> **Last verified against:** 2026-10-13; source da18ed5c2a2d8b3d61f82337a9da021d05d73451; owner [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md).
+> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -73,7 +73,7 @@ These unsafe free functions take a raw scheduler pointer; actual signatures also
 | `ipc_recv_and_yield` | Attempt receive; Pending blocks, dispatches, then collects on resume; Deadlock rolls back. |
 | `start_prelude` | Private selection/state helper exercised by host tests. |
 
-Each helper materializes mutable references only inside bounded lexical blocks, ending before a switch. The pointer owners must supply valid, distinct storage and must not retain conflicting references. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) cover BSP pointer acquisition and momentary borrowing; Removed UNSAFE-2026-0012 records the earlier unsound receiver pattern. Existing Miri tests exercise host paths, not the complete assembly or all possible future interleavings.
+Each helper materializes mutable references only inside bounded lexical blocks, ending before a switch. Debug entry checks diagnose null pointers before the first access. EL1 and EL0 registration reject a full queue before initializing the context. EL0 registration also checks the initial stack geometry in release. The pointer owners must supply valid, distinct storage and must not retain conflicting references. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) cover BSP pointer acquisition and momentary borrowing; Removed UNSAFE-2026-0012 records the earlier unsound receiver pattern. Existing Miri tests exercise host paths, not the complete assembly or all possible future interleavings.
 
 `task_exit_current` abandons the exiting syscall frame and replaces current. The old slot can still be Ready in metadata; Task/AS/table/frames are not destroyed. There is no general destroy-to-Idle lifecycle here. Kernel `task_exit` logs and dispatches away; arbitrary EL0 execution faults still panic the kernel, rather than reaching a supervisor.
 

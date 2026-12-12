@@ -2,7 +2,7 @@
 
 The HAL separates portable kernel mechanisms from privileged CPU and board operations. The kernel calls Rust traits; the QEMU virt Board Support Package (BSP) implements them. This chapter describes the current interfaces, the live EL0 entry mechanism and the limits a new BSP must respect. Userspace drivers are the architectural direction; today's boot console, interrupt controller and timer implementations run in the privileged BSP.
 
-> **Last verified against:** 2026-10-13; source da18ed5c2a2d8b3d61f82337a9da021d05d73451; owner [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md).
+> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -67,7 +67,7 @@ The EL0 path is live: [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.
 
 [`Mmu`](../../hal/src/mmu/mod.rs) follows [ADR-0009](../decisions/0009-mmu-trait.md) and [ADR-0027](../decisions/0027-kernel-virtual-memory-layout.md). Its associated `AddressSpace: Send` has eight operations: unsafe `create_address_space(root)`, `address_space_root`, `activate`, `map`, `unmap`, `translate`, `invalidate_tlb_address` and `invalidate_tlb_all`. `map`/`unmap`/`translate` report `MmuError`; there is no shared `HalError`.
 
-`map` accepts a kernel-provided `FrameProvider` for intermediate tables. Each implementation guarantees zeroed, aligned, exclusively owned frames with backing for the life of the allocation under [ADR-0047](../decisions/0047-frame-provider-ownership-contract.md). HAL mapping obtains these frames through the supplied provider. The current format is 4 KiB VMSAv8 with lazy intermediate tables; map does not split an existing block mapping. Pure [descriptor encoders](../../hal/src/mmu/vmsav8.rs) implement permission bits and are host-tested.
+`map` accepts a kernel-provided `FrameProvider` for intermediate tables. Each implementation guarantees zeroed, aligned, exclusively owned frames with backing for the life of the allocation under [ADR-0047](../decisions/0047-frame-provider-ownership-contract.md). The unsafe `FrameProvider` implementation establishes that proof for the frame. The unsafe `Mmu` implementation guarantees mapping effects, accurate leaf identity and rights, root association and completed local invalidation. The current format is 4 KiB VMSAv8 with lazy intermediate tables; map does not split an existing block mapping. Pure [descriptor encoders](../../hal/src/mmu/vmsav8.rs) implement permission bits and are host-tested.
 
 `map` returns a `MapperFlush`. On success, `unmap` returns the token and removed frame. Callers pass the minting MMU and live target to `flush(mmu, target)`. A matching root invalidates the VA on the current core using ASID 0. A mismatch returns the pending token with no invalidation. Bulk callers explicitly defer with `ignore()` and finish with a full invalidation. Current activation shares ASID 0 across roots and invalidates local translations. See [memory management](memory-management.md).
 

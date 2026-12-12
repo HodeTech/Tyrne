@@ -4,7 +4,7 @@ Tyrne is a [capability](../glossary.md)-based microkernel. This chapter introduc
 
 > **Status (2026-10-13).** Phase B closed on 2026-06-01. The kernel runs the first real EL0 `hello` task through the v1 syscall boundary alongside the EL1 two-task IPC demo. Phase B.2 is active; Phase C is next and remains gated by B.2's exit criteria. See [current focus](../roadmap/current.md).
 
-> **Last verified against:** 2026-10-13; source `4ad0b3d8a9d43310fcd937013131bffadcc803d7`; owner [T-045](../analysis/tasks/phase-b2/T-045-docs-overview-taskloader-arch-index.md).
+> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -124,9 +124,9 @@ The v1 register ABI uses `x8` for the number, `x0`–`x5` for arguments, and `x0
 | 2 | `ipc_recv` | Endpoint capability with `RECV`; returns message or `Pending`. |
 | 3 | `task_yield` | Acts on the current caller only; no capability argument. Fails closed without a current task. |
 | 4 | `task_exit` | Terminates the current caller without returning; no capability argument. Fails closed without a current task. |
-| 5 | `console_write` | Recognized only with the `debug-console` feature; requires `DebugConsole` / `CONSOLE_WRITE`, then validates the user range and USER mappings before output. |
+| 5 | `console_write` | Recognized only with the `debug-console` feature; requires `DebugConsole` / `CONSOLE_WRITE`, then enforces the 4,096-byte limit and validates the full range and normal USER mappings before output. |
 
-Number 5 is rejected as `BadSyscallNumber` in builds without the feature before capability lookup or output. The other internal task, address-space, capability and IRQ APIs are not additional syscalls. BSP binding obtains the registered table/window from the current scheduler slot and generation-resolves its AddressSpace handle. Missing table/window or failed AS resolution selects an empty table/window and disables current-task control effects. This path relies on trusted scheduler registration and lifetimes; it does not separately validate the current Task generation or table-pointer identity.
+Number 5 is rejected as `BadSyscallNumber` in builds without the feature before capability lookup or output. The other internal task, address-space, capability and IRQ APIs are not additional syscalls. BSP binding obtains the registered table/window from the current scheduler slot and generation-resolves its AddressSpace handle. Missing table/window or failed AS resolution selects an empty table/window. A control call from that state returns `NoCurrentTask`. This path relies on trusted scheduler registration and lifetimes; it does not separately validate the current Task generation or table-pointer identity.
 
 The syscall input checks do not contain arbitrary EL0 execution faults: a non-SVC synchronous fault currently panics the whole kernel. `task_exit` removes the task from scheduling but does not reclaim all Task/AS/capability resources. These limits matter before untrusted userspace or repeated task creation is introduced; see [SECURITY.md](../../SECURITY.md).
 

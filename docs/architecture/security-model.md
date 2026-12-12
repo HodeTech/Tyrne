@@ -2,7 +2,7 @@
 
 Tyrne aims to isolate mutually distrustful tasks through small privileged mechanisms, capability authority and explicit memory boundaries. The current pre-alpha implements a bounded single-core system with a trusted embedded EL0 image, capability-gated IPC/debug console and separate user translation. This chapter distinguishes those mechanisms from the hostile-workload, fault-supervision, resource-lifecycle and hardware protections that remain future work.
 
-> **Last verified against:** 2026-10-13; source da18ed5c2a2d8b3d61f82337a9da021d05d73451; owner [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md).
+> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 
@@ -26,7 +26,9 @@ The only loaded image is built from in-tree Rust and embedded by the BSP. There 
 
 Current code does not promise hostile-workload availability: a cooperative task can loop without yielding; a non-SVC EL0 synchronous fault panics the whole kernel; exit retains resources. Physical attacks, malicious pre-kernel firmware, speculative/cache side channels and compromised platform hardware are outside demonstrated protection. No IOMMU implementation provides DMA isolation. [ADR-0036](../decisions/0036-qemu-virt-gicv2-no-iommu-v1.md) fixes QEMU's no-IOMMU v1 and defers SMMUv3. Later platforms need explicit firmware/DMA support and honest release boundaries, rather than inheriting a QEMU assurance.
 
-### Trust boundaries
+#The optional console path checks the caller's current binding, validates DebugConsole and CONSOLE_WRITE, then bounds the request to 4,096 bytes and checks the complete user range. Only ordinary USER pages pass. The copy loop rechecks the live leaf before each read. The deployed loader supplies the backing and lifetime proof. Mappings and storage stay stable throughout the single-core masked operation. The separate paired performance caller has a private grant and no task-control identity.
+
+## Trust boundaries
 
 The current privileged BSP/kernel owns tables, object arenas, mappings, context stacks and trap entry. User code receives handle values and user mappings, never a mutable kernel capability table.
 
