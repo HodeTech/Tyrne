@@ -63,6 +63,7 @@ The ADR-0040 approval follow-up in this index is explicitly an independent appro
 | 2026-10-13 | T-054 stable planned ADR identities; both fresh paired rounds Approve, one unique R1 Low fixed and verified, zero new R2 or unresolved findings | [2026-10-13-t054-planned-adr-identities.md](2026-10-13-t054-planned-adr-identities.md) |
 | 2026-10-13 | T-047 roadmap live/archive/B6/Phase-C reconciliation — both fresh paired rounds; zero source findings | [2026-10-13-t047-roadmap-state-reconciliation.md](2026-10-13-t047-roadmap-state-reconciliation.md) |
 | 2026-10-13 | T-056 Step 11 bounded parser; both fresh rounds and explicitly attributed replacement R2 fix verification Approve at830de9d; all verified findings closed, full task/CI/hosted delivery pending | [2026-10-13-t056-parser.md](2026-10-13-t056-parser.md) |
+| 2026-12-12 | B.2 Step 1: T-038, T-041, T-042 and T-044; independent review and committed corrections | [2026-12-12-phase-b2-step1.md](2026-12-12-phase-b2-step1.md) |
 
 ## Companion plans
 

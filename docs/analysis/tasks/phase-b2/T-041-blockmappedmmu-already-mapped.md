@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -23,11 +23,11 @@ The kernel suite trusts the test-HAL fakes, so a fake that disagrees with the tr
 
 ## Acceptance criteria
 
-- [ ] `BlockMappedMmu::map` (`test-hal/src/mmu.rs:533-547`) returns `Err(MmuError::AlreadyMapped)` for a blocked `va`, still before any state change (no mapping installed, `pa` not consumed). `unmap` (`:549-558`) and `translate` (`:560-574`) keep returning `BlockMapped`.
-- [ ] The in-file test `block_mapped_mmu_injects_block_mapped_on_map_and_unmap` asserts `AlreadyMapped` from `map` and `BlockMapped` from `unmap`, and still asserts the address space is unmodified; rename it if the old name would now mislead.
-- [ ] Kernel tests updated to the contract: `cap_map_propagates_block_mapped_and_leaves_no_mapping` (`kernel/src/mm/address_space.rs:1384-1454`, assertion at `:1414`) expects `AddressSpaceError::MmuMapError(MmuError::AlreadyMapped)`; `rolls_back_on_block_mapped_mid_image_loop` (`kernel/src/obj/task_loader.rs:2502-2542`, assertion at `:2529`) expects `LoadError::MapFailed(MmuMapError(AlreadyMapped))`. Their no-mapping, no-frame-consumed and rollback-accounting assertions are unchanged, and the stale comments naming `BlockMapped` are fixed.
-- [ ] Documentation: the `LoadError::MapFailed` doc comment (`kernel/src/obj/task_loader.rs:394-401`) no longer says a block hit surfaces as `BlockMapped` from `map`; the `BlockMappedMmu` rustdoc and doctest (`test-hal/src/mmu.rs:433-461`) and the `test-hal/src/lib.rs:21-27` crate note describe the split (`map` gives `AlreadyMapped`; `unmap` and `translate` give `BlockMapped`).
-- [ ] Tests: `cargo host-test` passes with the updated tests; the translate-path coverage that relies on `BlockMapped` (`kernel/src/syscall/user_access.rs:511-515`) passes unchanged.
+- [x] `BlockMappedMmu::map` (`test-hal/src/mmu.rs:533-547`) returns `Err(MmuError::AlreadyMapped)` for a blocked `va`, still before any state change (no mapping installed, `pa` not consumed). `unmap` (`:549-558`) and `translate` (`:560-574`) keep returning `BlockMapped`.
+- [x] The in-file test `block_mapped_mmu_injects_block_mapped_on_map_and_unmap` asserts `AlreadyMapped` from `map` and `BlockMapped` from `unmap`, and still asserts the address space is unmodified; rename it if the old name would now mislead.
+- [x] Kernel tests updated to the contract: `cap_map_propagates_block_mapped_and_leaves_no_mapping` (`kernel/src/mm/address_space.rs:1384-1454`, assertion at `:1414`) expects `AddressSpaceError::MmuMapError(MmuError::AlreadyMapped)`; `rolls_back_on_block_mapped_mid_image_loop` (`kernel/src/obj/task_loader.rs:2502-2542`, assertion at `:2529`) expects `LoadError::MapFailed(MmuMapError(AlreadyMapped))`. Their no-mapping, no-frame-consumed and rollback-accounting assertions are unchanged, and the stale comments naming `BlockMapped` are fixed.
+- [x] Documentation: the `LoadError::MapFailed` doc comment (`kernel/src/obj/task_loader.rs:394-401`) no longer says a block hit surfaces as `BlockMapped` from `map`; the `BlockMappedMmu` rustdoc and doctest (`test-hal/src/mmu.rs:433-461`) and the `test-hal/src/lib.rs:21-27` crate note describe the split (`map` gives `AlreadyMapped`; `unmap` and `translate` give `BlockMapped`).
+- [x] Tests: `cargo host-test` passes with the updated tests; the translate-path coverage that relies on `BlockMapped` (`kernel/src/syscall/user_access.rs:511-515`) passes unchanged.
 
 ## Out of scope
 
@@ -43,15 +43,15 @@ Change only `BlockMappedMmu::map`, as the phase item states: return `Err(MmuErro
 
 Beyond the acceptance criteria:
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo kernel-clippy` clean.
-- [ ] `cargo host-test` passes.
-- [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (test-hal and kernel code change).
-- [ ] No BSP, userland or kernel runtime code changes, so `tools/smoke.sh --int` is not required.
-- [ ] No `unsafe` change, so no audit entry.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo kernel-clippy` clean.
+- [x] `cargo host-test` passes.
+- [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (test-hal and kernel code change).
+- [x] No BSP, userland or kernel runtime code changes, so `tools/smoke.sh --int` is not required.
+- [x] No `unsafe` change, so no audit entry.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -64,3 +64,4 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Codex | Both independent implementation rounds recorded in [code](../../reviews/code-reviews/2026-12-12-phase-b2-step1.md) and [security](../../reviews/security-reviews/2026-12-12-phase-b2-step1.md) reviews. Runtime candidate `4d95f72`, documentation fixes through `1a6b2c0`. Maintainer review and merge pending. |

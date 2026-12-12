@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -23,10 +23,10 @@ The BSP does allocate the real handle: `bsp-qemu-virt/src/main.rs:1176-1186` sto
 
 ## Acceptance criteria
 
-- [ ] Immediately after the real allocation (after `main.rs:1186`) the BSP asserts `debug_assert_eq!(bootstrap_as_handle, tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE, "bootstrap AS allocation invariant violated: first_slot() assumption broken")`.
-- [ ] The real `bootstrap_as_handle` is threaded to the BSP's `Task::new` call sites (`main.rs:1424`, `:1429`, `:1434`; `perf_bench.rs:201`, `:203`, `:205`) and to the `add_task`/`register_idle` calls that take the same constant (`main.rs:1579`, `:1588`, `:1624`; `perf_bench.rs:300`, `:309`, `:318`), so no BSP production path relies on the assumed constant. If a site must keep the constant, the review history says which and why.
-- [ ] Documentation: the doc comment of `BOOTSTRAP_ADDRESS_SPACE_HANDLE` (`address_space.rs:42-58`) and the `Task::new` doc (`kernel/src/obj/task.rs:31-36`) state that the BSP now asserts the allocation order and passes the real handle.
-- [ ] Tests: `tools/smoke.sh --int` PASS in a debug build (so the new `debug_assert_eq!` executes) with the same trace and fault class as before; `cargo kernel-build` (debug and `--release`) and `cargo build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench` compile, since `perf_bench.rs` changes. The BSP has no host test target, so the assertion's coverage is the smoke run; note that `debug_assert_eq!` is compiled out of release builds.
+- [x] Immediately after the real allocation (after `main.rs:1186`) the BSP asserts `debug_assert_eq!(bootstrap_as_handle, tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE, "bootstrap AS allocation invariant violated: first_slot() assumption broken")`.
+- [x] The real `bootstrap_as_handle` is threaded to the BSP's `Task::new` call sites (`main.rs:1424`, `:1429`, `:1434`; `perf_bench.rs:201`, `:203`, `:205`) and to the `add_task`/`register_idle` calls that take the same constant (`main.rs:1579`, `:1588`, `:1624`; `perf_bench.rs:300`, `:309`, `:318`), so no BSP production path relies on the assumed constant. If a site must keep the constant, the review history says which and why.
+- [x] Documentation: the doc comment of `BOOTSTRAP_ADDRESS_SPACE_HANDLE` (`address_space.rs:42-58`) and the `Task::new` doc (`kernel/src/obj/task.rs:31-36`) state that the BSP now asserts the allocation order and passes the real handle.
+- [x] Tests: `tools/smoke.sh --int` PASS in a debug build (so the new `debug_assert_eq!` executes) with the same trace and fault class as before; `cargo kernel-build` (debug and `--release`) and `cargo build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench` compile, since `perf_bench.rs` changes. The BSP has no host test target, so the assertion's coverage is the smoke run; note that `debug_assert_eq!` is compiled out of release builds.
 
 ## Out of scope
 
@@ -43,14 +43,14 @@ Add the `debug_assert_eq!` exactly as the phase item words it, right after the `
 
 Beyond the acceptance criteria:
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo kernel-clippy` clean.
-- [ ] `cargo host-test` passes (no host-test changes expected; the kernel crate is not modified beyond doc comments).
-- [ ] `tools/smoke.sh --int` PASS (BSP code changes).
-- [ ] No new `unsafe`; the assertion sits outside the existing `unsafe` block, so no audit entry is needed. UNSAFE-2026-0028's own text is corrected by [T-069](T-069-unsafe-log-corrections.md), not here.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0028` and `Refs: ADR-0040`.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo kernel-clippy` clean.
+- [x] `cargo host-test` passes (no host-test changes expected; the kernel crate is not modified beyond doc comments).
+- [x] `tools/smoke.sh --int` PASS (BSP code changes).
+- [x] No new `unsafe`; the assertion sits outside the existing `unsafe` block, so no audit entry is needed. UNSAFE-2026-0028's own text is corrected by [T-069](T-069-unsafe-log-corrections.md), not here.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0028` and `Refs: ADR-0040`.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -63,3 +63,4 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Codex | Both independent implementation rounds recorded in [code](../../reviews/code-reviews/2026-12-12-phase-b2-step1.md) and [security](../../reviews/security-reviews/2026-12-12-phase-b2-step1.md) reviews. Runtime candidate `4d95f72`, documentation fixes through `1a6b2c0`. Maintainer review and merge pending. |

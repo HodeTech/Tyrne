@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -23,12 +23,12 @@ The extra item is a false safety premise. The SAFETY comment on the frame-zeroin
 
 ## Acceptance criteria
 
-- [ ] `Pmm::free_frame` returns `Err(PmmError::MisalignedAddress)` for a PA that is not `PAGE_SIZE`-aligned, as its first check (`if !pa.0.is_multiple_of(PAGE_SIZE)`), leaving state byte-stable; the `free_frame` doc comment (`pmm.rs:488-503`) and the `PmmError::MisalignedAddress` doc (`:46-51`) agree with the behaviour.
-- [ ] `Pmm::new` skips the pairwise overlap check for any range with `frame_count() == 0`, so a zero-length range nested in (or touching) another range is accepted with consistent `reserved_count`/bitmap parity; real overlaps are still rejected.
-- [ ] `Pmm::new` rejects an inverted extent (`extent.end.0 < extent.start.0`) with `Err(PmmError::OutOfRange)` immediately after the alignment check; a zero-length extent (`end == start`) behaves as before. The `Pmm::new` doc comment (`pmm.rs:153-197`) lists the new validation.
-- [ ] Tests: new unit tests fail before and pass after for each new path that can be constructed: zero-length nested range accepted; inverted extent rejected; free of a misaligned frame rejected **only if** a sound test-only construction exists (a test-only `unsafe` construction with a SAFETY comment, see Design notes; this task does not require one) — otherwise the guard is verified by code inspection plus the doc comment, and that decision is recorded in the review history; and a reserved-range capacity boundary pair mirroring the exact-fit half of `new_rejects_extent_larger_than_bitmap` (`pmm.rs:1405`): exactly `R` reserved ranges accepted, `R + 1` rejected (`new_rejects_too_many_reserved_ranges`, `:831`, covers only the reject side).
-- [ ] The false premise is corrected as a comment-only change: the SAFETY text at `pmm.rs:450-453` no longer claims `set_bit` atomicity and says the bitmap is plain non-atomic, so SMP safety needs a lock or atomics (Phase C, `phase-c.md` "Entry gate"); every other `atomic`/`SMP` mention in the file was reviewed (`grep -n -i 'atomic\|SMP' kernel/src/mm/pmm.rs`) and reworded where it implies the bitmap is already SMP-safe. The diff for this criterion touches no executable line.
-- [ ] `cargo miri test -p tyrne-kernel` stays clean with the new tests.
+- [x] `Pmm::free_frame` returns `Err(PmmError::MisalignedAddress)` for a PA that is not `PAGE_SIZE`-aligned, as its first check (`if !pa.0.is_multiple_of(PAGE_SIZE)`), leaving state byte-stable; the `free_frame` doc comment (`pmm.rs:488-503`) and the `PmmError::MisalignedAddress` doc (`:46-51`) agree with the behaviour.
+- [x] `Pmm::new` skips the pairwise overlap check for any range with `frame_count() == 0`, so a zero-length range nested in (or touching) another range is accepted with consistent `reserved_count`/bitmap parity; real overlaps are still rejected.
+- [x] `Pmm::new` rejects an inverted extent (`extent.end.0 < extent.start.0`) with `Err(PmmError::OutOfRange)` immediately after the alignment check; a zero-length extent (`end == start`) behaves as before. The `Pmm::new` doc comment (`pmm.rs:153-197`) lists the new validation.
+- [x] Tests: new unit tests fail before and pass after for each new path that can be constructed: zero-length nested range accepted; inverted extent rejected; free of a misaligned frame rejected **only if** a sound test-only construction exists (a test-only `unsafe` construction with a SAFETY comment, see Design notes; this task does not require one) — otherwise the guard is verified by code inspection plus the doc comment, and that decision is recorded in the review history; and a reserved-range capacity boundary pair mirroring the exact-fit half of `new_rejects_extent_larger_than_bitmap` (`pmm.rs:1405`): exactly `R` reserved ranges accepted, `R + 1` rejected (`new_rejects_too_many_reserved_ranges`, `:831`, covers only the reject side).
+- [x] The false premise is corrected as a comment-only change: the SAFETY text at `pmm.rs:450-453` no longer claims `set_bit` atomicity and says the bitmap is plain non-atomic, so SMP safety needs a lock or atomics (Phase C, `phase-c.md` "Entry gate"); every other `atomic`/`SMP` mention in the file was reviewed (`grep -n -i 'atomic\|SMP' kernel/src/mm/pmm.rs`) and reworded where it implies the bitmap is already SMP-safe. The diff for this criterion touches no executable line.
+- [x] `cargo miri test -p tyrne-kernel` stays clean with the new tests.
 
 ## Out of scope
 
@@ -44,15 +44,15 @@ Each fix follows the phase item. `free_frame`: add `if !pa.0.is_multiple_of(PAGE
 
 Beyond the acceptance criteria:
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo kernel-clippy` clean.
-- [ ] `cargo host-test` passes with the new tests added.
-- [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (kernel code changes).
-- [ ] `tools/smoke.sh --int` PASS (the BSP builds its PMM through `Pmm::new` at boot; confirm the `pmm initialized` banner is unchanged).
-- [ ] No new `unsafe`; the SAFETY comment edit does not change the operation, and UNSAFE-2026-0026 already says a future SMP bitmap "will need atomic compare-exchange" (`docs/audits/unsafe-log.md:570`), so no Amendment is expected. Confirm and record that in the review history.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0035` and `Refs: ADR-0040`.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo kernel-clippy` clean.
+- [x] `cargo host-test` passes with the new tests added.
+- [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (kernel code changes).
+- [x] `tools/smoke.sh --int` PASS (the BSP builds its PMM through `Pmm::new` at boot; confirm the `pmm initialized` banner is unchanged).
+- [x] No new `unsafe`; the SAFETY comment edit does not change the operation, and UNSAFE-2026-0026 already says a future SMP bitmap "will need atomic compare-exchange" (`docs/audits/unsafe-log.md:570`), so no Amendment is expected. Confirm and record that in the review history.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0035` and `Refs: ADR-0040`.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -66,3 +66,4 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Codex | Both independent implementation rounds recorded in [code](../../reviews/code-reviews/2026-12-12-phase-b2-step1.md) and [security](../../reviews/security-reviews/2026-12-12-phase-b2-step1.md) reviews. Runtime candidate `4d95f72`, documentation fixes through `1a6b2c0`. Maintainer review and merge pending. |
