@@ -153,6 +153,8 @@ flowchart LR
     T034 --> T074
     T047[T-047 roadmap sync] --> T074
     T054 --> T074
+    T069[T-069 audit corrections] --> T076[T-076 v1 boot annotations]
+    T072 --> T076
 ```
 
 ## Remaining work after Track B.2-2 completion

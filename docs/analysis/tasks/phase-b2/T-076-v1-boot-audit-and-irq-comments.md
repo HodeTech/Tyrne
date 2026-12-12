@@ -48,7 +48,7 @@ This pull-forward consumes two v1 documentation findings from the Phase C review
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-12 | Delegated readiness decision | Opened under Track B.2-5. Both prerequisite steps have reviewed evidence under ADR-0045. |
-| 2026-12-12 | Implementing agent | `eea7369` corrects ten normal-boot and three perf-boot tags and updates the AArch32 and unhandled IRQ comments. No executable token or assembly directive changes. The two legitimate PL011 coordinates remain. |
+| 2026-12-12 | Implementing agent | `eea7369` corrects ten `kernel_main_high` and three `perf_bench::run` tags and updates the AArch32 and unhandled IRQ comments. No executable token or assembly directive changes. The two legitimate PL011 coordinates remain. |
 
 Both archives, `e86aec9` and `eea7369`, built with the same profile and matching hello image. The flat load bytes extracted with `llvm-objcopy -O binary` were identical for all six profile and feature combinations.
 
@@ -62,3 +62,5 @@ Both archives, `e86aec9` and `eea7369`, built with the same profile and matching
 | Release | Paired perf and console | `60175087bfcce3aad928600d08efc7fbbc08671bd180549606285436855c0b5b` |
 
 The four ordinary images passed the readiness baseline smoke. The [unsafe log](../../../audits/unsafe-log.md#unsafe-2026-0010--unsafe-impl-sync-for-staticcellt) records the corrected source extent. The [readiness index](../../../roadmap/phases/phase-c.md#phase-c-readiness-index) places the remaining cross-core sharing and interrupt obligations with their Phase C owners.
+
+Round 1 also reconciled the vector-table prologue and its two live sync slots in `8e58061`. ADR-0037 explains the existing EL0 interrupt mask. The source still routes the only handled IRQ class to the current-EL SPx vector.

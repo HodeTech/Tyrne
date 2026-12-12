@@ -63,7 +63,7 @@ The single-core mode marker would describe a build choice without enforcing sync
 
 ### One-core opening baseline
 
-This baseline is from frozen `eea7369d21dafd11bd592d75f5c1867952f730d3` on native Apple Silicon ARM64, pinned nightly and QEMU 11.1.1 TCG. Retain this source for the first Phase C before-and-after comparison.
+This baseline is from frozen `eea7369d21dafd11bd592d75f5c1867952f730d3` on native Apple Silicon ARM64, Rust nightly pinned to 2026-01-15, QEMU 11.1.1 TCG and local cargo-llvm-cov 0.9.0. The hosted coverage recipe currently pins cargo-llvm-cov 0.6.16. Retain this source for the first Phase C before-and-after comparison.
 
 | Verification | Result |
 |---|---|
@@ -73,3 +73,27 @@ This baseline is from frozen `eea7369d21dafd11bd592d75f5c1867952f730d3` on nativ
 | `tools/smoke.sh --smp 1 --int` | Four profile and feature combinations pass. Every run records two EL0-to-EL1 SVCs, the exit and completion markers in order, and zero other fault classes. Only the enabled feature emits the greeting. |
 
 The [readiness index](../../../roadmap/phases/phase-c.md#phase-c-readiness-index) maps all 46 review observations, seven Phase B carry-forwards and five B.2 prerequisites. Each original observation is linked separately. C1 through C5 link the index from their own requirements, and each planned ADR has one purpose identity and one owning milestone under T-054. The run used one core and gives baseline evidence for the current flags and build pipeline. C1 owns the first secondary-core runtime evidence.
+
+
+### Recorded smoke excerpt
+
+Each run supplied its explicitly built, matching ELF to smoke. Compile userland in the same profile before its BSP, and pass `--features debug-console` when building the enabled BSP. The following are the recorded 1-based line numbers in the PID-suffixed raw logs.
+
+| Invocation flags for `tools/smoke.sh` | CPU 0 SVC markers | EL0-to-EL1 entry lines | Greeting | Task exit | Completion |
+|---|---:|---:|---:|---:|---:|
+| `--smp 1 --int --timeout 3` | 11, 18 | 12, 19 | — | 24 | 27 |
+| `--smp 1 --int --timeout 3 --debug-console` | 11, 19 | 12, 20 | 17 | 25 | 28 |
+| `--smp 1 --int --timeout 3 --release` | 11, 18 | 12, 19 | — | 24 | 27 |
+| `--smp 1 --int --timeout 3 --release --debug-console` | 11, 19 | 12, 20 | 17 | 25 | 28 |
+
+Selected lines, in their original order, from the debug console-enabled run:
+
+```text
+Taking exception 2 [SVC] on CPU 0
+...from EL0 to EL1
+hello from userspace
+Taking exception 2 [SVC] on CPU 0
+...from EL0 to EL1
+tyrne: userspace task exited
+tyrne: all tasks complete
+```

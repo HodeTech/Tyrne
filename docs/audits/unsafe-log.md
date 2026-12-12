@@ -453,6 +453,10 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
   **Review recording (2026-12-12, T-070).** `b2step4_r1_security` independently checked the IRQ layout, and `b2step4_r2_security` approves the reviewed source through `c260142`. The [security report](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step4.md) records the scoped evidence. Maintainer PR review remains pending.
 
+**Amendment (2026-12-12, commit `8e58061`): State the live EL0 vector and IRQ scope.** The original single-entry description predates T-028. Ordinary AArch64 EL0 enters the common SVC trampoline through `+0x400`, under UNSAFE-2026-0029. The `+0x280` current-EL SPx slot remains the only handled IRQ slot. The observed two SVCs establish the normal synchronous path. V1 EL0 entry masks IRQs under ADR-0037, and end-to-end timer delivery remains a C3 readiness requirement. T-076 changes source comments and keeps the vector instructions and calling conventions intact.
+
+- **Reviewed by:** implementing agent. Independent security review required before merge.
+
 ### UNSAFE-2026-0021 — EL1 virtual generic-timer compare-register writes
 
 - **Introduced:** 2026-04-28, [T-012 — Exception infrastructure and interrupt delivery](../analysis/tasks/phase-b/T-012-exception-and-irq-infrastructure.md). Lights up the IRQ-armed half of the [`Timer`](../../hal/src/timer.rs) trait the time-source half (T-009 / UNSAFE-2026-0015) left as `unimplemented!()`.
