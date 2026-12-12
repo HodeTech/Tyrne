@@ -70,22 +70,22 @@ pub struct TrapFrame {
     pub elr_spsr: [u64; 2],
     /// Padding — keeps the frame at 192 bytes total (16-byte SP-aligned).
     ///
-    /// **Deliberately uninitialised.** The `vectors.s` trampoline does
-    /// `sub sp, sp, #192` and writes only offsets `0x00..0xB0`; this slot
-    /// (`[sp, #0xB0]`) is left holding whatever was previously on the
-    /// stack. `irq_entry` never reads it, so this is sound. Because the
-    /// slot holds stale kernel-stack bytes, the hand-written `Debug` impl
-    /// below redacts it (C7-010) so that printing a `TrapFrame` can never
-    /// leak those 16 bytes into a log or panic message; zero it in the
-    /// trampoline as well if the raw value is ever genuinely needed.
+    /// The trampoline reserves 192 bytes and writes offsets `0x00..0xB0`.
+    /// The final 16 bytes at `0xB0` remain uninitialized. `irq_entry`
+    /// receives a raw pointer and leaves it unused. A future full-frame
+    /// reference requires initializing the reserved array or representing
+    /// it with `MaybeUninit` before forming the reference.
+    /// The `Debug` implementation omits this field because it has no
+    /// diagnostic value. Its formatting applies only after a valid Rust
+    /// frame reference has been established.
     pub _reserved: [u64; 2],
 }
 
 impl fmt::Debug for TrapFrame {
-    /// Formats every saved-register field but **redacts `_reserved`**:
-    /// that slot is deliberately uninitialised (see its field note), so
-    /// emitting it would leak up to 16 bytes of stale kernel-stack
-    /// contents (C7-010). Redaction closes that path with no per-IRQ cost.
+    /// Formats saved registers and redacts the reserved field (C7-010).
+    /// Formatting requires a valid `&TrapFrame`. The raw assembly frame
+    /// cannot be borrowed for this purpose until the reserved field's
+    /// representation or initialization satisfies Rust validity.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TrapFrame")
             .field("x0_x1", &self.x0_x1)
@@ -161,17 +161,17 @@ impl PanicClass {
 /// IRQ-dispatch entry point.
 ///
 /// Called by the asm trampoline at vector offset `+0x280` after the
-/// caller-saved register frame is on the stack. The frame pointer is
-/// the trampoline's `sp` at the time of the `bl irq_entry`; the Rust
-/// function may read or modify the frame to alter return-PSTATE if
-/// needed (v1 does not).
+/// caller-saved register frame is on the stack. The raw pointer is the
+/// trampoline's `sp` at the time of `bl irq_entry`. The handler leaves
+/// that pointer unused and returns normally. Assembly then restores
+/// the initialized register slots and executes `eret`.
 ///
 /// # Safety
 ///
-/// `frame` is guaranteed valid by the trampoline (constructed via
-/// `stp` immediately before the `bl`); the function dereferences it
-/// only inside `unsafe` blocks. The function returns to the
-/// trampoline normally — the asm does the `eret`.
+/// The trampoline supplies aligned stack storage and initializes the
+/// register slots that it restores. The reserved field is unwritten.
+/// The handler forms no borrow from `_frame`. Borrowing the full frame
+/// in a future implementation requires the reserved-field validity above.
 ///
 /// **Why `unsafe` is required:** the function is `extern "C"` so the
 /// trampoline can `bl` it; the AAPCS64 contract is upheld by the
@@ -186,13 +186,13 @@ impl PanicClass {
 /// is the safer default.
 ///
 /// Audit: UNSAFE-2026-0020.
-// `_frame` is unused in v1: the asm trampoline at `vectors.s+0x280`
-// constructs the `TrapFrame` and passes its pointer in `x0` for ABI
-// uniformity; future arcs (preemption, ESR/ELR-aware diagnostics, the
-// scheduler-wake hook this entry's UNSAFE-2026-0014 Amendment names)
-// will read or modify the frame. Kept named with a leading underscore
-// so the compiler does not warn while the parameter remains live in
-// the signature for the trampoline's calling-convention contract.
+// The trampoline at `vectors.s+0x280` passes the frame address in `x0`
+// for its calling convention. `_frame` remains unused in v1.
+// Preemption or register-aware diagnostics can use the saved register
+// slots after checking their types and initialization. A whole-frame
+// borrow also requires the reserved-field representation or initial
+// stores described above. The scheduler-wake audit remains under
+// UNSAFE-2026-0014.
 #[unsafe(no_mangle)]
 #[allow(
     clippy::panic,
