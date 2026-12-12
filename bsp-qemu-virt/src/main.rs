@@ -48,19 +48,21 @@ use core::arch::global_asm;
 use core::cell::UnsafeCell;
 use core::fmt::Write;
 mod primary;
-#[cfg(feature = "irq-check")]
+#[cfg(any(feature = "irq-check", feature = "preempt"))]
 mod run;
-#[cfg(feature = "irq-check")]
+#[cfg(any(feature = "irq-check", feature = "preempt"))]
 mod run_gate;
 #[cfg(all(
-    feature = "irq-check",
+    any(feature = "irq-check", feature = "preempt"),
     any(
         feature = "perf-bench",
         feature = "mmu-range-test",
         feature = "smp-bad-token"
     )
 ))]
-compile_error!("irq-check requires a dedicated image");
+compile_error!("run mode requires a dedicated image");
+#[cfg(all(feature = "irq-check", feature = "preempt"))]
+compile_error!("select one run mode");
 use core::panic::PanicInfo;
 use primary::{Owned, PerCore, Primary};
 use tyrne_kernel::sync::IrqLock;
@@ -310,7 +312,7 @@ static BOOTSTRAP_AS_TABLE: Owned<CapabilityTable> = Owned::new();
 ///
 /// [adr-0029]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0029-initial-userspace-image-format.md
 /// [adr-0039]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0039-userland-build-pipeline.md
-#[cfg(not(feature = "irq-check"))]
+#[cfg(not(any(feature = "irq-check", feature = "preempt")))]
 static USERSPACE_IMAGE: &[u8] = include_bytes!("../../userland/hello/hello.bin");
 
 /// Base VA the loader places the image at — userspace VA range per
@@ -329,6 +331,9 @@ const USERSPACE_IMAGE_BASE_VA: usize = 0x0080_0000;
 // Trusted A64: add x0, x0, #1 / b .-4. No memory, calls or authority.
 #[cfg(feature = "irq-check")]
 static USERSPACE_IMAGE: &[u8] = &[0x00, 0x04, 0x00, 0x91, 0xff, 0xff, 0xff, 0x17];
+
+#[cfg(feature = "preempt")]
+static USERSPACE_IMAGE: &[u8] = run::MIXED;
 
 /// Stack region size in `PAGE_SIZE`-multiples. Minimum 1; v1's
 /// placeholder never pushes to its stack but the loader requires a
@@ -1227,9 +1232,9 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
                         // The IRQ checker can substitute one instruction
                         // in a private ELF. Keep the loader read observable
                         // in optimized builds, too.
-                        #[cfg(feature = "irq-check")]
+                        #[cfg(any(feature = "irq-check", feature = "preempt"))]
                         core::hint::black_box(USERSPACE_IMAGE),
-                        #[cfg(not(feature = "irq-check"))]
+                        #[cfg(not(any(feature = "irq-check", feature = "preempt")))]
                         USERSPACE_IMAGE,
                         pmm,
                         mmu,
@@ -1286,6 +1291,8 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
         // The arena borrow ends before scheduler publication.
         // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
         TASK_ARENA.init(TaskArena::default());
+        #[cfg(feature = "preempt")]
+        run::boot(count, target, &loaded);
         // SAFETY: `TASK_ARENA` was just written above; momentary `&mut` is
         // scoped to these three `create_task` calls and drops before any task
         // runs. Audit: UNSAFE-2026-0014.
@@ -1372,7 +1379,10 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
         // also gives it the least-privilege console capability at the ABI
         // handle `tyrne_user::HELLO_CONSOLE_CAP`.
         let user_task_table = CapabilityTable::new();
-        #[cfg(all(feature = "debug-console", not(feature = "irq-check")))]
+        #[cfg(all(
+            feature = "debug-console",
+            not(any(feature = "irq-check", feature = "preempt"))
+        ))]
         let user_task_table = {
             let mut table = user_task_table;
             let console_cap = table
@@ -1531,7 +1541,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    #[cfg(feature = "irq-check")]
+    #[cfg(any(feature = "irq-check", feature = "preempt"))]
     if run::started() {
         run::fail();
     }

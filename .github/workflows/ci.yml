@@ -341,6 +341,12 @@ jobs:
         run: tools/test-irq.sh "$SMOKE_EVIDENCE/irq"
       - name: Bound compiled asynchronous paths on the tested revision
         run: python3 tools/reproduce-svc-stack-budget.py --revision HEAD --irq --tested "$SMOKE_EVIDENCE/irq" 2>&1 | tee "$SMOKE_EVIDENCE/irq/stack.log"
+      - name: Verify real EL0 boundary rejections
+        run: python3 tools/test-el0-boundaries.py --artifacts "$SMOKE_EVIDENCE/boundaries" 2>&1 | tee "$SMOKE_EVIDENCE/boundaries.log"
+      - name: Check pinned task rotation, idle wake and terminal controls
+        run: |
+          python3 tools/test-preempt.py --artifacts "$SMOKE_EVIDENCE/preempt" 2>&1 | tee "$SMOKE_EVIDENCE/preempt.log"
+          python3 tools/reproduce-svc-stack-budget.py --revision HEAD --preempt --tested "$SMOKE_EVIDENCE/preempt" 2>&1 | tee "$SMOKE_EVIDENCE/preempt/stack.log"
       - name: Check actual BSP MMU address-range errors in EL1
         env:
           CARGO_TARGET_DIR: target/mmu-range

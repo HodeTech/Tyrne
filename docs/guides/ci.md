@@ -286,3 +286,7 @@ Immediately before the narrow required-status-checks PATCH, the complete policy 
 ## Local timer controls
 
 The QEMU smoke job runs [test-irq.sh](../../tools/test-irq.sh) and retains the ELF inputs and per-run observations under `irq/`. The positive workload must report all CPUs, preserve the supported register set, show the expected IRQ origins and finish in masked parks. QEMU GIC trace events verify the empty read and every source assertion, IAR, deassertion and EOIR. A separate build compares stock and stack-metadata text and bounds the setup, IRQ and terminal paths. Privilege controls require the exact failing EL0 instruction and syndrome. [Local reproduction](run-under-qemu.md#verify-asynchronous-timer-entry) includes separate compiled stack checks.
+
+## Pinned execution checks
+
+The QEMU job runs [private caller rejections](../../tools/test-el0-boundaries.py) and the [preemptive matrix](../../tools/test-preempt.py). It retains exercised images, terminal observations and exception logs. The stack checker must match tested text to both rebuilt variants. Run the [same commands locally](run-under-qemu.md#exercise-pinned-preemption).

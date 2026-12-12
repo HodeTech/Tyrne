@@ -1216,3 +1216,23 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, commit d8b9fd2 and T-081 second review).** In `run.rs`, `tyrne_irq_report` accepts the unique peer's aligned AtomicU32 word and final tick count. It release-stores once and branches immediately to the masked park. A Rust wrapper could write to the stack after terminal publication. The linked check pins both instructions. CPU 0 acquires all terminal reports and rechecks the deadline and failure before output. The run stack bound includes panic machinery through the post-release failure tail. Only the unreleased boot diagnostic is unreachable from run mode.
 
 **Review recording (2026-12-12, T-081):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-irq.md) cover UNSAFE-2026-0040 through 0042 plus the amended legacy sites and the corresponding amendments.
+
+### UNSAFE-2026-0043 — Retained preemptive banks
+
+- **Introduced:** 2026-12-12, T-082.
+- **Location:** `bsp-qemu-virt/src/preempt.rs`, Bank, register, populate, boot, local, select and syscall.
+- **Operation:** Publish one static bank of non-Sync, interior-mutable task storage per affinity.
+- **Invariants:** The primary initializes all cells before C1 with one exclusive boot writer. No mutable references survive release. During a run, acquire admission, full affinity and no migration identify a unique bank. A checked guard enforces each exclusive transaction under masks. A binding has one distinct table, full Task and AS identities, one window and unique loaded leaves. Physical roots and backing remain sealed. No guard crosses an exception return. A fault abandons only local application state.
+- **Rejected alternatives:** A global lock could admit foreign access or remain held across a switch. An unchecked pointer per user could alias another running table.
+- **Reviewed by:** Implementing agent, independent verdicts follow source review.
+- **Status:** Active.
+
+### UNSAFE-2026-0044 — Complete preemptive SVC, idle entry and terminal stop
+
+- **Introduced:** 2026-12-12, T-082.
+- **Location:** `bsp-qemu-virt/src/run_vectors.s` and `preempt.rs`, tyrne_svc_entry, tyrne_idle_check and check_stop.
+- **Operation:** Share the complete save and restore between IRQ and SVC, read ESR, reserve the idle return slot, deliver a masked WFI wake and publish terminal acknowledgements.
+- **Invariants:** Only AArch64 lower-EL SVC64 enters dispatch. The caller is checked against the retained generation, bank, private stack and live root. Every byte is initialized before Rust access. The idle poll runs below the reserved slot. It drops all state before the stackless WFI boundary. An EL1 IRQ can interrupt only this boundary. Stop masks before publishing, quiesces the local timer, writes its own word once and never resumes application access. Nothing is recovered or freed. Only all admitted reports count as complete.
+- **Rejected alternatives:** The cooperative save cannot protect an arbitrary interruption. A Rust prologue could consume a suspect stack. A wake by store or SEV alone does not establish WFI delivery.
+- **Reviewed by:** Implementing agent, independent verdicts follow source review.
+- **Status:** Active.

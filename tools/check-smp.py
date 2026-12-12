@@ -212,7 +212,7 @@ def check_row(row, index, count, s, cpu, *, parked=True):
     return v["bank"]
 
 
-def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), inspect=None):
+def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), inspect=None, observed=None):
     def expired(*_):
         raise TimeoutError("independent boot deadline exceeded")
 
@@ -261,6 +261,8 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
                 if any(marker in text for marker in (FAILED, UNSUPPORTED, "boot-to-end elapsed", "panic", *stop_on)):
                     break
                 if trap_stop and trace.exists() and trap_stop in trace.read_text(errors="replace"):
+                    break
+                if observed and observed(request, symbols, args):
                     break
                 time.sleep(.01)
             time.sleep(.03)

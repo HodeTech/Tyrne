@@ -154,3 +154,7 @@ Physical ownership/derive correlation, AS/object destruction and hostile fault h
 - [MMU trait and helpers](../../hal/src/mmu/mod.rs), [descriptor encoders/tests](../../hal/src/mmu/vmsav8.rs).
 - [BSP mapper](../../bsp-qemu-virt/src/mmu.rs), [bootstrap](../../bsp-qemu-virt/src/mmu_bootstrap.rs), [linker](../../bsp-qemu-virt/linker.ld).
 - [Boot](boot.md), [HAL](hal.md), [exceptions](exceptions.md), [scheduler](scheduler.md), [security model](security-model.md).
+
+## C3 owner-only activation
+
+The [preemptive BSP](../../bsp-qemu-virt/src/preempt.rs) retains the frozen Task and AS arenas, management table, roots, code, stacks and private capability tables for the entire boot. The largest workload has six disjoint user roots. A sealed registration is the only additional input accepted by the local run-mode activation path. It requires the matching admitted affinity and complete TTBR0/TCR readback. A root change uses the existing empty L0 interval with VMALLE1. No peer changes descriptors or reclaims backing. Full running identity and exclusive local access last through dispatch. The cooperative and perf paths keep primary-only activation.

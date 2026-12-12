@@ -125,7 +125,7 @@ A non-yielding task starves cooperative work; IRQ infrastructure does not make s
 
 ## Open questions
 
-[Phase C](../roadmap/phases/phase-c.md) owns priorities/preemption/SMP and the atomic caller-binding checkpoint before C2/C3. Object destruction and exit reclamation need their lifecycle decision; [Phase E](../roadmap/phases/phase-e.md) owns untrusted capability/service exposure. Multiple waiters and wake policy need a revised IPC/scheduling contract. Existing 4 KiB SP_EL1 stacks need the separately tracked high-water check before IRQ-rich execution.
+The cooperative 4 KiB stacks retain the returning SVC budget. Preemptive execution uses separate 16 KiB stacks. Multiple waiters, migration and active object destruction remain outside the pinned workload. [Phase E](../roadmap/phases/phase-e.md) owns untrusted services.
 
 ## References
 
@@ -143,3 +143,24 @@ A non-yielding task starves cooperative work; IRQ infrastructure does not make s
 ## C3 interrupt boundary
 
 The [IRQ qualification image](exceptions.md#dispatch-flow-irq-path) exercises complete asynchronous exception return on local stacks, without selecting work. At this boundary a parked bank is still reserved to its own CPU. Timer handling never enters the cooperative switch or retains a dynamic borrow across ERET.
+
+## Pinned preemptive mode
+
+The `preempt` image uses [ADR-0052](../decisions/0052-pinned-preemption.md). Its [fixed ready set](../../kernel/src/sched/pinned.rs) is local to one admitted affinity. A slot is Unused, Ready, Running, Blocked or Retired. Selection starts at the successor of the last running slot and visits at most the number of slots. Idle has no slot. Waking a running, retired, unknown or already ready task has no effect. There is no migration or reuse.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Ready
+    Ready --> Running: select
+    Running --> Ready: timer or explicit yield
+    Running --> Running: ordinary returning SVC
+    Running --> Blocked: explicit suspension
+    Blocked --> Ready: owner accepts wake
+    Running --> Retired: exit and seal
+```
+
+[Boot](../../bsp-qemu-virt/src/preempt.rs) checks the real Task, AS, code and stack identities. CPU 0 loads two independent counting programs and one mixed syscall program locally plus one counting program on each peer. At four CPUs the image uses six live user roots and the bootstrap slot. Each distinct table belongs to one bank and local index. Every startup bank becomes immutable or exclusively local before release. No task runs before the setup decision. Execution revalidates the frozen handles, assigned table and actual low root. A normal trap returns through the full run frame. Neither a borrow nor a lock crosses ERET.
+
+The two counters advance at EL0 without yielding. Each task exits only after reaching 2^26. The third program yields, checks its result on resumption, verifies rejection of syscall zero and exits. The fixed examples check user register, vector, FP and thread state against distinct initial values at every transition. Only the user code's known outputs may change. The periodic local virtual timer rotates each resumable user once per eligible delivery. SVC work never resets an overdue timer.
+
+On empty selection the owner activates the empty low root and enters a fresh masked EL1 continuation. The owner rechecks stop and readiness before DSB and WFI. IRQ delivery opens only on the stackless path after wake. The next masked poll rechecks work. PPI 27 stays enabled through idle until terminal stop. The observer verifies exit counts, switch order while both counters are runnable, overlapping counter advances, terminal acknowledgements and each vCPU's masked PC.

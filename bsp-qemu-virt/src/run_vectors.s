@@ -22,7 +22,11 @@ tyrne_run_vectors:
     .balign 128
     b tyrne_run_fault   // +0x380
     .balign 128
+    .if {preempt}
+    b tyrne_svc_save    // +0x400
+    .else
     b tyrne_run_fault   // +0x400
+    .endif
     .balign 128
     b tyrne_irq_save   // +0x480
     .balign 128
@@ -46,9 +50,27 @@ tyrne_run_fault:
     add x0, x0, :lo12:TYRNE_FAILED
     mov w1, #1
     stlr w1, [x0]
+    .if {preempt}
+.global tyrne_run_stop
+tyrne_run_stop:
+    msr daifset, #0xf
+    .endif
     mov x1, #2
     msr cntv_ctl_el0, x1
     isb
+    .if {preempt}
+    // Only the admitted, non-migrating owner writes this word. Stop
+    // remains possible even if a fault interrupted a Rust borrow.
+    mrs x2, mpidr_el1
+    and x2, x2, #0xff
+    cmp x2, #3
+    b.hi tyrne_rejected
+    adrp x3, TYRNE_STOPPED
+    add x3, x3, :lo12:TYRNE_STOPPED
+    add x3, x3, x2, lsl #2
+    mov w1, #1
+    stlr w1, [x3]
+    .endif
     b tyrne_rejected
 
 .global tyrne_irq_spin
@@ -60,8 +82,7 @@ tyrne_irq_spin:
  * GPR pairs 0..239, LR/SP_EL0 240, ELR/SPSR 256, Q0..Q31
  * 272..783, FPCR/FPSR 784, thread pair 800, privileged ID/zero 816.
  */
-.global tyrne_irq_save
-tyrne_irq_save:
+.macro save_run handler
     sub sp, sp, #832
     stp x0, x1, [sp, #0]
     stp x2, x3, [sp, #16]
@@ -112,7 +133,37 @@ tyrne_irq_save:
     msr fpsr, xzr
     clrex
     mov x0, sp
-    bl tyrne_timer_entry
+    bl \handler
+.endm
+
+.if {preempt}
+.global tyrne_svc_save
+tyrne_svc_save:
+    save_run tyrne_svc_entry
+    b tyrne_run_restore
+
+// SP is the private top. Poll only while masked. A pending enabled
+// interrupt wakes WFI before delivery at the stackless boundary.
+.global tyrne_run_idle
+tyrne_run_idle:
+    sub sp, sp, #832
+    bl tyrne_idle_check
+    cbnz x0, tyrne_run_restore
+    add sp, sp, #832
+    dsb sy
+    wfi
+    msr daifclr, #2
+.global tyrne_idle_delivery
+tyrne_idle_delivery:
+    isb
+    msr daifset, #2
+    isb
+    b tyrne_run_idle
+.endif
+
+.global tyrne_irq_save
+tyrne_irq_save:
+    save_run tyrne_timer_entry
 
 .global tyrne_run_restore
 tyrne_run_restore:

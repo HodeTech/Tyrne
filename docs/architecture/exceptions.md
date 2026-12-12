@@ -134,10 +134,16 @@ A complete frame costs 832 bytes and preserves FP/SIMD even across compiler-gene
 
 ## Open questions
 
-C3 scheduling requires additional syscall, idle-wake and fault-stop evidence. Phase D checks the hardware contract. Phase E owns fault supervision and lifecycle for untrusted services.
+C4 must establish independent wake and stop delivery without a timer. Phase D checks the hardware contract. Phase E owns fault supervision and lifecycle for untrusted services.
 
 ## References
 
 - [Boot](boot.md), [memory management](memory-management.md), [HAL](hal.md), [scheduler](scheduler.md), [security model](security-model.md).
 - [Kernel dispatcher and tests](../../kernel/src/syscall/dispatch.rs), [ABI](../../kernel/src/syscall/abi.rs), [unsafe audit](../audits/unsafe-log.md).
 - [ADR-0037](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption), [ADR-0039](../decisions/0039-userland-build-pipeline.md).
+
+## Preemptive exception returns
+
+In the [preemptive image](scheduler.md#pinned-preemptive-mode) the lower AArch64 synchronous vector also saves the complete 832-byte context. Only SVC64 from the registered EL0t context may dispatch. Other exceptions publish stop. The ABI status and payload occupy X0–X7. A successful yield stores its completed result before suspending. Exit selects another user or a clean masked idle continuation. The privileged thread pointer remains local.
+
+The stack budget includes the full reservation above masked setup, SVC, IRQ and idle polling. None overlap. The EL1 idle IRQ can interrupt only the stackless delivery boundary. Masked service never suspends a kernel stack. Guard checks supplement the linked call chain. The [observer](../../tools/test-preempt.py) examines the linked vector entries, timer traces and per-CPU stopped words without UART coordination.

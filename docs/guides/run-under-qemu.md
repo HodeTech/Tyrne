@@ -187,3 +187,16 @@ The helper prints the exception-log path. Inspect it for unexpected fault classe
 ## Verify asynchronous timer entry
 
 From a clean checkout set `dest=$(mktemp -d)` and run `tools/test-irq.sh "$dest"`. Use a QEMU build with GIC CPU interface and PPI trace events enabled. [QEMU 8.2](https://github.com/qemu/qemu/blob/v8.2.2/target/arm/helper.c#L10677-L10683) relies on guest SPSR checks. [QEMU 9](https://github.com/qemu/qemu/blob/v9.0.0/target/arm/helper.c) and later must also expose the exact saved flags in the trace. The script builds debug and release images both with and without `debug-console`, checks linked registers and executes 1, 2 and 4 CPUs under TCG. Inspect each log for the ELF digest, QMP park snapshot and precise IRQ counts. Private copies exercise privileged timer and DAIF writes. Synthetic rejection and the intentional missing-completion timeout are labeled separately. Use `python3 tools/reproduce-svc-stack-budget.py --revision HEAD --irq --tested "$dest"` for committed source stack bounds and omit `--irq` for the separate cooperative SVC budget.
+
+## Exercise pinned preemption
+
+Use a clean checkout or stage the complete change before running the private export tools. The printed Git tree identifies their inputs. From the repository root run the following commands against committed source.
+
+```sh
+dest=$(mktemp -d)
+python3 tools/test-el0-boundaries.py --artifacts "$dest/boundaries"
+python3 tools/test-preempt.py --artifacts "$dest/preempt"
+python3 tools/reproduce-svc-stack-budget.py --revision HEAD --preempt --tested "$dest/preempt"
+```
+
+Each image runs under an independent deadline. The harness reports exact input identities, GIC lifecycle, exception origins and per-owner observations. A private panic or non-SVC fault must stop every participant. With the final timer disabled the one-CPU negative must remain asleep without an acknowledgement. Suppressing a peer acknowledgement separately verifies that a parked PC cannot establish quiescence. No fault image is included in a normal build.

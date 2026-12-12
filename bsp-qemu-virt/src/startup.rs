@@ -43,7 +43,7 @@ unsafe extern "C" {
     static __boot_pt_l0_hh: u8;
     static __text_start: u8;
     static __text_end: u8;
-    #[cfg(not(feature = "irq-check"))]
+    #[cfg(not(any(feature = "irq-check", feature = "preempt")))]
     fn tyrne_publish_ready(slot: *mut u32) -> !;
 }
 
@@ -52,7 +52,7 @@ unsafe extern "C" {
 type Report = [u64; 11];
 static REPORTS: [[AtomicU64; 11]; MAX] = [const { [const { AtomicU64::new(0) }; 11] }; MAX];
 
-#[cfg(feature = "irq-check")]
+#[cfg(any(feature = "irq-check", feature = "preempt"))]
 pub(crate) fn online() -> u32 {
     TYRNE_BOOT.masks().1
 }
@@ -65,7 +65,9 @@ static BANKS: [AtomicU64; MAX] = [const { AtomicU64::new(0) }; MAX];
 
 fn record(id: usize, target: u32, here: &crate::primary::Local) {
     let sched = crate::SCHED.borrow(here);
-    if !sched.before_dispatch(id == 0) || crate::CPU.get(here).frequency_hz() == 0 {
+    if !sched.before_dispatch(id == 0 && !cfg!(feature = "preempt"))
+        || crate::CPU.get(here).frequency_hz() == 0
+    {
         cpu::park();
     }
     let bank = core::ptr::from_ref(&*sched) as u64;
@@ -170,13 +172,13 @@ unsafe extern "C" fn tyrne_peer_main(id: usize) -> ! {
     // release-publishes Ready then parks without another stack or payload
     // access, which a Rust function epilogue cannot guarantee.
     // Audit: UNSAFE-2026-0036.
-    #[cfg(feature = "irq-check")]
+    #[cfg(any(feature = "irq-check", feature = "preempt"))]
     // SAFETY: The same winning owner and publication as the park path.
     // The run entry needs a stackless wait after Ready. Audit: UNSAFE-2026-0041.
     unsafe {
         crate::run::publish(TYRNE_BOOT.slots[id].as_ptr())
     }
-    #[cfg(not(feature = "irq-check"))]
+    #[cfg(not(any(feature = "irq-check", feature = "preempt")))]
     // SAFETY: The assembly tail must not reuse this stack after Ready.
     // The winning peer supplies its own slot. Audit: UNSAFE-2026-0036.
     unsafe {

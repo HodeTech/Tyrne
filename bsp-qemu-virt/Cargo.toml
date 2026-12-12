@@ -23,6 +23,8 @@ debug-console = ["tyrne-kernel/debug-console"]
 mmu-range-test = []
 # Isolated register and local virtual timer qualification, without scheduling.
 irq-check = []
+# Pinned preemptive run mode (ADR-0052).
+preempt = []
 # Opt-in negative guest control. Corrupt the token only inside the peer stub.
 smp-bad-token = []
 # Off by default. Turns the BSP into a MEASUREMENT BUILD (T-029): instead of the

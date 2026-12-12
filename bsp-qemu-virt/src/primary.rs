@@ -23,7 +23,7 @@ pub(crate) struct Local {
 #[cfg(target_os = "none")]
 impl Local {
     /// Run code needs a completed C1 bank and the setup release.
-    #[cfg(feature = "irq-check")]
+    #[cfg(any(feature = "irq-check", feature = "preempt"))]
     pub(crate) fn admitted() -> Self {
         let id = usize::try_from(affinity()).unwrap_or_else(|_| crate::run::fail());
         if id >= 4 || !crate::run::started() || crate::startup::online() & (1 << id) == 0 {
@@ -35,7 +35,7 @@ impl Local {
         }
     }
 
-    #[cfg(feature = "irq-check")]
+    #[cfg(any(feature = "irq-check", feature = "preempt"))]
     pub(crate) const fn id(&self) -> usize {
         self.index
     }

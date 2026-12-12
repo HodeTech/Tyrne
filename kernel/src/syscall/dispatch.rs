@@ -162,6 +162,55 @@ pub struct SyscallContext<'a, M: Mmu> {
     pub mmu: &'a M,
 }
 
+/// Execute one pinned syscall. Return a notification target only after
+/// successful IPC commit. The caller releases all guards before wakeup,
+/// activation or exception return. The ordinary ABI remains unchanged.
+#[must_use]
+pub fn dispatch_pinned<M: Mmu>(
+    ipc: &mut crate::ipc::pinned::PinnedIpc,
+    owner: crate::ipc::pinned::Owner,
+    caller: SyscallCaller<'_, M::AddressSpace>,
+    console: &dyn Console,
+    mmu: &M,
+    args: SyscallArgs,
+) -> (SyscallEffect, Option<crate::ipc::pinned::Owner>) {
+    let handle = decode_required_cap_handle(args.args[0]);
+    let mut target = None;
+    let effect = match SyscallNumber::decode(args.number) {
+        Some(SyscallNumber::Send) => SyscallEffect::Resume(
+            match ipc.send(
+                handle,
+                caller.table,
+                decode_send_message(args.args),
+                super::abi::decode_cap_handle(args.args[5]),
+            ) {
+                Ok((outcome, receiver)) => {
+                    target = Some(receiver);
+                    SyscallReturn::ok().with_payload::<0>(encode_send_outcome(outcome))
+                }
+                Err(e) => SyscallReturn::error(e.into()),
+            },
+        ),
+        Some(SyscallNumber::Recv) => {
+            SyscallEffect::Resume(match ipc.recv(owner, handle, caller.table) {
+                Ok(outcome) => encode_recv_outcome(outcome),
+                Err(e) => SyscallReturn::error(e.into()),
+            })
+        }
+        _ => dispatch(
+            &mut SyscallContext {
+                ep_arena: &mut ipc.arena,
+                queues: &mut ipc.queues,
+                caller,
+                console,
+                mmu,
+            },
+            args,
+        ),
+    };
+    (effect, target)
+}
+
 /// Decode and execute one syscall, returning the trampoline's next action.
 ///
 /// **Panic-free on every syscall input.** An unrecognised number (including `0`

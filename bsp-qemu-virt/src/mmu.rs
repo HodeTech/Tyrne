@@ -103,15 +103,36 @@ pub(crate) fn installed(root: usize) -> bool {
 }
 
 pub(crate) fn activate_empty() {
+    crate::primary::require_primary();
     if !installed(empty_root()) {
         switch_low(None);
     }
 }
 
+/// Only a validated frozen registration can provide a run-mode root.
+#[cfg(feature = "preempt")]
+pub(crate) fn activate_run(here: &crate::primary::Local, target: Option<&crate::run::RunRoot>) {
+    if !SEALED.load(Ordering::Acquire) {
+        crate::run::fail();
+    }
+    let space = target.map(|root| root.for_owner(here));
+    let expected = space.map_or_else(empty_root, |s| s.root.as_usize());
+    if !installed(expected) {
+        switch_low(space);
+    }
+    if !installed(expected) {
+        crate::run::fail();
+    }
+}
+
+#[cfg(feature = "preempt")]
+pub(crate) fn idle_installed() -> bool {
+    installed(empty_root())
+}
+
 // Keep a single auditable instruction sequence for every driver instance.
 #[inline(never)]
 fn switch_low(space: Option<&QemuVirtAddressSpace>) {
-    crate::primary::require_primary();
     let mask: usize;
     // SAFETY: Only EL1 executes the transition. Verify every DAIF class
     // before changing translation state. No safe DAIF read exists.
@@ -305,6 +326,7 @@ unsafe impl Mmu for QemuVirtMmu {
     }
 
     fn activate(&self, as_: &Self::AddressSpace) {
+        crate::primary::require_primary();
         switch_low(Some(as_));
     }
 

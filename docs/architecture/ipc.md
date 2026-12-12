@@ -128,3 +128,9 @@ Multi-waiter wake policy, authenticated badges/reply-recv, notification waits an
 - [Scheduler](scheduler.md), [security model](security-model.md), [overview syscall surface](overview.md#syscall-surface).
 - [IPC source/tests](../../kernel/src/ipc/mod.rs), [capability table](../../kernel/src/cap/table.rs), [syscall dispatcher](../../kernel/src/syscall/dispatch.rs).
 - [T-003](../analysis/tasks/phase-a/T-003-ipc-primitives.md), [T-006](../analysis/tasks/phase-b/T-006-raw-pointer-scheduler-api.md), [T-011](../analysis/tasks/phase-b/T-011-missing-tests-bundle.md), [T-015](../analysis/tasks/phase-b/T-015-endpoint-rollback-cancel-recv.md).
+
+## Pinned receiver lifetime
+
+[PinnedIpc](../../kernel/src/ipc/pinned.rs) binds each granted receive endpoint to one full Task generation and owner CPU until retirement. The exclusive boot grant installs distinct nondelegable SEND and RECV rights. IPC validates the endpoint capability and transfer before checking live ownership and queue capacity. A committed send supplies its exact eventual notification target. The reservation survives a failed transfer, wrong receiver, duplicate registration or full destination table. Only its owner may cancel a pending wait. Repeating a wait before delivery returns QueueFull.
+
+On exit the domain seals all endpoints assigned to that owner. It cancels unfinished waits, retaining SendPending and RecvComplete messages and their capabilities in quarantine. Stale owners cannot collect or reuse those slots. The v1 nonblocking Pending and retry ABI is unchanged. The C3 counting tasks have no endpoint grants. Independent host tests exercise the same primitives under exclusive access. Shared delivery requires C4.

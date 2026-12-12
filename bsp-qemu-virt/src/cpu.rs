@@ -233,7 +233,7 @@ pub(crate) fn affinity() -> u64 {
 
 /// Terminal path. After run admission publish failure before parking.
 pub(crate) fn park() -> ! {
-    #[cfg(feature = "irq-check")]
+    #[cfg(any(feature = "irq-check", feature = "preempt"))]
     if crate::run::started() {
         crate::run::fail()
     }

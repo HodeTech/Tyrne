@@ -209,7 +209,11 @@ def capture_image(directory, profile, variant, feature, llvm, output, tested):
     }
     for suffix, command in commands.items():
         (output / f"{stem}.{suffix}").write_bytes(run(command, directory))
-    if feature.startswith("irq-check"):
+    if feature.startswith("preempt"):
+        for entry, spill in (("tyrne_run_ready", 832), ("tyrne_timer_entry", 832),
+                             ("tyrne_svc_entry", 832), ("tyrne_idle_check", 832)):
+            verify(output, stem, entry, spill, 16384 - 16)
+    elif feature.startswith("irq-check"):
         # The only interrupted EL1 code is stackless. The terminal
         # continuation runs after ERET with all masks set and a fresh SP.
         for entry, spill in (("tyrne_run_ready", 832), ("tyrne_timer_entry", 832), ("tyrne_irq_finish", 0)):
@@ -222,11 +226,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", default=SOURCE, help="Git revision to rebuild and review")
     parser.add_argument("--irq", action="store_true", help="check the isolated C3 IRQ and terminal stacks")
+    parser.add_argument("--preempt", action="store_true", help="bound C3 preemptive run-mode stacks")
     parser.add_argument("--tested", type=Path, help="compare the test-irq.sh guest images with bounded text")
     args = parser.parse_args()
     if args.tested:
-        if not args.irq:
-            parser.error("--tested requires --irq")
+        if not (args.irq or args.preempt):
+            parser.error("--tested requires --irq or --preempt")
         args.tested = args.tested.resolve()
     if not __debug__:
         parser.error("run without Python optimization so verification assertions are enabled")
@@ -242,6 +247,10 @@ def main():
         output.mkdir()
         print(f"Executable source {revision}", flush=True)
         features = (("irq", "irq-check"), ("irq-console", "irq-check,debug-console")) if args.irq else FEATURES
+        if args.preempt:
+            if args.irq:
+                parser.error("select only one run mode")
+            features = (("preempt", "preempt"), ("preempt-console", "preempt,debug-console"))
         for profile in ("debug", "release"):
             for variant, feature in features:
                 capture_image(directory, profile, variant, feature, llvm, output, args.tested)

@@ -117,7 +117,7 @@ User image pages are RX and stack pages RW-NX. Kernel RAM remains RWX-equivalent
 
 ### Fault containment
 
-Current malformed syscall inputs produce typed errors for the described boundary. A non-SVC EL0 synchronous exception reaches the kernel panic path. There is no implemented TaskFault supervisor message, restart, general cleanup or service-recovery protocol. Hello's Rust panic handler voluntarily calls task_exit(101); this is program behavior, not general execution-fault containment. Exit selects another task without reclaiming the old Task, AS, cap table or frames.
+Current malformed syscall inputs produce typed errors for the described boundary. A non-SVC EL0 synchronous exception reaches the compatibility panic path or the preemptive terminal stop. There is no implemented TaskFault supervisor message, restart, general cleanup or service-recovery protocol. Hello's Rust panic handler voluntarily calls task_exit(101); this is program behavior, not general execution-fault containment. Exit selects another task without reclaiming the old Task, AS, cap table or frames.
 
 Compatibility panics reconstruct the console, print PanicInfo and park. Unhandled exception diagnostics include the class and ESR. After setup release the isolated IRQ image branches to a masked stackless failure tail and publishes a sticky failure without using the UART. Neither path unwinds or restarts. See [boot](boot.md) and [exceptions](exceptions.md).
 
@@ -169,3 +169,11 @@ Atomic caller identity before preemption/SMP, physical ownership before untruste
 ## C3 timer qualification
 
 The [isolated image](../decisions/0052-pinned-preemption.md) uses a trusted two-instruction loop, no syscall entry or console capability and a private return stack per CPU. Each CPU disables EL0 timer, counter, PMU and DAIF control before entry. Unsupported exceptions store a permanent failure and park masked. Admission and completion reports use release/acquire ordering. A late failure invalidates the observation. Local parking alone cannot establish cross-CPU quiescence.
+
+## C3 exposure and fault-stop assessment
+
+[T-082](../analysis/tasks/phase-c/T-082-enable-preemptive-scheduling.md) reassesses the reserved ADR-0034 decision for the actual counting and mixed programs. The embedded trusted instructions have no input mechanism. They have RX user code and a separate RW non-executable user stack. They receive neither console nor endpoint authority. EL0 cannot map pages, supply a privileged write address, update the controller or install a return frame. Payloads and system calls are fixed. The existing privileged writable/executable mapping remains an exposure if kernel integrity is lost. Retain this QEMU-only exception for these images. Reassess before any new write primitive, external image, broader authority or hardware deployment.
+
+The private [boundary suite](../../tools/test-el0-boundaries.py) arranges a dropped SEND handle, an unmapped second page and a privileged third page before sealing. The real loader and SVC implementation remain intact. The first console request is beyond the registered extent. The second starts one complete output chunk before the hole. The third targets the supervisor page. The authorized guest checks FaultAddress, the disabled guest checks BadSyscallNumber and both check the stale IPC error and cleared payloads before exiting. Any premature UART write breaks the exact neighboring markers. The ordinary hello remains unchanged.
+
+After release every fatal path masks, publishes a common sticky failure and abandons its local operation without unwinding. Other owners observe failure at selection, timer, SVC or idle boundaries. Each writes only its own terminal acknowledgement immediately before a masked park. Only the complete set establishes quiescence. Missing members, late changes and unexpected diagnostics fail observation. The timer remains an idle stop source. These isolated owners have no shared mutable application state. C4 must add direct notification and handle a stranded critical section.

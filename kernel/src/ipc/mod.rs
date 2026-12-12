@@ -47,6 +47,8 @@
 //! [adr-0017]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0017-ipc-primitive-set.md
 //! [adr-0032]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0032-endpoint-rollback-and-cancel-recv.md
 
+pub mod pinned;
+
 use crate::cap::{CapError, CapHandle, CapObject, CapRights, Capability, CapabilityTable};
 use crate::obj::endpoint::{EndpointArena, EndpointHandle};
 use crate::obj::notification::{NotificationArena, NotificationHandle};
@@ -311,6 +313,27 @@ pub fn ipc_send(
     msg: Message,
     transfer: Option<CapHandle>,
 ) -> Result<SendOutcome, IpcError> {
+    send_checked(
+        ep_arena,
+        queues,
+        ep_cap,
+        caller_table,
+        msg,
+        transfer,
+        |_| Ok(()),
+    )
+    .map(|(outcome, ())| outcome)
+}
+
+fn send_checked<T>(
+    ep_arena: &mut EndpointArena,
+    queues: &mut IpcQueues,
+    ep_cap: CapHandle,
+    caller_table: &mut CapabilityTable,
+    msg: Message,
+    transfer: Option<CapHandle>,
+    live: impl FnOnce(EndpointHandle) -> Result<T, IpcError>,
+) -> Result<(SendOutcome, T), IpcError> {
     let ep_handle = validate_ep_cap(caller_table, ep_cap, CapRights::SEND)?;
 
     // Pre-flight: validate the transfer cap before touching endpoint state.
@@ -329,6 +352,8 @@ pub fn ipc_send(
     ep_arena
         .get(ep_handle.slot())
         .ok_or(IpcError::StaleHandle)?;
+
+    let target = live(ep_handle)?;
 
     // Pre-flight: peek before any cap manipulation. A QueueFull return
     // preserves the live endpoint's state and the caller's capability table.
@@ -350,11 +375,11 @@ pub fn ipc_send(
     match core::mem::replace(state, EndpointState::Idle) {
         EndpointState::RecvWaiting => {
             *state = EndpointState::RecvComplete { msg, cap: owned };
-            Ok(SendOutcome::Delivered)
+            Ok((SendOutcome::Delivered, target))
         }
         EndpointState::Idle => {
             *state = EndpointState::SendPending { msg, cap: owned };
-            Ok(SendOutcome::Enqueued)
+            Ok((SendOutcome::Enqueued, target))
         }
         EndpointState::SendPending { .. } | EndpointState::RecvComplete { .. } => {
             // Excluded by the pre-check above; unreachable in correct code.

@@ -20,15 +20,16 @@ IRQ = "Taking exception 5 [IRQ] on CPU "
 PRIV = "Taking exception 1 [Undefined Instruction] on CPU 0"
 
 
-def check_frame(dis):
+def check_frame(dis, *, preempt=False):
     symbols = {label: int(addr, 16) for addr, label in
                re.findall(r"^([0-9a-f]+) <(tyrne_\w+)>:$", dis, re.M)}
     ops = {int(addr, 16): " ".join(op.partition("//")[0].lower().split())
            for addr, op in re.findall(r"^([0-9a-f]+):\s+(.+)$", dis, re.M)}
-    report = symbols["tyrne_irq_report"]
-    require(ops[report] == "stlr w1, [x0]" and
-            ops[report + 4] == f"b {symbols['tyrne_rejected']:#x} <tyrne_rejected>",
-            "peer report followed by application access")
+    if not preempt:
+        report = symbols["tyrne_irq_report"]
+        require(ops[report] == "stlr w1, [x0]" and
+                ops[report + 4] == f"b {symbols['tyrne_rejected']:#x} <tyrne_rejected>",
+                "peer report followed by application access")
     enter = symbols["tyrne_run_enter"]
     require([ops[enter + 4 * i] for i in range(3)] == [
         "mov sp, x0", f"bl {symbols['tyrne_run_ready']:#x} <tyrne_run_ready>",
@@ -36,6 +37,8 @@ def check_frame(dis):
         "setup must publish from the private stack before restoring")
     for i in range(16):
         dest = "tyrne_irq_save" if i in (5, 9) else "tyrne_run_fault"
+        if preempt and i == 8:
+            dest = "tyrne_svc_save"
         require(ops[symbols["tyrne_run_vectors"] + 128 * i] == f"b {symbols[dest]:#x} <{dest}>",
                 "unexpected run vector")
     pairs = ["x0, x1, [sp]"] + [f"x{i}, x{i + 1}, [sp, #{i * 8:#x}]" for i in range(2, 30, 2)]
@@ -56,6 +59,21 @@ def check_frame(dis):
         "msr spsr_el1, x1", "ldp x30, x0, [sp, #0xf0]", "msr sp_el0, x0",
         *("ldp " + pair for pair in pairs), "add sp, sp, #0x340", "eret",
     ]
+    if preempt:
+        svc = save[:-1] + [f"bl {symbols['tyrne_svc_entry']:#x} <tyrne_svc_entry>",
+                           f"b {symbols['tyrne_run_restore']:#x} <tyrne_run_restore>"]
+        idle = ["sub sp, sp, #0x340", f"bl {symbols['tyrne_idle_check']:#x} <tyrne_idle_check>",
+                f"cbnz x0, {symbols['tyrne_run_restore']:#x} <tyrne_run_restore>",
+                "add sp, sp, #0x340", "dsb sy", "wfi", "msr daifclr, #0x2", "isb",
+                "msr daifset, #0x2", "isb", f"b {symbols['tyrne_run_idle']:#x} <tyrne_run_idle>"]
+        for label, expected_ops in [("tyrne_svc_save", svc), ("tyrne_run_idle", idle)]:
+            for i, expected in enumerate(expected_ops):
+                pc = symbols[label] + 4 * i
+                require(ops[pc] == expected, f"{label} {pc:#x} expected {expected}, got {ops[pc]}")
+        stop = symbols["tyrne_run_stop"]
+        require(ops[stop + 48] == "stlr w1, [x3]" and
+                ops[stop + 52] == f"b {symbols['tyrne_rejected']:#x} <tyrne_rejected>",
+                "post-acknowledgement access")
     base = symbols["tyrne_irq_save"]
     require(symbols["tyrne_run_restore"] == base + 4 * len(save), "wrong ERET entry")
     for i, expected in enumerate(save + restore):
@@ -66,7 +84,7 @@ def check_frame(dis):
 GIC_EVENTS = ("gic_cpu_read", "gic_cpu_write", "gic_set_irq")
 
 
-def check_gic(trace, count, case):
+def bank_events(trace, count):
     banks = [[] for _ in range(count)]
     for line in trace.splitlines():
         if line.startswith(("gic_cpu_read ", "gic_cpu_write ")):
@@ -82,7 +100,11 @@ def check_gic(trace, count, case):
             level, mask, target = (int(v, 0) for v in match.groups())
             require(mask == target and mask in (1, 2, 4, 8), "unexpected PPI destination")
             banks[mask.bit_length() - 1].append(("level", level))
-    for cpu, ops in enumerate(banks):
+    return banks
+
+
+def check_gic(trace, count, case):
+    for cpu, ops in enumerate(bank_events(trace, count)):
         samples = 8 if cpu == 0 and not case else 4
         cycle = [("level", 1), ("read", 12, 27), ("level", 0), ("write", 16, 27)]
         expected = [("read", 12, 1023)] + cycle * samples

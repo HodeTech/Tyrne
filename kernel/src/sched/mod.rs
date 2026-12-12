@@ -46,6 +46,8 @@
 //! [ADR-0019]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0019-scheduler-shape.md
 //! [ADR-0020]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0020-cpu-trait-v2-context-switch.md
 
+pub mod pinned;
+
 use tyrne_hal::{ContextSwitch, Cpu, VirtAddr};
 
 use crate::cap::{CapHandle, CapObject, CapRights, CapabilityTable};
