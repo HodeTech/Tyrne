@@ -87,7 +87,7 @@ The repository scripts use `CARGO_TARGET_DIR`, then
 builds and boots from that same location. For an ELF built with a custom
 Cargo configuration, pass its path to either runner.
 
-The release ELF is `target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt`. Restore the debug userland with `tools/build-userland.sh` before returning to a debug kernel or perf-bench build.
+The release ELF is `target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt`. The debug and release userland files coexist. Rebuild the matching profile when its file is missing or the userland source changes.
 
 For a bounded run that builds both images first, captures the trace and checks the debug EL0 markers and fault classes:
 
@@ -95,7 +95,7 @@ For a bounded run that builds both images first, captures the trace and checks t
 tools/smoke.sh --debug-console --int --timeout 5
 ```
 
-The single-core guest must stay up until the harness ends the observation. An early process exit, including status zero, fails even after every marker. A reset exits QEMU under `-no-reboot`. The SMP observer instead pauses the guest and checks its state over QMP. An explicit ELF path skips both builds. Add `--expect-sha256 HEX` to verify a private copy against a known digest. Build matching userland once per profile and after each source change. The BSP selects `hello.debug.bin` or `hello.release.bin` independently of the legacy inspection copy `hello.bin`. Increase the budget on a slower host.
+The single-core guest must stay up until the harness ends the observation. An early process exit, including status zero, fails even after every marker. A reset exits QEMU under `-no-reboot`. The SMP observer instead pauses the guest and checks its state over QMP. An explicit ELF path skips both builds. Add `--expect-sha256 HEX` to verify a private copy against a known digest. The BSP selects `hello.debug.bin` or `hello.release.bin`, checks its profile tag and embeds the validated bytes. The legacy `hello.bin` is an inspection copy of the most recent conversion. Increase the budget on a slower host.
 
 For an interactive release build, use matching userland and kernel profiles:
 
@@ -105,7 +105,7 @@ cargo kernel-build --release
 tools/run-qemu.sh --release
 ```
 
-Both ordinary profiles disable syscall 5 by default and reach task exit and completion without the greeting. `--debug-console` enables and verifies the console independently of `--release`. Pass the matching flags when giving smoke a prebuilt ELF. Rebuild debug userland before returning to the debug profile.
+Both ordinary profiles disable syscall 5 by default and reach task exit and completion without the greeting. `--debug-console` enables and verifies the console independently of `--release`. Pass the matching flags when giving smoke a prebuilt ELF.
 
 ### Core count
 
@@ -118,7 +118,7 @@ tools/smoke.sh --smp 1 --timeout 5
 
 For a four-core verification run use `tools/smoke.sh --smp 4 --timeout 10`. The SMP helper selects TCG, GICv2, secure off and virtualization off, enables exception tracing, and checks a stopped QMP snapshot against the linked ELF. It needs Python 3 and the pinned LLVM tools. Use `--int` to include unimplemented operations. The observer gives a silent guest the specified execution budget, then allows up to two seconds for stopped register diagnostics. A timeout always fails. The primary prints one ready record per CPU, then runs the ordinary workload. A parked peer remains powered on. The range and measurement images require one CPU.
 
-A startup failure before admission may print `tyrne: unsupported CPU topology` or `tyrne: secondary startup failed`. No scheduler marker should follow. A trap can park without UART output. Inspect the retained smoke log and the reported PC, stack and EL against the matching ELF. See [boot](../architecture/boot.md#secondary-startup).
+A failure before admission may print `tyrne: unsupported CPU topology`, `tyrne: primary GIC startup failed` or `tyrne: secondary startup failed`. A trap can park before UART output. The scheduler marker requires completed admission. Inspect the retained smoke log and the reported PC, stack and EL against the matching ELF. [Secondary startup](../architecture/boot.md#secondary-startup)
 
 Cargo's static runner in [`.cargo/config.toml`](../../.cargo/config.toml) remains at one core. Override it explicitly to use the shell helper, which receives Cargo's ELF path:
 
@@ -203,7 +203,7 @@ Each image runs under an independent deadline. The harness reports exact input i
 
 Use `--case readback` to change the expected TTBR0 value after a verified first switch in a disposable build. The actual register stays unchanged. The guest must publish invariant failure and acknowledge stop before first EL0 entry.
 
-Use `--case sleep` on the preemption harness for three explicit yielding suspensions. The private fixture publishes work before the poll, after the poll and while CPU 0 sleeps. It extends two local compares so QMP can capture masked sleep on both sides of the work and stop publications. The final resume exits with 42. Ordinary yielding remains runnable. Separate cases check missing table and window, a damaged return with a simulated absent acknowledgement, and actual panic entry. The boundary guest maps an otherwise readable user page just outside the window, leaves a hole after a full printable chunk and retains a supervisor-only page. A stale send with a live transferable capability is followed by a successful enqueue through a valid handle to the same private endpoint.
+Use `--case sleep` on the preemption harness for three explicit yielding suspensions. The private fixture publishes work before the poll, after the poll and while CPU 0 sleeps. It extends two local compares so QMP can capture masked sleep on both sides of the work and stop publications. The final resume exits with 42. Ordinary yielding remains runnable. Separate cases check missing table and window, a damaged return with a simulated absent acknowledgement, and actual panic entry. The compatibility boundary guest maps an otherwise readable user page just outside the window, leaves a hole after a full printable chunk and retains a supervisor-only page. After a rejected stale send and a successful send to the same private endpoint, a private receiver collects the exact message and capability and the guest verifies that the sender's old handle is stale. Separate compatibility controls reject each missing saved DAIF mask, lower-EL `SVC #1` and current-EL `SVC #0`.
 
 The normal image covers 1/2/3/4 CPUs. Panic and exception controls cover 1/2/4 CPUs. Both profiles and both console settings exercise these runs. Private controls also verify a conflicting window with no table, exact faulting PC and syndrome, per-owner cause, and the number of authorized returns. A private counter separates returning IRQs from peers that saw failure in the service path. The sleep fixture requires prompt QMP polling during its extended compares. A missed observation fails the test even on a slow host.
 

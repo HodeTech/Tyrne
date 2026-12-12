@@ -14,8 +14,8 @@ use tyrne_kernel::mm::AddressSpaceError;
 
 type Store = Isolated<Driver>;
 
-/// Only Tree::create can mint this non-copyable witness in the owner module.
-/// Copied Space identities, including RETIRED, cannot serve as candidates.
+/// Only `Tree::create` can mint this non-copyable witness in the owner module.
+/// Copied `Space` identities, including `RETIRED`, cannot serve as candidates.
 pub struct FreshRoot(Space);
 
 impl tyrne_kernel::mm::address_space::isolated::IsolatedDriver for Driver {

@@ -166,6 +166,8 @@ The following tail is preserved verbatim from the same clean source. Its conflic
 
 ## B.2 post-merge checkpoint before authorized closure
 
+The following dated snapshot records the selected tasks and review gates before the maintainer authorized B.2 closure.
+
 ## Live state — 2026-12-12
 
 - **Active phase:** [B.2 — Consolidation & Hardening](phases/phase-b2.md), mandatory whole-phase gate before C/D under [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md). Phase C and D remain gated.

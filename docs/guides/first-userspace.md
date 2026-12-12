@@ -12,7 +12,7 @@ Run the debug and release EL0 smoke, distinguish a returning console syscall fro
 
 - Follow the [QEMU guide prerequisites](run-under-qemu.md#prerequisites): pinned Rust, `aarch64-unknown-none`, `llvm-tools-preview`, and QEMU aarch64.
 - Run commands from the repository root. Bounded smoke needs Python 3.
-- Build userland before the BSP, matching profiles. Its `build.rs` requires the generated, ignored `userland/hello/hello.<profile>.bin` before compilation.
+- Build userland before the BSP, matching profiles. The BSP checks the profile tag in the generated, ignored `userland/hello/hello.<profile>.bin` and embeds the validated bytes.
 
 ## Steps
 
@@ -119,12 +119,12 @@ At boot, the [reference BSP](../../bsp-qemu-virt/src/main.rs):
 
 1. Loads the raw image and stack into a fresh address space through `load_image`, producing `LoadedImage`.
 2. Creates a task through `task_create_from_image` and initializes its own table. An enabled console feature seeds the `DebugConsole` capability and its `CONSOLE_WRITE` right at the hello handle.
-3. Enqueues it through `add_user_task`, binding the address-space handle, a raw capability-table pointer, the image/stack window and a per-task kernel `SP_EL1` stack. The table must outlive the task, with no live mutable borrow across a context switch; these pointer obligations belong to the trusted registration caller.
+3. Enqueues the sole cooperative EL0 task through `add_user_task`, binding its address-space handle, capability-table pointer, image/stack window and dedicated `SP_EL1` stack. The trusted caller keeps the table and stack valid and ends mutable borrows before switching.
 4. Activates the task's `TTBR0_EL1`, clears `EPD0`, and uses the one-shot `enter_el0` trampoline to ERET with scrubbed EL0-visible registers.
-5. Dispatches console input through the lower-EL synchronous `VBAR_EL1+0x400` vector and the task's own capability table/address-space translation.
+5. Dispatches the console request through the lower-EL synchronous `VBAR_EL1+0x400` vector after checking the frame at the top of the reserved kernel stack. The syscall uses the task's own capability table and address-space translation.
 6. Handles exit with the unsafe module-level free function `tyrne_kernel::sched::task_exit_current`, which selects another task and never returns to the exiting one. It is not a `Scheduler` method or resource destructor.
 
-The exit code is currently ignored. Exit stops scheduling this task but does not free its task slot, address space or capability table, and does not install a terminal task state. These existing lifecycle limits remain tracked by SEC-T024-01 / SEC-T028-01; no new lifecycle decision is implied here.
+The exit code is currently ignored. Exit marks the scheduling registration `Retired` and withdraws its user-access window. The task slot, address space, capability table, stacks and backing remain reserved. SEC-T024-01 and SEC-T028-01 track reclamation and general task lifecycle.
 
 ### Mapping and boundary checks
 

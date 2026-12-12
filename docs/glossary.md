@@ -11,7 +11,7 @@ Terminology used throughout Tyrne. Entries are alphabetical, with the establishe
 **AddressSpace.** A kernel object wrapping a BSP MMU translation context for a task's mappings. Tyrne stores it in `AddressSpaceArena`, names it with a generation-tagged handle and exposes cap-gated kernel operations; these operations are not yet userspace syscalls. See [ADR-0028](decisions/0028-address-space-data-structure.md) and the [implementation](../kernel/src/mm/address_space.rs).
 
 <a id="admission"></a>
-**Admission.** One-shot validation of the complete requested CPU set before dispatch. A Ready slot alone grants no permission to execute.
+**Admission.** One-shot validation of the complete requested CPU set before dispatch. The requested topology includes every expected slot. The online mask becomes nonzero only after admission completes. A Ready slot alone grants no permission to execute.
 
 <a id="adr-architecture-decision-record"></a>
 **ADR (Architecture Decision Record).** A dated, numbered document recording a non-trivial decision, the context, the alternatives considered, and the consequences. Stored under [decisions/](decisions/). Tyrne uses the MADR format.
@@ -161,7 +161,7 @@ Terminology used throughout Tyrne. Entries are alphabetical, with the establishe
 **SVC (Supervisor Call).** The ARM aarch64 instruction a lower exception level uses to synchronously trap into a higher one. An `SVC` from EL0 takes the lower-EL synchronous exception vector at EL1; an `SVC` issued at EL1 takes the *current-EL* vector instead. Tyrne's syscall ABI uses `SVC #0` with the syscall number in `x8` ([ADR-0030](decisions/0030-syscall-abi.md)). See also *Syscall*, *EL0 / EL1*.
 
 <a id="syscall-system-call"></a>
-**Syscall (system call).** A synchronous entry from EL0 into the EL1 kernel through `SVC`. Tyrne v1 recognizes send, recv, task_yield and task_exit, plus debug-only console_write; release rejects console syscall number 5. IPC/console operations validate capabilities, while yield/exit require current-task identity. The dispatcher is panic-free for syscall inputs; non-SVC EL0 faults still reach the BSP panic path. task_exit does not return. See [ADR-0031](decisions/0031-initial-syscall-set.md) and [Syscall ABI](#syscall-abi).
+**Syscall (system call).** A synchronous entry from EL0 into the EL1 kernel through `SVC`. Tyrne v1 recognizes `send`, `recv`, `task_yield` and `task_exit`. An ordinary debug or release image built with `debug-console` also recognizes `console_write` as syscall number 5. IPC and console operations validate capabilities. Yield and exit require current-task identity. A successful exit retires the task's registration and dispatches elsewhere. Unsupported EL0 exceptions take the image's terminal path. The compatibility image reports a panic and parks. Dedicated run images publish failure and stop the workload. [ADR-0031](decisions/0031-initial-syscall-set.md) and [Syscall ABI](#syscall-abi)
 
 <a id="syscall-abi"></a>
 **Syscall ABI.** The register-level contract for a syscall: which register carries the syscall number (`x8`), which carry arguments (`x0`–`x5`), and how the status + payload return (`x0` = status word with `0` = `Ok`, `x1`–`x7` = payload). Fixed by [ADR-0030](decisions/0030-syscall-abi.md). A hardware-specific instance of an *ABI*.

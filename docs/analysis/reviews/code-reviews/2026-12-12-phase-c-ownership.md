@@ -26,7 +26,7 @@ All four `tools/smoke.sh --smp 1 --int --timeout 2` combinations passed with exa
 | Release off | 170 → 184 | `8be504955cb0670336c5c9463a60dfdd427cacee2291216013b7fbf12573d7e3` |
 | Release on | 171 → 185 | `d871cba30e210a82a6c9374b11c253531731ae9c8c8947ca85bc9173c08ede12` |
 
-The [merged comparison](../../reports/2026-12-12-pr50-merged-source.md) includes the earlier images. Twelve additional frames cover the three boot stacks. Image rounding and growth account for the remaining one or two pages. The fixed non-panic SVC bounds from `tools/reproduce-svc-stack-budget.py --revision 03bad2d` were 2016/2016/2032/2032 bytes in debug and 1360/1712/1536/2016 in release for default, console, perf-only and paired. The minimum remaining margin was 2064 bytes. Runtime high-water measurements are a separate C2 gate.
+The [merged comparison](../../reports/2026-12-12-pr50-merged-source.md) includes the earlier images. Twelve additional frames cover the three boot stacks. Image rounding and growth account for the remaining one or two pages. The fixed non-panic SVC bounds from `tools/reproduce-svc-stack-budget.py --revision 03bad2d` were 2016/2016/2032/2032 bytes in debug and 1360/1712/1536/2016 in release for default, console, perf-only and paired. The minimum margin against the linked stack reservation was 2064 bytes.
 
 ## Documentation
 
@@ -42,4 +42,4 @@ The local [ADR-0044](../../../decisions/0044-review-evidence-retention.md) evide
 
 **Approve** the corrected ownership prerequisite. Peer entry, hardware rendezvous and admission remain outside this review.
 
-**Scope correction, 2026-12-12.** C2 used linked stack budgets. Runtime stack high-water observations belong to C3. No C2 high-water measurement is inferred from the later workload.
+**Scope correction, 2026-12-12.** The C2 values are static bounds for the checked paths and compiler. Canary checks sample guard integrity. The separately reviewed C3 workload pairs its own compiled stack bounds with runtime guard and frame checks.

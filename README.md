@@ -118,7 +118,7 @@ tools/smoke.sh --debug-console --int
 For a default build without the userspace console, use `tools/smoke.sh --int` or `tools/smoke.sh --release --int`. Both reach task exit and completion without the greeting. Build each userland profile before its corresponding BSP. Cargo selects `hello.debug.bin` or `hello.release.bin`. The last conversion also writes `hello.bin` for inspection only. The QEMU CPU set is fixed until reset. Hotplug and peer restart are unsupported.
 Full prerequisites, troubleshooting, and a line-by-line trace breakdown live in [`docs/guides/run-under-qemu.md`](docs/guides/run-under-qemu.md).
 
-**Multi-core checks.** To see four admitted CPUs and the ordinary demo, run `tools/smoke.sh --smp 4 --timeout 10`. To exercise actual preemption, shared memory and remote IPC together, follow the [combined guest check](docs/guides/run-under-qemu.md#verify-shared-translation-completion). It builds from the Git index and checks terminal state through QMP.
+**Multi-core checks.** To see four admitted CPUs and the ordinary demo, run `tools/smoke.sh --smp 4 --timeout 10`. The combined preemption, shared-memory and remote IPC guest exports a clean `HEAD`, builds in a disposable tree and checks terminal state through QMP. [Combined guest check](docs/guides/run-under-qemu.md#verify-shared-translation-completion)
 
 **Host-side tests** (no QEMU required):
 

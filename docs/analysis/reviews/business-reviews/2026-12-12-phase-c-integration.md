@@ -3,7 +3,7 @@
 - **Trigger:** Maintainer-requested integration review under [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md).
 - **Scope:** [C1–C5](../../../roadmap/phases/phase-c.md), pre-PR.
 - **Period:** [Preflight](2026-12-12-phase-c-preflight.md) through the [C5 review](2026-12-12-phase-c5.md) and T-085 on 2026-12-12.
-- **Participants:** Codex in the five sequential roles, drawing on the separate milestone reviews. Maintainer review remains open.
+- **Participants:** Codex assembled the business record in five sequential roles, drawing on the separate milestone reviews. The [corrective review](../../reports/2026-12-12-pr51-recheck.md#independent-review-record) records independent review sessions as orchestration attestations. Maintainer review remains open.
 
 ## What landed
 
