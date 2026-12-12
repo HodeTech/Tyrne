@@ -36,6 +36,8 @@ The [verification packet](../../reports/2026-12-12-phase-b2-verification.md) bin
 
 ### Integration and closure
 
+The [merged-source report](../../reports/2026-12-12-pr50-merged-source.md) records the actual PR 50 merge, independent approval audit, raw trace and the remaining hosted gate.
+
 - [ ] Record the actual publication PR and its hosted gate results. After maintainer merge, attribute this delivery's plan items to that PR and verify first merged-main CI. Reconfirm the ordinary serial trace and fault counts on the verified merged source.
 - [ ] Roadmap pointers are restored: `current.md` names Phase C as the active phase and B.2 as the last closed phase; `phases/README.md`, `phase-b2.md` (status Closed), `phase-c.md` (status banner updated to the verified opening state, retaining the source-bound handoff), `README.md` and `CLAUDE.md` status sentences are updated; ADR-0040 gets an append-only closing revision note; unfinished polish tasks are listed as carry-forwards.
 - [ ] Every task in `docs/analysis/tasks/phase-b2/` — including any opened after 2026-10-11 — is `Done` or recorded as a carry-forward; comparing `ls docs/analysis/tasks/phase-b2/T-*.md` with the index and with this task's Dependencies shows no open task outside that set.

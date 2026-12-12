@@ -26,8 +26,8 @@ The live pointer to selected work, task states and review triggers. Dated banner
 
 ### Next work and review triggers
 
-- **Next work:** The `development` candidate is ready for maintainer PR review. Both independent rounds are complete. [Candidate packet](../analysis/reports/2026-12-12-phase-b2-verification.md)
-- **Next review trigger:** At publication, record the actual PR and hosted results. After maintainer merge, verify the first merged-main source and gates, then record authorized closure. [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md)
+- **Next work:** [PR 50](https://github.com/HodeTech/Tyrne/pull/50) merged at `ad62fca`. Confirm both hosted runs against the [merged-source report](../analysis/reports/2026-12-12-pr50-merged-source.md). [Candidate packet](../analysis/reports/2026-12-12-phase-b2-verification.md)
+- **Next review trigger:** Record authorized closure once the first merged-main checks pass. The maintainer authorized this conditional update on 2026-12-12. [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md)
 - **Phase C readiness:** The [readiness index](phases/phase-c.md#phase-c-readiness-index) supplies the implementation gates for when Phase C opens. The maintainer-requested [Phase C preflight](../analysis/reviews/business-reviews/2026-12-12-phase-c-preflight.md) records thirteen planning findings and their dispositions, with a [separate security pass](../analysis/reviews/security-reviews/2026-12-12-phase-c-preflight.md). [T-077–T-085](../analysis/tasks/phase-c/README.md) are nine Draft contracts; no C milestone is open. After T-075's verified, authorized closure, T-077 is the first design/baseline task; C runtime edits still require its Accepted decision. The [ADR-0040 scope checkpoint](../analysis/reports/2026-12-12-phase-b2-remaining-preflight-and-plan.md#scope-checkpoint) retained the full B.2 scope.
 
 ### Active decisions
