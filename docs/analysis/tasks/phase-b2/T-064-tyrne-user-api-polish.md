@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-063](T-063-syscall-error-taxonomy-polish.md), [T-037](T-037-userland-bare-metal-cfg-gate.md), [T-038](T-038-console-write-x2-clobber.md) (same files; land first to avoid conflicts)
@@ -23,12 +23,12 @@ The three doc items are small mismatches in the same two files. For `console_wri
 
 ## Acceptance criteria
 
-- [ ] `tyrne-user` defines a local capability newtype (planned name `CapWord`, wrapping `u64`) that does not depend on the kernel crate ("restate the ABI, don't share the type"); `HELLO_CONSOLE_CAP` and both `console_write` variants (the `asm!` one and the host stub) use it; `userland/hello/src/main.rs` needs at most a trivial call-site edit.
-- [ ] A decode or classification API for `tyrne_user::SyscallError` is added, built from the documented `0x100` / `0x200` block constants: either a small mirrored enum with `From<SyscallError>` / `TryFrom<u64>`, or methods such as `is_cap_error`, `is_ipc_error`, `top_level_kind`. The chosen shape is recorded in the review history; if [T-063](T-063-syscall-error-taxonomy-polish.md) has landed, the new `NoCurrentTask` code is decoded too, otherwise a comment names the gap.
-- [ ] Tests: unit tests in `tyrne-user` pin the classification of `1`-`3`, the cap block (`0x101`-`0x107`), the IPC block (`0x201`-`0x207`) and an unrecognised value (classified, never panics). They run under `cargo test -p tyrne-user` and are picked up by CI's Miri step (`cargo miri test --workspace --exclude tyrne-bsp-qemu-virt`).
-- [ ] Behaviour preserved: `tools/build-userland.sh` produces a `hello.bin` whose size and sha256 match the immediate pre-change image with the same toolchain and build flags (the newtype is zero-cost; record both values and reconcile them with T-038's reviewed commit separately), and `tools/smoke.sh --int` is PASS with an unchanged trace.
-- [ ] Doc fixes: `console_write`'s doc states the v1 guarantee (`Ok(buf.len())` bytes accepted on success, or the raw status on rejection before any submission, with UART delivery described as best effort); the `#![no_std]` / comment mismatch is resolved by one of the two options in the phase item (`#![cfg_attr(not(test), no_std)]`, or correcting the comment) and the choice is recorded in the review history; `hello`'s panic handler doc notes that the exit codes (`101`, `0`) are write-only from userspace until a task surfaces exit status.
-- [ ] Documentation: `docs/guides/first-userspace.md` (lines 87, 95, 125 mention `HELLO_CONSOLE_CAP`) still reads correctly, and the UNSAFE-2026-0033 operand description in [`unsafe-log.md`](../../../audits/unsafe-log.md) is still accurate after the type change (append an Amendment only if it is not).
+- [x] `tyrne-user` defines a local capability newtype (planned name `CapWord`, wrapping `u64`) that does not depend on the kernel crate ("restate the ABI, don't share the type"); `HELLO_CONSOLE_CAP` and both `console_write` variants (the `asm!` one and the host stub) use it; `userland/hello/src/main.rs` needs at most a trivial call-site edit.
+- [x] A decode or classification API for `tyrne_user::SyscallError` is added, built from the documented `0x100` / `0x200` block constants: either a small mirrored enum with `From<SyscallError>` / `TryFrom<u64>`, or methods such as `is_cap_error`, `is_ipc_error`, `top_level_kind`. The chosen shape is recorded in the review history; if [T-063](T-063-syscall-error-taxonomy-polish.md) has landed, the new `NoCurrentTask` code is decoded too, otherwise a comment names the gap.
+- [x] Tests: unit tests in `tyrne-user` pin the classification of `1`-`3`, the cap block (`0x101`-`0x107`), the IPC block (`0x201`-`0x207`) and an unrecognised value (classified, never panics). They run under `cargo test -p tyrne-user` and are picked up by CI's Miri step (`cargo miri test --workspace --exclude tyrne-bsp-qemu-virt`).
+- [x] Behaviour preserved: `tools/build-userland.sh` produces a `hello.bin` whose size and sha256 match the immediate pre-change image with the same toolchain and build flags (the newtype is zero-cost; record both values and reconcile them with T-038's reviewed commit separately), and `tools/smoke.sh --int` is PASS with an unchanged trace.
+- [x] Doc fixes: `console_write`'s doc states the v1 guarantee (`Ok(buf.len())` bytes accepted on success, or the raw status on rejection before any submission, with UART delivery described as best effort); the `#![no_std]` / comment mismatch is resolved by one of the two options in the phase item (`#![cfg_attr(not(test), no_std)]`, or correcting the comment) and the choice is recorded in the review history; `hello`'s panic handler doc notes that the exit codes (`101`, `0`) are write-only from userspace until a task surfaces exit status.
+- [x] Documentation: `docs/guides/first-userspace.md` (lines 87, 95, 125 mention `HELLO_CONSOLE_CAP`) still reads correctly, and the UNSAFE-2026-0033 operand description in [`unsafe-log.md`](../../../audits/unsafe-log.md) is still accurate after the type change (append an Amendment only if it is not).
 
 ## Out of scope
 
@@ -44,14 +44,14 @@ Add the newtype and thread it through the three signatures; keep the packed-hand
 
 ## Definition of done
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo clippy -p tyrne-user -p tyrne-userland-hello --target aarch64-unknown-none -- -D warnings` clean (the command [T-031](T-031-ci-userland-clippy-and-shellcheck.md) adds to CI; run it locally even if T-031 has not landed).
-- [ ] `cargo host-test` passes, and `cargo test -p tyrne-user` passes with the new tests.
-- [ ] `cargo miri test --workspace --exclude tyrne-bsp-qemu-virt` clean (valid once T-037 has landed).
-- [ ] `tools/build-userland.sh && cargo kernel-build && tools/smoke.sh --int` PASS.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md); no `Audit:` trailer unless an Amendment is appended.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo clippy -p tyrne-user -p tyrne-userland-hello --target aarch64-unknown-none -- -D warnings` clean (the command [T-031](T-031-ci-userland-clippy-and-shellcheck.md) adds to CI; run it locally even if T-031 has not landed).
+- [x] `cargo host-test` passes, and `cargo test -p tyrne-user` passes with the new tests.
+- [x] `cargo miri test --workspace --exclude tyrne-bsp-qemu-virt` clean (valid once T-037 has landed).
+- [x] `tools/smoke.sh --debug-console --int` and feature-disabled normal smoke PASS.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md); no `Audit:` trailer unless an Amendment is appended.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -66,3 +66,4 @@ Add the newtype and thread it through the three signatures; keep the packed-hand
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Delegated design decision | Use an opaque transparent CapWord with explicit raw conversion and a typed error kind with capability and IPC families. Preserve raw status for unknown codes and retain unconditional no_std. |
+| 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step8.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step8.md) | Both rounds approve through `51f8d82`. CapWord wraps the unchanged ABI word and redacts Debug. Typed status classification preserves unknown raw words. Debug and release hello artifacts match the immediate baseline and the reviewed T-038 image byte for byte. |

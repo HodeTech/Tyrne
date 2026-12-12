@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-030](T-030-ci-release-profile-gate.md) (the release gate must exist to catch a mistake here)
@@ -23,13 +23,13 @@ The kernel crate has no features today; the BSP has one, `perf-bench` (`bsp-qemu
 
 ## Acceptance criteria
 
-- [ ] Decision recorded: an append-only `## Revision notes` rider on ADR-0031 states the feature name and scope, where it is defined and forwarded, which build aliases / scripts / CI jobs enable it, and how the tests are re-keyed (answers to the Open decisions below). It lands before or with the code.
-- [ ] `SyscallNumber::decode` gates number `5` on the feature instead of `cfg!(debug_assertions)`; the doc comments at `abi.rs:60` and `:69-72` match; `grep -rn debug_assertions kernel/src/syscall` no longer finds the console gate.
-- [ ] Tests: the 11 console-related `#[cfg(debug_assertions)]` gates and the two `not(debug_assertions)` tests above are re-keyed to the feature, and two decoupling tests are executed by CI: feature off means number `5` decodes to `None` even with debug assertions on (the default `cargo host-test`), and feature on means it decodes in a release-profile test run.
-- [ ] Build wiring: the feature is defined, the BSP forwards it, and the aliases / scripts / CI jobs from the rider build the intended variants (the `kernel-build-debug` alias with `--features debug-console` per the phase item; the T-030 release jobs build without it).
-- [ ] Smoke: the QEMU smoke asserts the `hello from userspace` line in the feature-on build and its absence, with the task still exiting, in the feature-off build. Today `tools/smoke.sh:110-118` asserts only the `all tasks complete` marker and the absence of fault classes, so a silently-off gate would not turn it red.
-- [ ] Documentation: the comment next to `[profile.release]` that T-030 adds in `Cargo.toml` is rewritten to describe the feature gate (no longer a `debug-assertions` dependency); the "Debug vs release" notes in `docs/guides/first-userspace.md` (`:47-50`, `:156`), the README status row (`:31`) and the run commands in `docs/guides/run-under-qemu.md` / `docs/guides/ci.md` are updated.
-- [ ] Security review recorded per [`security-review.md`](../../../standards/security-review.md) (`Security-Review:` trailer).
+- [x] Decision recorded: an append-only `## Revision notes` rider on ADR-0031 states the feature name and scope, where it is defined and forwarded, which build aliases / scripts / CI jobs enable it, and how the tests are re-keyed (answers to the Open decisions below). It lands before or with the code.
+- [x] `SyscallNumber::decode` gates number `5` on the feature instead of `cfg!(debug_assertions)`; the doc comments at `abi.rs:60` and `:69-72` match; `grep -rn debug_assertions kernel/src/syscall` no longer finds the console gate.
+- [x] Tests: the 11 console-related `#[cfg(debug_assertions)]` gates and the two `not(debug_assertions)` tests above are re-keyed to the feature, and two decoupling tests are executed by CI: feature off means number `5` decodes to `None` even with debug assertions on (the default `cargo host-test`), and feature on means it decodes in a release-profile test run.
+- [x] Build wiring: the feature is defined, the BSP forwards it, and the aliases / scripts / CI jobs from the rider build the intended variants (the `kernel-build-debug` alias with `--features debug-console` per the phase item; the T-030 release jobs build without it).
+- [x] Smoke: the QEMU smoke asserts the `hello from userspace` line in the feature-on build and its absence, with the task still exiting, in the feature-off build. Today `tools/smoke.sh:110-118` asserts only the `all tasks complete` marker and the absence of fault classes, so a silently-off gate would not turn it red.
+- [x] Documentation: the comment next to `[profile.release]` that T-030 adds in `Cargo.toml` is rewritten to describe the feature gate (no longer a `debug-assertions` dependency); the "Debug vs release" notes in `docs/guides/first-userspace.md` (`:47-50`, `:156`), the README status row (`:31`) and the run commands in `docs/guides/run-under-qemu.md` / `docs/guides/ci.md` are updated.
+- [x] Security review recorded per [`security-review.md`](../../../standards/security-review.md) (`Security-Review:` trailer).
 
 ## Out of scope
 
@@ -44,14 +44,14 @@ Introduce a default-off `debug-console` Cargo feature and replace the `cfg!(debu
 
 ## Definition of done
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` and `cargo kernel-clippy` clean with `-D warnings`, in both feature states.
-- [ ] `cargo host-test` passes, and the feature-on test run (command recorded in the rider) passes.
-- [ ] `cargo test --release` passes (T-030's release tests, re-keyed).
-- [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
-- [ ] `tools/smoke.sh --debug-console --int` PASS (alias name per the rider), plus the release / feature-off smoke result recorded.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0031` and a `Security-Review:` trailer.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` and `cargo kernel-clippy` clean with `-D warnings`, in both feature states.
+- [x] `cargo host-test` passes, and the feature-on test run (command recorded in the rider) passes.
+- [x] `cargo test --release` passes (T-030's release tests, re-keyed).
+- [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
+- [x] `tools/smoke.sh --debug-console --int` PASS (alias name per the rider), plus the release / feature-off smoke result recorded.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0031` and a `Security-Review:` trailer.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -67,3 +67,4 @@ Introduce a default-off `debug-console` Cargo feature and replace the `cfg!(debu
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
 | 2026-12-12 | Delegated design decision | Accept the ADR-0031 feature rider. Seed the capability only in enabled builds. Keep the normal aliases default-off and make the smoke feature expectation independent of profile. |
+| 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step8.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step8.md) | Both rounds approve through `51f8d82`. The BSP and kernel feature graph is checked at compile time. All four QEMU combinations and both console test states passed. Alternate artifact paths and the release guard were independently verified. |
