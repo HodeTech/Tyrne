@@ -886,6 +886,24 @@ class MetadataTests(unittest.TestCase):
         self.live()
         self.clean("live")
 
+    def test_live_milestone_selection_is_exact_and_phase_bound(self):
+        source = self.live()
+        current = source.read_text().replace("X-1", "X1")
+        source.write_text(current, encoding="utf-8")
+        for task in (self.root / "docs/analysis/tasks/phase-x").glob("T-*.md"):
+            task.write_text(task.read_text().replace("Track X-1", "X1"), encoding="utf-8")
+        self.clean("live")
+        for selection in ("X", "Y1", "X-1", "X11", "X1oops"):
+            with self.subTest(selection=selection):
+                source.write_text(current.replace("X1,", selection + ","), encoding="utf-8")
+                self.rejects("live", "live-state")
+
+    def test_live_unknown_selection_cannot_pass_with_an_empty_table(self):
+        source = self.live(active=False)
+        source.write_text(source.read_text().replace("X-1", "X-2").split("| Task |")[0]
+                          + "| Task | Status |\n|---|---|\n<!-- current-state:end -->\n", encoding="utf-8")
+        self.rejects("live", "live-state")
+
     def test_live_no_active_pointer_is_valid_only_without_selected_progress(self):
         source = self.live(active=False)
         self.clean("live")
