@@ -901,7 +901,7 @@ class MetadataTests(unittest.TestCase):
         source.write_text(current, encoding="utf-8")
         task = self.root / "docs/analysis/tasks/phase-x/T-081-work.md"
         original = task.read_text()
-        for suffix in (";X2", "(X2", "0", ".2"):
+        for suffix in (";X2", "(X2", "0", ".2", " X2", " / X2"):
             with self.subTest(suffix=suffix):
                 task.write_text(original.replace("** X1\n", "** X1" + suffix + "\n"), encoding="utf-8")
                 self.rejects("live", "live-state")

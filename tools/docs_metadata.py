@@ -660,7 +660,9 @@ def check_live(corpus):
     if Path(phase).stem != "phase-" + owner.lower():
         corpus.issue(path, fields["Selected track"][1], "live-state", "Selection belongs to another phase")
         return
-    selection = re.compile(re.escape(("Track " if bridge else "") + identity) + r"(?=$|[ \t])")
+    # Permit an explanation after a dash or in parentheses, as in old task records.
+    selection = re.compile(re.escape(("Track " if bridge else "") + identity)
+                           + r"(?:[ \t]+(?:—[ \t]+.+|\(.+\)))?")
     phase_folder = "docs/analysis/tasks/" + Path(phase).stem
     records = {}
     selected = set()
@@ -678,7 +680,7 @@ def check_live(corpus):
             continue
         records[task] = (match[1], state)
         milestone = inline_text(metadata.get("milestone", ("", 1))[0])
-        if selection.match(milestone):
+        if selection.fullmatch(milestone.strip()):
             selected.add(task)
     if not selected:
         corpus.issue(path, fields["Selected track"][1], "live-state", "Selection has no matching tasks")
