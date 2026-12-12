@@ -98,7 +98,8 @@ pub fn console_write(cap: u64, buf: &[u8]) -> Result<usize, SyscallError> {
     // memory outside `buf`. `buf` is only read (a shared borrow). x2..x7 are
     // marked clobbered: the kernel overwrites x2 with payload word 1 and can
     // overwrite the remaining payload registers. No flags or stack state are
-    // relied upon across the trap. Audit: UNSAFE-2026-0033.
+    // relied upon across the trap. Safe Rust cannot issue a supervisor call.
+    // Audit: UNSAFE-2026-0033.
     unsafe {
         asm!(
             "svc #0",

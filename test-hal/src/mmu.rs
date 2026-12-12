@@ -175,6 +175,17 @@ impl Default for FakeMmu {
     }
 }
 
+/// Match the real map path's input checks before any page-table lookup.
+fn validate_map_input(va: VirtAddr, flags: MappingFlags) -> Result<(), MmuError> {
+    if !va.0.is_multiple_of(PAGE_SIZE) {
+        return Err(MmuError::MisalignedAddress);
+    }
+    if flags.contains(MappingFlags::DEVICE) && flags.contains(MappingFlags::EXECUTE) {
+        return Err(MmuError::InvalidFlags);
+    }
+    Ok(())
+}
+
 impl Mmu for FakeMmu {
     type AddressSpace = FakeAddressSpace;
 
@@ -223,22 +234,7 @@ impl Mmu for FakeMmu {
         // `OutOfFramesMmu` for the decorator that exercises that path.
         _frames: &mut dyn FrameProvider,
     ) -> Result<MapperFlush, MmuError> {
-        // Mirror the real `Mmu` contract: VA must be `PAGE_SIZE`-aligned.
-        // Without this check, kernel-side code that passes unaligned VAs
-        // would silently succeed under host tests and fail on real hardware.
-        // (PR #23 review-round 2026-05-09 Finding 7.)
-        if !va.0.is_multiple_of(PAGE_SIZE) {
-            return Err(MmuError::MisalignedAddress);
-        }
-        // Mirror `QemuVirtMmu::map`'s rejection of unrepresentable flag
-        // combinations (DEVICE + EXECUTE — MMIO is never executable per
-        // ADR-0027 §Decision outcome (b)). Keeps the FakeMmu's contract
-        // identical to the real impl so kernel logic exercised on the
-        // host catches the same misuse it would catch on hardware.
-        // (PR #23 review-round 2026-05-09 Finding 3 / 7.)
-        if flags.contains(MappingFlags::DEVICE) && flags.contains(MappingFlags::EXECUTE) {
-            return Err(MmuError::InvalidFlags);
-        }
+        validate_map_input(va, flags)?;
         if as_.mappings.contains_key(&va) {
             return Err(MmuError::AlreadyMapped);
         }
@@ -543,6 +539,7 @@ impl Mmu for BlockMappedMmu {
         // Reject an occupied VA before any state change: no mapping at `va`,
         // `pa` not consumed — honours the Mmu::map failure contract.
         if self.is_blocked(va) {
+            validate_map_input(va, flags)?;
             return Err(MmuError::AlreadyMapped);
         }
         self.inner.map(as_, va, pa, flags, frames)
@@ -1123,6 +1120,27 @@ mod tests {
             .unmap(&mut as_, VirtAddr(0x4000))
             .expect_err("blocked VA must fail unmap with BlockMapped");
         assert_eq!(unmap_err, MmuError::BlockMapped);
+    }
+
+    #[test]
+    fn block_mapped_mmu_validates_inputs_before_reporting_a_collision() {
+        let mmu = BlockMappedMmu::with_blocked([VirtAddr(0x4000), VirtAddr(0x4001)]);
+        // SAFETY: the inner FakeMmu never dereferences `root`.
+        let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
+        let mut fp = VecFrameProvider::new(vec![frame(0x9000)]);
+        let invalid_flags = MappingFlags::DEVICE | MappingFlags::EXECUTE;
+
+        for (va, error) in [
+            (VirtAddr(0x4001), MmuError::MisalignedAddress),
+            (VirtAddr(0x4000), MmuError::InvalidFlags),
+        ] {
+            assert_eq!(
+                mmu.map(&mut as_, va, frame(0x8000), invalid_flags, &mut fp),
+                Err(error),
+            );
+        }
+        assert_eq!(as_.mapping_count(), 0);
+        assert_eq!(fp.remaining(), 1);
     }
 
     #[test]
