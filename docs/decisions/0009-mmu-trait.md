@@ -4,6 +4,8 @@
 - **Date:** 2026-04-20
 - **Deciders:** @cemililik
 
+> **Frame-provider portion superseded by [ADR-0047](0047-frame-provider-ownership-contract.md) (2026-12-12).** This ADR remains Accepted for the other MMU decisions. Its original trait sketch is preserved below.
+
 ## Context
 
 The third HAL trait in Phase 4b, after [ADR-0007: Console](0007-console-trait.md) and [ADR-0008: Cpu](0008-cpu-trait.md). The `Mmu` trait is the largest HAL surface because the Memory Management Unit is where architectural detail is richest: on aarch64 alone, a page-table entry carries access permissions, memory-type attributes, shareability, execute-never flags, a non-global bit, ASID semantics, and a handful of software-available bits. A naive abstraction either leaks all of that (defeating the HAL) or hides so much that it cannot express what real systems need.
@@ -228,6 +230,10 @@ Each of these is a future ADR; the `Mmu` trait is expected to grow.
 - **Committed mutation recovery (T-040).** The kernel capability wrappers hold the live target across mutation and invalidation. If the HAL returns a mismatched token after committing a change, the wrapper explicitly discharges its responsibility by invalidating the whole local TLB. The mutation remains committed, and the wrapper neither returns the frame to the allocator nor reports a mutation failure. This conservative recovery assumes the existing single-core, shared-ASID regime. Phase C Milestone C5 owns remote completion and any ASID or root-generation lifetime protocol.
 
 - **2026-12-12 — Typed address boundaries (Accepted; [T-057](../analysis/tasks/phase-b2/T-057-typed-addresses-phys-virt.md)).** `PhysAddr` and `VirtAddr` provide named checked and wrapping addition and alignment operations. Checked addition returns `None` on overflow. Wrapping addition follows integer modular arithmetic. Alignment queries return false for zero and non-power-of-two alignments. Rounding up requires a nonzero power of two and a representable result and fails at the call site if either condition is violated. The existing direct-map window checks stay in effect with the public signatures `PhysAddr -> VirtAddr` and `VirtAddr -> PhysAddr`. Pointer and integer conversions are explicit at their source boundaries. The tuple fields remain available for bit packing and hardware interoperation.
+
+- **2026-12-12 — Share the local flag operations (Accepted; [T-061](../analysis/tasks/phase-b2/T-061-mechanical-dedup-bundle.md)).** Phase B.2 retains an internal macro in `tyrne-hal` for the existing operations. Both types keep their public constants and operators. `MappingFlags` preserves unknown raw bits and permits in-place narrowing. `CapRights` masks unknown raw bits and retains explicit, value-returning narrowing. This closes the dependency question for B.2. The current two shapes share enough code without adding a crate to the HAL or kernel. Reopen the dependency decision if a concrete consumer needs operations the existing API cannot express.
+
+- **2026-12-12 — Enforce the frame-provider contract (Accepted; [ADR-0047](0047-frame-provider-ownership-contract.md)).** [T-071](../analysis/tasks/phase-b2/T-071-unsafe-contract-hardening.md) declares an unsafe trait whose allocation method remains safe. Providers transfer an accessible, exclusively owned, page-aligned, zero-initialized frame with backing for the full lifetime of the allocation. An installed intermediate table stays owned by the address space until destruction.
 
 ## References
 

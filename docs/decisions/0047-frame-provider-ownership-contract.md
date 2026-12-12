@@ -1,6 +1,6 @@
 # 0047 — Frame provider ownership contract
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik
 

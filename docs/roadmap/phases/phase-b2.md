@@ -577,7 +577,7 @@ Separate from Track B.2-2's architecture-level documentation, this track is the 
 - All module/crate/function doc-comments identified above are corrected to describe the current, landed behavior.
 - `could_yield_pa_overlapping`'s doc-comment states the ADR-0033 migration is complete and names the real helper.
 - `TrapFrame`/`SyscallTrapFrame` gain `offset_of!` const-asserts for every field, mirroring `cpu.rs`.
-- `FrameProvider::alloc_frame`'s zero-init contract is either an `unsafe fn` with a `# Safety` section, or backed by a debug-only zero-scan assertion.
+- [ADR-0047](../../decisions/0047-frame-provider-ownership-contract.md) defines the unsafe `FrameProvider` contract for zeroed, exclusive, page-aligned allocations with live backing. [T-071](../../analysis/tasks/phase-b2/T-071-unsafe-contract-hardening.md) enforces it and validates initial task-stack geometry in release builds.
 
 ---
 

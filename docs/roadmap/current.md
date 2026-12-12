@@ -7,12 +7,12 @@ The live pointer to selected work, task states and review triggers. Dated banner
 
 - **Active phase:** [B.2 — Consolidation & Hardening](phases/phase-b2.md), mandatory whole-phase gate before C/D under [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md). Phase C and D remain gated.
 - **Selected track:** B.2-4 structural cleanup. Steps 4 through 6 passed both independent rounds.
-- **Active task:** None. Next planned [T-060](../analysis/tasks/phase-b2/T-060-user-access-walk-helper-dedup.md).
+- **Active task:** [T-060](../analysis/tasks/phase-b2/T-060-user-access-walk-helper-dedup.md) — In Progress, grouped with T-061 and T-071.
 - **Working branch:** development, as requested by the maintainer.
 - **Last completed work:** Track B.2-2 / T-045–T-056, Done on 2026-10-16 (Europe/Istanbul) after [PR49](https://github.com/HodeTech/Tyrne/pull/49) merge at `52fa323`, verified first-main gates and explicit authorization. Track B.2-1 / T-030–T-037 remains Done after PR48.
 - **Historical completion:** [T-029](../analysis/tasks/phase-b/T-029-perf-microbench.md), Phase 1 [PR #44](https://github.com/HodeTech/Tyrne/pull/44) and Phase 2 [PR #45](https://github.com/HodeTech/Tyrne/pull/45), both merged 2026-06-01. Its recovered dated banner is in the archive.
 - **Last completed milestone:** B6 / Phase B, closed by [PR #43](https://github.com/HodeTech/Tyrne/pull/43) on 2026-06-01 at `ca932ac`; b6-closure is merged and retired. No Phase B closure review remains pending.
-- **In review:** T-038–T-044, T-057–T-059, T-062, T-063, T-066 and T-070. **Phase inventory:** 46 tasks — 20 Done, 7 Ready, 14 In Review, 5 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
+- **In review:** T-038–T-044, T-057–T-059, T-062, T-063, T-066 and T-070. **Phase inventory:** 46 tasks — 20 Done, 4 Ready, 14 In Review, 3 In Progress, 5 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
 
 ### Selected task states
 
@@ -21,8 +21,8 @@ The live pointer to selected work, task states and review triggers. Dated banner
 | [T-057](../analysis/tasks/phase-b2/T-057-typed-addresses-phys-virt.md) | In Review |
 | [T-058](../analysis/tasks/phase-b2/T-058-capability-table-on-arena.md) | In Review |
 | [T-059](../analysis/tasks/phase-b2/T-059-capability-resolve-typed-primitive.md) | In Review |
-| [T-060](../analysis/tasks/phase-b2/T-060-user-access-walk-helper-dedup.md) | Ready |
-| [T-061](../analysis/tasks/phase-b2/T-061-mechanical-dedup-bundle.md) | Ready |
+| [T-060](../analysis/tasks/phase-b2/T-060-user-access-walk-helper-dedup.md) | In Progress |
+| [T-061](../analysis/tasks/phase-b2/T-061-mechanical-dedup-bundle.md) | In Progress |
 | [T-062](../analysis/tasks/phase-b2/T-062-linker-and-boot-consistency-checks.md) | In Review |
 | [T-063](../analysis/tasks/phase-b2/T-063-syscall-error-taxonomy-polish.md) | In Review |
 | [T-064](../analysis/tasks/phase-b2/T-064-tyrne-user-api-polish.md) | Ready |
@@ -39,7 +39,7 @@ The live pointer to selected work, task states and review triggers. Dated banner
 
 ### Active decisions
 
-[ADR-0030](../decisions/0030-syscall-abi.md), [ADR-0031](../decisions/0031-initial-syscall-set.md), [ADR-0033](../decisions/0033-kernel-high-half-migration.md), [ADR-0037](../decisions/0037-el0-entry-context.md), [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md), [ADR-0039](../decisions/0039-userland-build-pipeline.md), [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md), [ADR-0042](../decisions/0042-descriptive-test-names.md), [ADR-0043](../decisions/0043-documentation-corpus-consistency.md), [ADR-0044](../decisions/0044-review-evidence-retention.md), [ADR-0045](../decisions/0045-phase-b2-reviewed-delivery.md) and [ADR-0046](../decisions/0046-compile-time-assembly-layout-checks.md) are Accepted. [ADR-0041](../decisions/0041-test-name-prefix-policy-recovery.md) is Superseded by ADR-0042. The [complete ADR index](../decisions/README.md) includes all filed statuses and reserved 0034. T-016 is completed history, not a draft task.
+[ADR-0030](../decisions/0030-syscall-abi.md), [ADR-0031](../decisions/0031-initial-syscall-set.md), [ADR-0033](../decisions/0033-kernel-high-half-migration.md), [ADR-0037](../decisions/0037-el0-entry-context.md), [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md), [ADR-0039](../decisions/0039-userland-build-pipeline.md), [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md), [ADR-0042](../decisions/0042-descriptive-test-names.md), [ADR-0043](../decisions/0043-documentation-corpus-consistency.md), [ADR-0044](../decisions/0044-review-evidence-retention.md), [ADR-0045](../decisions/0045-phase-b2-reviewed-delivery.md), [ADR-0046](../decisions/0046-compile-time-assembly-layout-checks.md) and [ADR-0047](../decisions/0047-frame-provider-ownership-contract.md) are Accepted. [ADR-0041](../decisions/0041-test-name-prefix-policy-recovery.md) is Superseded by ADR-0042. The [complete ADR index](../decisions/README.md) includes all filed statuses and reserved 0034. T-016 is completed history, not a draft task.
 
 ### Last reviews
 

@@ -2,12 +2,12 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
-- **Status:** Ready
+- **Status:** In Progress
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** none
-- **ADRs required:** an append-only [ADR-0009](../../../decisions/0009-mmu-trait.md) revision-note rider (`FrameProvider` becomes an `unsafe trait`; `alloc_frame` may additionally become `unsafe fn`, see Design notes)
+- **ADRs required:** [ADR-0047](../../../decisions/0047-frame-provider-ownership-contract.md), with partial supersession of [ADR-0009](../../../decisions/0009-mmu-trait.md) and refinement of [ADR-0035](../../../decisions/0035-physical-memory-manager.md).
 
 ---
 
@@ -70,3 +70,4 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated design decision | ADR-0047 accepts the unsafe trait with a safe method, unsafe PMM construction and reclamation, and release-mode stack rejection before context or queue changes. |
