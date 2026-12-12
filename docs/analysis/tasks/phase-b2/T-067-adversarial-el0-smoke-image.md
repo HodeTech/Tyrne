@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-034](T-034-ci-qemu-smoke-job.md), [T-037](T-037-userland-bare-metal-cfg-gate.md), [T-065](T-065-debug-console-feature-flag.md), [T-066](T-066-bsp-syscall-context-extraction.md)
@@ -19,11 +19,11 @@ The original [Phase B.2 item](../../../roadmap/phases/phase-b2.md) asked for an 
 
 ## Acceptance criteria
 
-- [ ] A named host check requires the existing dispatch out-of-window, supervisor-only and later-unmapped console fixtures, and the existing stale IPC handle fixture, to execute and pass with the console feature enabled. The console cases check typed rejection and empty output. Record their exact names and authoritative status sources.
-- [ ] Smoke requires the exact serial markers in execution order. The harness rejects missing, misleading and out-of-order markers and panic or CPU-fault traces with the feature in either state. Synthetic fixture output is distinguished from live guest evidence.
-- [ ] The required CI lanes run the host check, synthetic fixture checks and ordinary guest smoke. The two matching QEMU builds verify exit/completion and feature-appropriate console behavior. Record the two EL0 SVCs per guest from the timer-independent interrupt log.
-- [ ] Both normal hello files match their respective T-065 digests. [ADR-0039](../../../decisions/0039-userland-build-pipeline.md) continues to govern the build. The relevant guides explain the different coverage provided by the host, synthetic and live checks.
-- [ ] Code and security review verify the boundary and check wiring. Runtime rejection evidence for the three fabricated invalid shapes is host-side. The QEMU result covers the normal task and actual trap and table walk.
+- [x] A named host check requires the existing dispatch out-of-window, supervisor-only and later-unmapped console fixtures, and the existing stale IPC handle fixture, to execute and pass with the console feature enabled. The console cases check typed rejection and empty output. Record their exact names and authoritative status sources.
+- [x] Smoke requires the exact serial markers in execution order. The harness rejects missing, misleading and out-of-order markers and panic or CPU-fault traces with the feature in either state. Synthetic fixture output is distinguished from live guest evidence.
+- [x] The required CI lanes run the host check, synthetic fixture checks and ordinary guest smoke. The two matching QEMU builds verify exit/completion and feature-appropriate console behavior. Record the two EL0 SVCs per guest from the timer-independent interrupt log.
+- [x] Both normal hello files match their respective T-065 digests. [ADR-0039](../../../decisions/0039-userland-build-pipeline.md) continues to govern the build. The relevant guides explain the different coverage provided by the host, synthetic and live checks.
+- [x] Code and security review verify the boundary and check wiring. Runtime rejection evidence for the three fabricated invalid shapes is host-side. The QEMU result covers the normal task and actual trap and table walk.
 
 ## Out of scope
 
@@ -33,11 +33,11 @@ The original [Phase B.2 item](../../../roadmap/phases/phase-b2.md) asked for an 
 
 ## Definition of done
 
-- [ ] Feature-enabled host and release guards pass with all expected names.
-- [ ] ShellCheck, actionlint and the documentation consistency check pass.
-- [ ] Synthetic smoke and matching ordinary QEMU variants pass.
-- [ ] The review history records both review rounds and the commit carries the security review trailer.
-- [ ] Task and roadmap are synchronized at In Review.
+- [x] Feature-enabled host and release guards pass with all expected names.
+- [x] ShellCheck, actionlint and the documentation consistency check pass.
+- [x] Synthetic smoke and matching ordinary QEMU variants pass.
+- [x] The review history records both review rounds and the commit carries the security review trailer.
+- [x] Task and roadmap are synchronized at In Review.
 
 ## Review history
 
@@ -45,8 +45,8 @@ The original [Phase B.2 item](../../../roadmap/phases/phase-b2.md) asked for an 
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
 | 2026-12-12 | Delegated design decision | Use intact host rejection cases, ordinary guest integration and synthetic trace negatives. Preserve the image pipeline. |
-
 | 2026-12-12 | Implementing agent | `5dc666c` wires the exact host tests and ordered serial markers. The 52 synthetic traces, all four host checks and both default-off release guards passed. |
+| 2026-12-12 | Independent code and security reviews | [Two code rounds](../../reviews/code-reviews/2026-12-12-phase-b2-step9.md) and [two security rounds](../../reviews/security-reviews/2026-12-12-phase-b2-step9.md) complete. Corrected source verified through `6551167`. |
 
 ### Local evidence
 

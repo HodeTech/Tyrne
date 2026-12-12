@@ -67,4 +67,5 @@ A security review is a **separate pass** from the code review — it is performe
 | 2026-12-12 | B.2 Step 5: capability slot identity and derivation tree | Independent code and security review | [2026-12-12-phase-b2-step5.md](2026-12-12-phase-b2-step5.md) |
 | 2026-12-12 | B.2 Step 7 — memory ownership, user copy, scheduler and GIC | Independent code and security review | [2026-12-12-phase-b2-step7.md](2026-12-12-phase-b2-step7.md) |
 | 2026-12-12 | B.2 Step 8 — diagnostic console and ABI authority | Independent code and security review | [2026-12-12-phase-b2-step8.md](2026-12-12-phase-b2-step8.md) |
+| 2026-12-12 | B.2 Step 9 — EL0 trust boundary and measurement isolation | Both rounds complete with committed corrections | [2026-12-12-phase-b2-step9.md](2026-12-12-phase-b2-step9.md) |
 | 2026-12-12 | B.2 Step 6: caller isolation and ABI error ordering | Independent code and security review | [2026-12-12-phase-b2-step6.md](2026-12-12-phase-b2-step6.md) |

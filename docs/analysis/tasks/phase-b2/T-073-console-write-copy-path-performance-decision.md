@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-6
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-039](T-039-console-write-bounded-spin-and-length-cap.md)
@@ -21,12 +21,12 @@ Opened under [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md
 
 ## Acceptance criteria
 
-- [ ] A measurement is recorded before any change: cost of `console_write` and of the user-copy path at several lengths (one byte, one aligned page, an uneven cross-page range and the 4,096-byte cap crossing a page boundary), taken with a measurement-only BSP extension using `perf-bench` with `debug-console` and the T-029 timer pattern and the same-host control required by the [performance master plan](../../reviews/performance-optimization-reviews/master-plan.md); extend the micro-bench only if the existing ones cannot isolate the path.
-- [ ] **Decision recorded** for each of the two items — implement now or defer — in this task's review history, with the measurement as evidence.
-- [ ] If item 1 is implemented: the chunk loop skips the chunk-level re-probe while keeping the chunk-level re-validation; the all-or-nothing guarantee is preserved and pinned by a test (a fault on a later page emits nothing); existing `console_write` tests are unchanged and pass.
-- [ ] If item 2 is implemented: `probe_user_pages` caches the resolved `PhysFrame` per page in a small fixed-size buffer so the copy pass consumes it instead of re-translating, keeping the cheap `USER`-bit re-check; the copy-path unit tests pass unchanged; Miri is clean; the UNSAFE-2026-0030 audit entry gets an Amendment if either `unsafe` site moves.
-- [ ] If an item is deferred: a one-line note with the measurement and the trigger ("before the first production syscall that carries a real, non-console buffer") is added where the next implementer will see it — the module documentation of `user_access.rs` and this task's review history — and the item is listed as a carry-forward for the closure ([T-075](T-075-phase-b2-closure.md)).
-- [ ] Whatever is chosen, a before/after (or deferral) summary of the measurement is in the review history; no security property changes (`probe` still runs before any byte moves; DEVICE and non-`USER` pages still fault).
+- [x] A measurement is recorded before any change: cost of `console_write` and of the user-copy path at several lengths (one byte, one aligned page, an uneven cross-page range and the 4,096-byte cap crossing a page boundary), taken with a measurement-only BSP extension using `perf-bench` with `debug-console` and the T-029 timer pattern and the same-host control required by the [performance master plan](../../reviews/performance-optimization-reviews/master-plan.md); extend the micro-bench only if the existing ones cannot isolate the path.
+- [x] **Decision recorded** for each of the two items — implement now or defer — in this task's review history, with the measurement as evidence.
+- [x] If item 1 is implemented: the chunk loop skips the chunk-level re-probe while keeping the chunk-level re-validation; the all-or-nothing guarantee is preserved and pinned by a test (a fault on a later page emits nothing); existing `console_write` tests are unchanged and pass.
+- [x] If item 2 is implemented: `probe_user_pages` caches the resolved `PhysFrame` per page in a small fixed-size buffer so the copy pass consumes it instead of re-translating, keeping the cheap `USER`-bit re-check; the copy-path unit tests pass unchanged; Miri is clean; the UNSAFE-2026-0030 audit entry gets an Amendment if either `unsafe` site moves. This branch of the decision does not apply because the cache was deferred.
+- [x] If an item is deferred: a one-line note with the measurement and the trigger ("before the first production syscall that carries a real, non-console buffer") is added where the next implementer will see it — the module documentation of `user_access.rs` and this task's review history — and the item is listed as a carry-forward for the closure ([T-075](T-075-phase-b2-closure.md)).
+- [x] Whatever is chosen, a before/after (or deferral) summary of the measurement is in the review history; no security property changes (`probe` still runs before any byte moves; DEVICE and non-`USER` pages still fault).
 
 ## Out of scope
 
@@ -40,11 +40,11 @@ Profile first; the review's own recommendation is "profile first". If the measur
 
 ## Definition of done
 
-- [ ] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` clean (if code changes).
-- [ ] `cargo host-test` passes; `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean if code changes.
-- [ ] `tools/smoke.sh --int` PASS if code changes.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` clean (if code changes).
+- [x] `cargo host-test` passes; `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean if code changes.
+- [x] `tools/smoke.sh --int` PASS if code changes.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -58,6 +58,7 @@ Profile first; the review's own recommendation is "profile first". If the measur
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
 | 2026-12-12 | Delegated measurement plan | Time the QEMU MMU user-read copy and the accepted dispatcher path with a controlled sink on the same PMM-backed image and stack. Use the trusted measurement task before dispatch begins. Record baseline before changing either path. |
+| 2026-12-12 | Independent code and security reviews | [Two code rounds](../../reviews/code-reviews/2026-12-12-phase-b2-step9.md) and [two security rounds](../../reviews/security-reviews/2026-12-12-phase-b2-step9.md) complete. Corrected source verified through `6551167`. |
 
 **Measurement hypothesis.** A whole-range probe followed by retranslation at each chunk can remove one walk per 256-byte chunk. Estimate 20–40% lower dispatch time for the full page cases and 10–30% for one byte in this controlled-sink benchmark. Standalone user-copy work should stay within baseline variation. Preserve the full probe, the chunk range check and the immediate translation and permission recheck.
 

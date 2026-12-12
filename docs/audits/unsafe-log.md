@@ -811,6 +811,10 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 - **Reviewed by:** implementing agent, addressing `b2step9_r1_security`. Second independent security review required before merge.
 
+**Amendment (2026-12-12, commit `6551167`): Tie the diagnostic control regression to its caller proof.** The host regression calls the production diagnostic constructor with an exclusive local console grant and a live empty window. Safe fallback coverage cannot execute that constructor with a console grant. The test calls the dispatcher directly and verifies that neither task-control directive is issued.
+
+- **Reviewed by:** `b2step9_r2_security`, verified at `6551167` in the [Step 9 security review](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step9.md).
+
 ### UNSAFE-2026-0031 — boot-time high-half migration trampoline + `TTBR0_EL1` free
 
 - **Introduced:** 2026-05-30, [T-022 — high-half kernel mapping](../analysis/tasks/phase-b/T-022-high-half-kernel-mapping.md) / [ADR-0033](../decisions/0033-kernel-high-half-migration.md). The boot-time migration that moves the running kernel from the low identity (`TTBR0_EL1`) to the high half (`TTBR1_EL1`), freeing `TTBR0_EL1` for per-task userspace.
