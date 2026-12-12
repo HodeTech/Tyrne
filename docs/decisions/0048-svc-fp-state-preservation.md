@@ -1,6 +1,6 @@
 # 0048 — Preserve AArch64 floating-point state across returning SVCs
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik (Phase B.2 technical decision delegated to the implementing agent)
 
@@ -24,9 +24,9 @@ Boot enables EL0 and EL1 FP/SIMD. The AAPCS64 permits use of the vector file and
 
 ## Decision outcome
 
-Choose option 2. For SVC64, reserve a 528-byte, 16-byte-aligned assembly-owned spill below the existing 272-byte general-register frame. Save q0–q31, FPCR and FPSR. Clear FPCR and FPSR before calling Rust, pass Rust the existing GPR frame, and restore the saved FP/SIMD state before ERET. A parked syscall retains both frames on its task's stack. Termination follows the existing non-returning scheduler contract. Other synchronous faults route to the existing panic path.
+Choose option 2. For SVC64, reserve a 528-byte, 16-byte-aligned assembly-owned spill below the existing 272-byte general-register frame. Save the FPCR/FPSR pair at the spill base and q0–q31 in consecutive 16-byte slots. Clear FPCR and FPSR before calling Rust, pass Rust the existing GPR frame, and restore the saved FP/SIMD state before ERET. A parked syscall retains both frames on its task's stack. Termination follows the existing non-returning scheduler contract. Other synchronous faults route to the existing panic path.
 
-This covers synchronous FP/SIMD on v1 Cortex-A72. C3 must preserve asynchronous FP/SIMD state or enforce non-use before preemptive EL0. D8 owns hardware validation.
+This covers synchronous FP/SIMD on v1 Cortex-A72. C3 must preserve asynchronous FP/SIMD state or enforce non-use before enabling preemptive EL0 and IRQs that can interrupt either privilege level. D8 owns hardware validation.
 
 ### Simulation
 
@@ -82,3 +82,7 @@ This covers synchronous FP/SIMD on v1 Cortex-A72. C3 must preserve asynchronous 
 - [Rust inline assembly ABI clobbers](https://doc.rust-lang.org/reference/inline-assembly.html#abi-clobbers).
 - [ADR-0030](0030-syscall-abi.md), [ADR-0037](0037-el0-entry-context.md) and [ADR-0046](0046-compile-time-assembly-layout-checks.md).
 - [Phase C C3 gate](../roadmap/phases/phase-c.md#milestone-c3--preemptive-scheduler-with-timer-tick) and [Phase D hardware scope](../roadmap/phases/phase-d.md).
+
+## Acceptance record
+
+- **2026-12-12:** Accepted under the maintainer's Phase B.2 delegation after proposal `053e5a8`, deliberate reread and an independent design review. T-075 retains both fresh rounds for the implementation and integration evidence.
