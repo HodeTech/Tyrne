@@ -648,7 +648,7 @@ def check_live(corpus):
         corpus.issue(path, fields["Active phase"][1], "live-state", str(error))
         return
     # Track B.2-1 is a bridge subdivision. Regular milestones are named C1, C2, ...
-    track = re.match(r"([A-Z](?:(?:\.[0-9]+)*-)?[0-9]+)(?=$|[ ,.;])",
+    track = re.match(r"([A-Z](?:(?:\.[0-9]+)*-)?[0-9]+)(?=[,.;]?(?:[ \t]|$))",
                      inline_text(fields["Selected track"][0]))
     if not track:
         corpus.issue(path, fields["Selected track"][1], "live-state", "Unsupported selected track identity")

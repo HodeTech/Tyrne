@@ -19,7 +19,7 @@ As the maintainer, I want an architecture-reviewed secondary-start contract on t
 
 B.2 permits planning drafts but remains a whole-phase implementation gate. T-074's recorded baseline predates ADR-0048 and is historical evidence, not the opening comparison for a changed merged tree. The C1 design must resolve the bootstrap ownership dependency without silently implementing the later scheduler.
 
-The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. This is a planning draft: [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) keeps C gated until T-075's authorized closure. Ordinary dependency completion applies after B.2; ADR-0045's execution exception does not extend to C.
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. This is a planning draft: [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) keeps C gated until T-075's authorized closure. After B.2, ordinary dependency completion applies unless [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) is Accepted. ADR-0045 covers B.2 only.
 
 ## Acceptance criteria
 

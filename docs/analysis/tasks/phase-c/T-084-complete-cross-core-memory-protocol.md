@@ -19,7 +19,7 @@ As address-space owners, we want mapping changes to complete across affected cor
 
 Earlier milestones enforce a restricted AS/backing policy. C5 must provide a full cross-core protocol even if those workloads never mutate a shared live AS. Hardware broadcast versus IPI, ASIDs and lock topology remain design choices; invalidating a TLB alone does not terminate an already executing copy.
 
-The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. This is a planning draft: [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) keeps C gated until T-075's authorized closure. Ordinary dependency completion applies after B.2; ADR-0045's execution exception does not extend to C.
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. This is a planning draft: [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) keeps C gated until T-075's authorized closure. After B.2, ordinary dependency completion applies unless [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) is Accepted. ADR-0045 covers B.2 only.
 
 ## Acceptance criteria
 

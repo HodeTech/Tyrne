@@ -893,7 +893,7 @@ class MetadataTests(unittest.TestCase):
         for task in (self.root / "docs/analysis/tasks/phase-x").glob("T-*.md"):
             task.write_text(task.read_text().replace("Track X-1", "X1"), encoding="utf-8")
         self.clean("live")
-        for selection in ("X", "Y1", "X-1", "X11", "X1oops"):
+        for selection in ("X", "Y1", "X-1", "X11", "X1oops", "X1.2", "X1.X2", "X1;X2", "X1,X2"):
             with self.subTest(selection=selection):
                 source.write_text(current.replace("X1,", selection + ","), encoding="utf-8")
                 self.rejects("live", "live-state")

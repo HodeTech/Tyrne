@@ -19,7 +19,7 @@ As tasks on separate cores, we want capability-gated request/reply and reliable 
 
 Existing EL0 send/recv call bare IPC primitives; the EL1 demo's receive bridge does not define EL0 scheduling semantics. GICv2 SGI completion also requires source information from the acknowledgement token, which cannot be reconstructed from the logical INTID alone.
 
-The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. This is a planning draft: [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) keeps C gated until T-075's authorized closure. Ordinary dependency completion applies after B.2; ADR-0045's execution exception does not extend to C.
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. This is a planning draft: [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) keeps C gated until T-075's authorized closure. After B.2, ordinary dependency completion applies unless [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) is Accepted. ADR-0045 covers B.2 only.
 
 ## Acceptance criteria
 

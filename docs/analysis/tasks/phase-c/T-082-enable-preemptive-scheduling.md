@@ -19,7 +19,7 @@ As runnable EL0 tasks, we want timer-driven progress without voluntarily yieldin
 
 T-081 proves IRQ entry without scheduling. B6 supplies one hello task, so preemption needs new trusted CPU-bound fixtures. Concurrent dispatch also exposes IPC/caller lifetime, direct-map copies and panic behavior that were safe only under the prior single-core execution model.
 
-The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. This is a planning draft: [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) keeps C gated until T-075's authorized closure. Ordinary dependency completion applies after B.2; ADR-0045's execution exception does not extend to C.
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. This is a planning draft: [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) keeps C gated until T-075's authorized closure. After B.2, ordinary dependency completion applies unless [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) is Accepted. ADR-0045 covers B.2 only.
 
 ## Acceptance criteria
 
