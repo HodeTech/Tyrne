@@ -71,3 +71,4 @@ A security review is a **separate pass** from the code review — it is performe
 | 2026-12-12 | B.2 Step 10 — scheduler, IPC and unsafe audit | Both rounds complete with committed corrections | [2026-12-12-phase-b2-step10.md](2026-12-12-phase-b2-step10.md) |
 | 2026-12-12 | B.2 Step 11 — SMP entry requirements and v1 BSP audit | Both rounds complete with committed corrections | [2026-12-12-phase-b2-step11.md](2026-12-12-phase-b2-step11.md) |
 | 2026-12-12 | B.2 Step 6: caller isolation and ABI error ordering | Independent code and security review | [2026-12-12-phase-b2-step6.md](2026-12-12-phase-b2-step6.md) |
+| 2026-12-12 | Phase B.2 integrated candidate, whole-bridge security evidence | Approve for maintainer integration review | [2026-12-12-phase-b2-candidate.md](2026-12-12-phase-b2-candidate.md) |
