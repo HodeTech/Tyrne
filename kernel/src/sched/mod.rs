@@ -286,7 +286,7 @@ pub struct Scheduler<C: ContextSwitch + Cpu> {
     /// for kernel-mode tasks ([`add_task`][Self::add_task]), which make no EL0
     /// syscall; a `None` lookup is the fail-closed signal (never an ambient
     /// table). The raw pointer makes `Scheduler` `!Send`/`!Sync`; it is only
-    /// ever held inside the BSP's unconditionally-`Sync` `StaticCell` and
+    /// published in the BSP's checked primary slot and
     /// reached through the ADR-0021 `*mut Scheduler` bridge, so no `Send`/`Sync`
     /// bound is broken.
     ///
@@ -1166,7 +1166,7 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
         // handles here; the actual `activate` call fires below, inside
         // the masked scope and after the borrow ends, so the closure
         // body can freely access BSP-side state (typically an
-        // `AddressSpaceArena<M>` `StaticCell`) without aliasing the
+        // `AddressSpaceArena<M>` primary slot) without aliasing the
         // scheduler's `&mut`.
         let next_as = address_space_activation_target(
             s.task_address_space_handles[current_idx],

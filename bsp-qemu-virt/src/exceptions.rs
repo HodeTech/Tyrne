@@ -199,8 +199,9 @@ impl PanicClass {
     reason = "deliberate fatal abort after EOI for an unhandled IRQ; not a recoverable syscall error"
 )]
 pub unsafe extern "C" fn irq_entry(_frame: *mut TrapFrame) {
+    let here = crate::primary::require_primary();
     // C1 admits only the primary here, after one-shot GIC initialization.
-    let gic: &QemuVirtGic = GIC.get();
+    let gic: &QemuVirtGic = GIC.get(&here);
 
     // Acknowledge the top-pending IRQ. The GIC marks it active and
     // returns its ID; spurious returns yield `None`.

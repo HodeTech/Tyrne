@@ -182,6 +182,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** The original blanket StaticCell and its unchecked uses were removed. `bsp-qemu-virt/src/primary.rs` implements Sync only behind an affinity-zero gate on static storage. Only masked boot initializes a OnceCell. Access checks initialization. Mutable slots use RefCell and IRQ entry reads only the immutable initialized GIC. A bare OnceCell cannot establish this ownership.
 
+**Amendment (2026-12-12, following 1849b83): Checked primary context.** Only `primary::require_primary` constructs the non-Send, non-Sync Access witness. The BSP checks identity at pinned entry and reuses that witness for related slot reads. No migration is allowed. This amortizes repeated privileged reads without treating a compiler-cached register value as a substitute for the affinity check.
+
 ### UNSAFE-2026-0011 — `unsafe impl Sync for TaskStack`
 
 - **Introduced:** 2026-04-21, T-004 / A5 BSP bootstrap.
@@ -1025,3 +1027,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Rejected alternatives:** A local interrupt mask leaves peers unsynchronized. RefCell has no inter-core exclusion. A spinning acquisition would lose bounded failure and an exported guard could outlive its execution context.
 - **Reviewed by:** Implementing agent. Independent reviews follow the source commit.
 - **Status:** Active.
+
+**Amendment (2026-12-12, following 1849b83): Bounded acquisition.** In `IrqLock::try_with` and `acquire`, observe an owner once or try up to eight weak operations on lost reservations. A strong CAS generated an unbounded exclusive-store loop on Cortex-A72. The scoped HAL mask restores after the inner release, even for a nested busy result.

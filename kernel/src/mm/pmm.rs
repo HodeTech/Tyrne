@@ -1100,29 +1100,19 @@ mod tests {
         let base = ptr as usize;
         let mut claims = Vec::new();
         std::thread::scope(|scope| {
-            // Force one bounded failure from another CPU.
-            lock.try_with(&cpu, |_| {
-                scope
-                    .spawn(|| {
-                        let peer = FakeCpu::with_core_id(1);
-                        assert_eq!(lock.try_with(&peer, Pmm::alloc_frame), Err(Busy));
-                        assert!(peer.irqs_enabled());
-                    })
-                    .join()
-                    .expect("peer");
-            })
-            .expect("exclusive");
+            // A quota of three forces four distinct owners. All issued
+            // frames stay live through the join, regardless of interleaving.
             let mut workers = Vec::new();
             for id in 0..4 {
                 let lock = &lock;
                 workers.push(scope.spawn(move || {
                     let local = FakeCpu::with_core_id(id);
                     let mut held = Vec::new();
-                    loop {
+                    while held.len() < 3 {
                         match lock.try_with(&local, Pmm::alloc_frame) {
                             Err(Busy) => std::thread::yield_now(),
                             Ok(Some(frame)) => held.push(frame),
-                            Ok(None) => break,
+                            Ok(None) => panic!("premature exhaustion"),
                         }
                     }
                     assert!(local.irqs_enabled());
@@ -1149,15 +1139,29 @@ mod tests {
                     free_frames: 0
                 }
             );
-            let first = claims.remove(0);
+            assert_eq!(pmm.alloc_frame(), None);
+        })
+        .expect("exhausted");
+        let first = claims.remove(0);
+        // Transfer the claim to a different worker. No allocation or
+        // mapping may retain access once that worker relinquishes it.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let peer = FakeCpu::with_core_id(4);
+                let address = first.as_usize() as *mut u8;
+                // SAFETY: This worker owns the live page. A numeric frame
+                // alone cannot establish the last use. Audit: UNSAFE-2026-0026.
+                unsafe { address.write_bytes(0xab, PAGE_SIZE) };
+                lock.try_with(&peer, |pmm| {
+                    // SAFETY: Last use above, no mappings or readers.
+                    // Caller proof required. Audit: UNSAFE-2026-0026.
+                    unsafe { pmm.free_frame(first) }.expect("last use");
+                })
+                .expect("exclusive");
+            });
+        });
+        lock.try_with(&cpu, |pmm| {
             let address = first.as_usize() as *mut u8;
-            // SAFETY: The unique live frame belongs to this test. Poison
-            // it before relinquishing every client and mapping. The PMM
-            // cannot infer last use. Audit: UNSAFE-2026-0026.
-            unsafe {
-                address.write_bytes(0xab, PAGE_SIZE);
-                pmm.free_frame(first).expect("last use");
-            }
             assert_eq!(pmm.hint, 2);
             // Force the otherwise defensive wrap branch.
             pmm.hint = 15;

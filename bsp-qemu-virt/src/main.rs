@@ -336,8 +336,9 @@ const USERSPACE_STACK_PAGES: usize = 1;
 /// ever invoking this function. The wiring is in place so future
 /// B5+ multi-AS userspace tasks slot in additively.
 fn activate_address_space(handle: tyrne_kernel::mm::AddressSpaceHandle) {
-    let arena = AS_ARENA.borrow();
-    tyrne_kernel::mm::activate_address_space_handle(&arena, handle, MMU.get());
+    let here = crate::primary::require_primary();
+    let arena = AS_ARENA.borrow(&here);
+    tyrne_kernel::mm::activate_address_space_handle(&arena, handle, MMU.get(&here));
 }
 
 // ─── IPC infrastructure ───────────────────────────────────────────────────────
@@ -433,10 +434,11 @@ static TASK_ARENA: Owned<TaskArena> = Owned::new();
     reason = "trusted idle task runs only after scheduler start; NoCurrentTask is a BSP invariant violation"
 )]
 fn idle_entry() -> ! {
+    let here = crate::primary::require_primary();
     // SAFETY: CPU is fully initialised in `kernel_entry` before `start()`;
     // the handle is immutable after publication.
     // Audit: UNSAFE-2026-0010.
-    let cpu = CPU.get();
+    let cpu = CPU.get(&here);
     loop {
         // T-012 step 5: idle waits for an interrupt instead of busy-
         // spinning. `wait_for_interrupt` issues a `WFI` instruction
@@ -459,7 +461,7 @@ fn idle_entry() -> ! {
         // can only return `Err(NoCurrentTask)`, which is impossible once
         // the scheduler has started. Audit: UNSAFE-2026-0014.
         unsafe {
-            yield_now(SCHED.as_mut_ptr(), cpu, activate_address_space)
+            yield_now(SCHED.as_mut_ptr(&here), cpu, activate_address_space)
                 .expect("idle: yield_now failed");
         }
     }
@@ -480,10 +482,11 @@ fn idle_entry() -> ! {
     reason = "trusted one-round IPC demo aborts on violated static capability/scheduler setup or protocol invariants"
 )]
 fn task_b() -> ! {
+    let here = crate::primary::require_primary();
     // SAFETY: CONSOLE is fully initialised in `kernel_entry` before `start()`;
     // the handle is immutable after publication.
     // Audit: UNSAFE-2026-0010.
-    let console = CONSOLE.get();
+    let console = CONSOLE.get(&here);
     let mut w = FmtWriter(console);
     let _ = writeln!(w, "tyrne: task B \u{2014} waiting for IPC");
 
@@ -501,12 +504,12 @@ fn task_b() -> ! {
     // pattern that retires UNSAFE-2026-0012. Audit: UNSAFE-2026-0014.
     let recv_outcome = unsafe {
         ipc_recv_and_yield(
-            SCHED.as_mut_ptr(),
-            CPU.get(),
-            EP_ARENA.as_mut_ptr(),
-            IPC_QUEUES.as_mut_ptr(),
-            TABLE_B.as_mut_ptr(),
-            *EP_CAP_B.get(),
+            SCHED.as_mut_ptr(&here),
+            CPU.get(&here),
+            EP_ARENA.as_mut_ptr(&here),
+            IPC_QUEUES.as_mut_ptr(&here),
+            TABLE_B.as_mut_ptr(&here),
+            *EP_CAP_B.get(&here),
             activate_address_space,
         )
         .expect("task B: ipc_recv failed")
@@ -517,7 +520,7 @@ fn task_b() -> ! {
     };
 
     // SAFETY: CONSOLE initialised in kernel_entry; primary-only cooperative. Audit: UNSAFE-2026-0010.
-    let console = CONSOLE.get();
+    let console = CONSOLE.get(&here);
     let mut w = FmtWriter(console);
     let _ = writeln!(
         w,
@@ -538,12 +541,12 @@ fn task_b() -> ! {
     // switch. Audit: UNSAFE-2026-0014.
     unsafe {
         ipc_send_and_yield(
-            SCHED.as_mut_ptr(),
-            CPU.get(),
-            EP_ARENA.as_mut_ptr(),
-            IPC_QUEUES.as_mut_ptr(),
-            TABLE_B.as_mut_ptr(),
-            *EP_CAP_B.get(),
+            SCHED.as_mut_ptr(&here),
+            CPU.get(&here),
+            EP_ARENA.as_mut_ptr(&here),
+            IPC_QUEUES.as_mut_ptr(&here),
+            TABLE_B.as_mut_ptr(&here),
+            *EP_CAP_B.get(&here),
             reply,
             None,
             activate_address_space,
@@ -555,8 +558,12 @@ fn task_b() -> ! {
         // run (cooperative scheduling; B never blocks again after the send).
         // `yield_now` only errors with `NoCurrentTask`, which cannot happen
         // once the scheduler has started.
-        yield_now(SCHED.as_mut_ptr(), CPU.get(), activate_address_space)
-            .expect("task B: yield_now after reply failed");
+        yield_now(
+            SCHED.as_mut_ptr(&here),
+            CPU.get(&here),
+            activate_address_space,
+        )
+        .expect("task B: yield_now after reply failed");
     }
 
     // Unreachable in the v1 single-round demo — see the task_b doc comment.
@@ -581,9 +588,10 @@ fn task_b() -> ! {
     reason = "trusted one-round IPC demo aborts on violated static capability/scheduler setup or protocol invariants"
 )]
 fn task_a() -> ! {
+    let here = crate::primary::require_primary();
     // SAFETY: CONSOLE initialised in kernel_entry; primary-only cooperative.
     // Audit: UNSAFE-2026-0010.
-    let console = CONSOLE.get();
+    let console = CONSOLE.get(&here);
     console.write_bytes(b"tyrne: task A -- sending IPC\n");
 
     let msg = Message {
@@ -600,12 +608,12 @@ fn task_a() -> ! {
     // Audit: UNSAFE-2026-0014.
     unsafe {
         ipc_send_and_yield(
-            SCHED.as_mut_ptr(),
-            CPU.get(),
-            EP_ARENA.as_mut_ptr(),
-            IPC_QUEUES.as_mut_ptr(),
-            TABLE_A.as_mut_ptr(),
-            *EP_CAP_A.get(),
+            SCHED.as_mut_ptr(&here),
+            CPU.get(&here),
+            EP_ARENA.as_mut_ptr(&here),
+            IPC_QUEUES.as_mut_ptr(&here),
+            TABLE_A.as_mut_ptr(&here),
+            *EP_CAP_A.get(&here),
             msg,
             None,
             activate_address_space,
@@ -621,12 +629,12 @@ fn task_a() -> ! {
     // ipc_recv_and_yield call. Audit: UNSAFE-2026-0014.
     let reply_outcome = unsafe {
         ipc_recv_and_yield(
-            SCHED.as_mut_ptr(),
-            CPU.get(),
-            EP_ARENA.as_mut_ptr(),
-            IPC_QUEUES.as_mut_ptr(),
-            TABLE_A.as_mut_ptr(),
-            *EP_CAP_A.get(),
+            SCHED.as_mut_ptr(&here),
+            CPU.get(&here),
+            EP_ARENA.as_mut_ptr(&here),
+            IPC_QUEUES.as_mut_ptr(&here),
+            TABLE_A.as_mut_ptr(&here),
+            *EP_CAP_A.get(&here),
             activate_address_space,
         )
         .expect("task A: ipc_recv (reply) failed")
@@ -637,7 +645,7 @@ fn task_a() -> ! {
     };
 
     // SAFETY: CONSOLE initialised in kernel_entry; primary-only cooperative. Audit: UNSAFE-2026-0010.
-    let console = CONSOLE.get();
+    let console = CONSOLE.get(&here);
     let mut w = FmtWriter(console);
     let _ = writeln!(
         w,
@@ -657,8 +665,8 @@ fn task_a() -> ! {
     // before `start()`; primary-only cooperative scheduling prevents any
     // concurrent writer. Audit: UNSAFE-2026-0010.
     let elapsed_ns = {
-        let cpu = CPU.get();
-        let boot_ns = *BOOT_NS.get();
+        let cpu = CPU.get(&here);
+        let boot_ns = *BOOT_NS.get(&here);
         cpu.now_ns().saturating_sub(boot_ns)
     };
     let _ = writeln!(w, "tyrne: boot-to-end elapsed = {elapsed_ns} ns",);
@@ -901,6 +909,7 @@ pub extern "C" fn kernel_entry() -> ! {
     reason = "one-shot BSP boot aborts if trusted static image, capacity, or kernel-object setup invariants fail"
 )]
 extern "C" fn kernel_main_high() -> ! {
+    let here = crate::primary::require_primary();
     // ── Free TTBR0 — the low identity — T-022 / ADR-0033 §Simulation row 3 ────
     //
     // SP was rebased to the high alias by the migration trampoline, so this
@@ -949,9 +958,9 @@ extern "C" fn kernel_main_high() -> ! {
     CONSOLE.init(console);
     CPU.init(cpu);
     // SAFETY: CONSOLE / CPU written just above. Audit: UNSAFE-2026-0010.
-    let console = CONSOLE.get();
+    let console = CONSOLE.get(&here);
     // SAFETY: as above. Audit: UNSAFE-2026-0010.
-    let cpu = CPU.get();
+    let cpu = CPU.get(&here);
 
     console.write_bytes(b"tyrne: high-half active\n");
 
@@ -1098,7 +1107,7 @@ extern "C" fn kernel_main_high() -> ! {
     //   zero-fill `create_address_space`. Audit: UNSAFE-2026-0028 (+ its
     //   2026-05-30 T-022 Amendment refining "live" → "populated").
     let bootstrap_as_handle = unsafe {
-        let arena = &mut *AS_ARENA.borrow_mut();
+        let arena = &mut *AS_ARENA.borrow_mut(&here);
         let inner = mmu::QemuVirtAddressSpace::from_existing_root(l0_root);
         // Stash a copy for `syscall_entry`'s `task_as` (gate #1 translation
         // source). `QemuVirtAddressSpace` is `Copy` — the same root the kernel
@@ -1122,7 +1131,7 @@ extern "C" fn kernel_main_high() -> ! {
     BOOTSTRAP_AS_TABLE.init(CapabilityTable::new());
     FAILCLOSED_TABLE.init(tyrne_kernel::syscall::FailClosedTable::default());
     let bootstrap_as_cap = {
-        let table = &mut *BOOTSTRAP_AS_TABLE.borrow_mut();
+        let table = &mut *BOOTSTRAP_AS_TABLE.borrow_mut(&here);
         let cap = Capability::new(
             CapRights::DUPLICATE | CapRights::DERIVE | CapRights::REVOKE | CapRights::TRANSFER,
             CapObject::AddressSpace(bootstrap_as_handle),
@@ -1169,10 +1178,10 @@ extern "C" fn kernel_main_high() -> ! {
         // copy_nonoverlapping byte-copy).
         //
         let loaded = {
-            let mmu = MMU.get();
-            let table = &mut *BOOTSTRAP_AS_TABLE.borrow_mut();
-            let arena = &mut *AS_ARENA.borrow_mut();
-            let parent_cap = *BOOTSTRAP_AS_CAP.get();
+            let mmu = MMU.get(&here);
+            let table = &mut *BOOTSTRAP_AS_TABLE.borrow_mut(&here);
+            let arena = &mut *AS_ARENA.borrow_mut(&here);
+            let parent_cap = *BOOTSTRAP_AS_CAP.get(&here);
             // `new_rights = CapRights::empty()` is intentional in v1: the
             // address-space cap-rights model is **kind-only** today, not
             // per-operation. `resolve_address_space_cap`'s doc-comment
@@ -1188,7 +1197,7 @@ extern "C" fn kernel_main_high() -> ! {
             // loader exercises on the new cap: `cap_map` for installs +
             // `cap_unmap` for rollback); the change is purely additive at
             // this site.
-            PMM.get()
+            PMM.get(&here)
                 .try_with(cpu, |pmm| {
                     load_image(
                         USERSPACE_IMAGE,
@@ -1216,7 +1225,7 @@ extern "C" fn kernel_main_high() -> ! {
         // MMIO programming sequence per its doc; DAIF still masked, so no
         // IRQ can fire mid-init. Audit: UNSAFE-2026-0019.
         unsafe {
-            let gic_ref = GIC.get();
+            let gic_ref = GIC.get(&here);
             gic_ref.init();
         }
 
@@ -1250,7 +1259,7 @@ extern "C" fn kernel_main_high() -> ! {
         // scoped to these three `create_task` calls and drops before any task
         // runs. Audit: UNSAFE-2026-0014.
         let (handle_a, handle_b, handle_idle, user_task_handle, user_as_handle) = {
-            let arena = &mut *TASK_ARENA.borrow_mut();
+            let arena = &mut *TASK_ARENA.borrow_mut(&here);
             let ha = create_task(arena, Task::new(0, bootstrap_as_handle))
                 .expect("create_task A failed");
             let hb = create_task(arena, Task::new(1, bootstrap_as_handle))
@@ -1271,7 +1280,7 @@ extern "C" fn kernel_main_high() -> ! {
             // far above; v1 is single-core + the scheduler is not yet started, so
             // this momentary `&mut` is unaliased and drops at this block's end (no
             // cross-switch). Audit: UNSAFE-2026-0010 + UNSAFE-2026-0014.
-            let bootstrap_table = &mut *BOOTSTRAP_AS_TABLE.borrow_mut();
+            let bootstrap_table = &mut *BOOTSTRAP_AS_TABLE.borrow_mut(&here);
             let user_as_handle = {
                 let cap = bootstrap_table
                     .lookup(loaded.as_cap)
@@ -1424,7 +1433,7 @@ extern "C" fn kernel_main_high() -> ! {
                     loaded.entry_va.0,
                     loaded.stack_top_va.0,
                     USER_TASK_STACK.top(),
-                    USER_TASK_TABLE.as_mut_ptr(),
+                    USER_TASK_TABLE.as_mut_ptr(&here),
                 )
                 .expect("add_user_task (EL0 hello) failed: queue full or arena exhausted");
             register_idle(
@@ -1469,7 +1478,7 @@ extern "C" fn kernel_main_high() -> ! {
         // `-> !` becomes a hard build error in every caller's return-type
         // analysis).
         unsafe {
-            start(SCHED.as_mut_ptr(), cpu, activate_address_space);
+            start(SCHED.as_mut_ptr(&here), cpu, activate_address_space);
         }
     }
 }

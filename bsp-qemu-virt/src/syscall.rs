@@ -146,6 +146,7 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 /// incl. the gate-#3 cap-table-pointer deref).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
+    let here = crate::primary::require_primary();
     // SAFETY: `frame` is valid per the trampoline contract above; read the
     // syscall number (x8) and argument words (x0..x5) out of the saved frame.
     // Audit: UNSAFE-2026-0029.
@@ -176,12 +177,12 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
     // interrupts keep this proof valid through dispatch. Audit:
     // UNSAFE-2026-0010 + UNSAFE-2026-0014 + UNSAFE-2026-0029 + UNSAFE-2026-0030.
     let effect = unsafe {
-        let sched = &*crate::SCHED.borrow();
+        let sched = &*crate::SCHED.borrow(&here);
         let current_table = sched.current_user_table();
         let current_as = sched.current_address_space_handle();
         let current_window = sched.current_user_window();
 
-        let arena = &*crate::AS_ARENA.borrow();
+        let arena = &*crate::AS_ARENA.borrow(&here);
         let space = current_as
             .and_then(|handle| tyrne_kernel::mm::get_address_space(arena, handle))
             .map(tyrne_kernel::mm::AddressSpace::inner);
@@ -194,15 +195,15 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
         let caller = if let Some((table_ptr, window, space)) = selected {
             SyscallCaller::bound(&mut *table_ptr, window, space)
         } else {
-            fallback = crate::FAILCLOSED_TABLE.borrow_mut();
-            SyscallCaller::fail_closed(&mut fallback, crate::BOOTSTRAP_AS.get())
+            fallback = crate::FAILCLOSED_TABLE.borrow_mut(&here);
+            SyscallCaller::fail_closed(&mut fallback, crate::BOOTSTRAP_AS.get(&here))
         };
         let mut ctx = SyscallContext {
-            ep_arena: &mut crate::EP_ARENA.borrow_mut(),
-            queues: &mut crate::IPC_QUEUES.borrow_mut(),
+            ep_arena: &mut crate::EP_ARENA.borrow_mut(&here),
+            queues: &mut crate::IPC_QUEUES.borrow_mut(&here),
             caller,
-            console: crate::CONSOLE.get(),
-            mmu: crate::MMU.get(),
+            console: crate::CONSOLE.get(&here),
+            mmu: crate::MMU.get(&here),
         };
         dispatch(&mut ctx, args)
     };
@@ -249,9 +250,9 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
             // across-switch discipline and resumes this frame on re-dispatch.
             // Audit: UNSAFE-2026-0008 + UNSAFE-2026-0014 + UNSAFE-2026-0029.
             unsafe {
-                let cpu = crate::CPU.get();
+                let cpu = crate::CPU.get(&here);
                 let res = tyrne_kernel::sched::yield_now(
-                    crate::SCHED.as_mut_ptr(),
+                    crate::SCHED.as_mut_ptr(&here),
                     cpu,
                     crate::activate_address_space,
                 );
@@ -283,11 +284,11 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
             // throwaway context is never restored). Audit: UNSAFE-2026-0008 +
             // UNSAFE-2026-0014 + UNSAFE-2026-0029.
             unsafe {
-                let console = crate::CONSOLE.get();
+                let console = crate::CONSOLE.get(&here);
                 console.write_bytes(b"tyrne: userspace task exited\n");
-                let cpu = crate::CPU.get();
+                let cpu = crate::CPU.get(&here);
                 tyrne_kernel::sched::task_exit_current(
-                    crate::SCHED.as_mut_ptr(),
+                    crate::SCHED.as_mut_ptr(&here),
                     cpu,
                     crate::activate_address_space,
                 );

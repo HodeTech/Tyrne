@@ -174,27 +174,18 @@ mod tests {
     fn irq_guard_enters_and_exits_critical_section() {
         let cpu = FakeCpu::new();
         assert!(cpu.irqs_enabled());
-        {
-            let _g = IrqGuard::new(&cpu);
-            assert!(!cpu.irqs_enabled());
-        }
+        IrqGuard::with(&cpu, || assert!(!cpu.irqs_enabled()));
         assert!(cpu.irqs_enabled());
     }
 
     #[test]
     fn nested_irq_guards_restore_outer_state() {
         let cpu = FakeCpu::new();
-        {
-            let _outer = IrqGuard::new(&cpu);
+        IrqGuard::with(&cpu, || {
             assert!(!cpu.irqs_enabled());
-            {
-                let _inner = IrqGuard::new(&cpu);
-                assert!(!cpu.irqs_enabled());
-            }
-            // Dropping the inner guard must leave us inside the outer
-            // critical section, not fully re-enable interrupts.
+            IrqGuard::with(&cpu, || assert!(!cpu.irqs_enabled()));
             assert!(!cpu.irqs_enabled());
-        }
+        });
         assert!(cpu.irqs_enabled());
     }
 

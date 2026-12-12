@@ -152,6 +152,7 @@ static EL0_ACCUM_NS: AtomicU64 = AtomicU64::new(0);
     reason = "one-shot measurement-build setup aborts if trusted static image, capacity, or object invariants fail"
 )]
 pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressSpaceHandle) -> ! {
+    let here = crate::primary::require_primary();
     {
         let mut w = FmtWriter(console);
         let _ = writeln!(
@@ -171,12 +172,12 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
     // fork. The image just loops a rejected `svc` (see `BENCH_EL0_IMAGE`); the
     // kernel times consecutive `syscall_entry` entries and terminates it.
     let loaded = {
-        let mmu = crate::MMU.get();
-        let table = &mut *crate::BOOTSTRAP_AS_TABLE.borrow_mut();
-        let arena = &mut *crate::AS_ARENA.borrow_mut();
-        let parent_cap = *crate::BOOTSTRAP_AS_CAP.get();
+        let mmu = crate::MMU.get(&here);
+        let table = &mut *crate::BOOTSTRAP_AS_TABLE.borrow_mut(&here);
+        let arena = &mut *crate::AS_ARENA.borrow_mut(&here);
+        let parent_cap = *crate::BOOTSTRAP_AS_CAP.get(&here);
         crate::PMM
-            .get()
+            .get(&here)
             .try_with(cpu, |pmm| {
                 load_image(
                     &BENCH_EL0_IMAGE,
@@ -204,7 +205,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
     // can change the tables. Audit: UNSAFE-2026-0010 + UNSAFE-2026-0014 +
     // UNSAFE-2026-0030.
     let (driver_h, partner_h, idle_h, el0_task_h, el0_as_h) = {
-        let arena = &mut *crate::TASK_ARENA.borrow_mut();
+        let arena = &mut *crate::TASK_ARENA.borrow_mut(&here);
         let d = create_task(arena, Task::new(0, bootstrap_as_handle))
             .expect("perf-bench: create driver task failed");
         let p = create_task(arena, Task::new(1, bootstrap_as_handle))
@@ -212,7 +213,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
         let i = create_task(arena, Task::new(2, bootstrap_as_handle))
             .expect("perf-bench: create idle task failed");
 
-        let bootstrap_table = &mut *crate::BOOTSTRAP_AS_TABLE.borrow_mut();
+        let bootstrap_table = &mut *crate::BOOTSTRAP_AS_TABLE.borrow_mut(&here);
         let el0_as_h = {
             let cap = bootstrap_table
                 .lookup(loaded.as_cap)
@@ -244,8 +245,8 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
             // Both boot statics are published above. The newly loaded task
             // owns the mapped image and stack. No task is running or can
             // change the mappings. Audit: UNSAFE-2026-0010 + UNSAFE-2026-0030.
-            let mmu = *crate::MMU.get();
-            let as_arena = &*crate::AS_ARENA.borrow();
+            let mmu = *crate::MMU.get(&here);
+            let as_arena = &*crate::AS_ARENA.borrow(&here);
             let space = tyrne_kernel::mm::get_address_space(as_arena, el0_as_h)
                 .expect("perf user copy: loaded address space must be live");
             // SAFETY: The image exclusively owns every copied user page.
@@ -309,7 +310,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
                 loaded.entry_va.0,
                 loaded.stack_top_va.0,
                 crate::USER_TASK_STACK.top(),
-                crate::USER_TASK_TABLE.as_mut_ptr(),
+                crate::USER_TASK_TABLE.as_mut_ptr(&here),
             )
             .expect("perf-bench: add EL0 bench task failed");
         sched
@@ -355,7 +356,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
     // live across the initial switch. `start` is `-> !`. Audit: UNSAFE-2026-0014.
     unsafe {
         start(
-            crate::SCHED.as_mut_ptr(),
+            crate::SCHED.as_mut_ptr(&here),
             cpu,
             crate::activate_address_space,
         );
@@ -364,12 +365,13 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
 
 /// The driver task: runs the two timed loops, prints the per-op numbers, parks.
 fn bench_driver() -> ! {
+    let here = crate::primary::require_primary();
     // SAFETY: `CPU` / `CONSOLE` are initialised in `kernel_entry` before
     // `start()`; single-core cooperative scheduling prevents concurrent access.
     // Audit: UNSAFE-2026-0010.
-    let cpu = crate::CPU.get();
+    let cpu = crate::CPU.get(&here);
     // SAFETY: as above. Audit: UNSAFE-2026-0010.
-    let console = crate::CONSOLE.get();
+    let console = crate::CONSOLE.get(&here);
 
     // ── Context-switch micro-bench ────────────────────────────────────────────
     for _ in 0..WARMUP {
@@ -431,9 +433,10 @@ fn bench_driver() -> ! {
 /// The partner task: bounces `yield_now` during the ctx phase, receives during
 /// the IPC phase, parks when done.
 fn bench_partner() -> ! {
+    let here = crate::primary::require_primary();
     // SAFETY: `CPU` is initialised before `start()`; single-core cooperative.
     // Audit: UNSAFE-2026-0010.
-    let cpu = crate::CPU.get();
+    let cpu = crate::CPU.get(&here);
     loop {
         match PHASE.load(Ordering::Relaxed) {
             PHASE_CTX => driver_yield(cpu),
@@ -453,13 +456,14 @@ fn bench_partner() -> ! {
     reason = "trusted benchmark tasks yield only after scheduler start; NoCurrentTask is an invariant violation"
 )]
 fn driver_yield(cpu: &QemuVirtCpu) {
+    let here = crate::primary::require_primary();
     // SAFETY: per [ADR-0021] — `SCHED.as_mut_ptr()` is a checked raw access
     // (UNSAFE-2026-0013); no `&mut` to shared kernel state is live across the
     // cooperative switch. `yield_now` can only error with `NoCurrentTask`,
     // impossible once the scheduler has started. Audit: UNSAFE-2026-0014.
     unsafe {
         yield_now(
-            crate::SCHED.as_mut_ptr(),
+            crate::SCHED.as_mut_ptr(&here),
             cpu,
             crate::activate_address_space,
         )
@@ -474,23 +478,24 @@ fn driver_yield(cpu: &QemuVirtCpu) {
     reason = "trusted benchmark driver uses a statically provisioned SEND cap and a fixed ping-pong protocol"
 )]
 fn driver_send(cpu: &QemuVirtCpu) {
+    let here = crate::primary::require_primary();
     let msg = Message {
         label: 0xBE0C,
         params: [0; 3],
     };
-    // SAFETY: per [ADR-0021] — every `*mut` is a `Owned::as_mut_ptr` pure
-    // cast (UNSAFE-2026-0013); `ipc_send_and_yield` materialises momentary
+    // SAFETY: per [ADR-0021] — every `*mut` is a checked `Owned::as_mut_ptr`
+    // result (UNSAFE-2026-0013); `ipc_send_and_yield` materialises momentary
     // `&mut`s strictly outside its switch window per the scheduler module's
     // shared contract; `SCHED` / `EP_ARENA` / `IPC_QUEUES` / `TABLE_A` are
     // distinct, initialised referents and `CPU` is borrowed `&`. No `&mut`
     // crosses the switch. Audit: UNSAFE-2026-0014.
     unsafe {
         ipc_send_and_yield(
-            crate::SCHED.as_mut_ptr(),
+            crate::SCHED.as_mut_ptr(&here),
             cpu,
-            crate::EP_ARENA.as_mut_ptr(),
-            crate::IPC_QUEUES.as_mut_ptr(),
-            crate::TABLE_A.as_mut_ptr(),
+            crate::EP_ARENA.as_mut_ptr(&here),
+            crate::IPC_QUEUES.as_mut_ptr(&here),
+            crate::TABLE_A.as_mut_ptr(&here),
             BENCH_EP_CAP,
             msg,
             None,
@@ -507,15 +512,16 @@ fn driver_send(cpu: &QemuVirtCpu) {
     reason = "trusted benchmark partner uses a statically provisioned RECV cap and a fixed ping-pong protocol"
 )]
 fn partner_recv(cpu: &QemuVirtCpu) {
+    let here = crate::primary::require_primary();
     // SAFETY: per [ADR-0021] — same raw-pointer discipline as `driver_send`;
     // `TABLE_B` is the partner's own table. Audit: UNSAFE-2026-0014.
     unsafe {
         ipc_recv_and_yield(
-            crate::SCHED.as_mut_ptr(),
+            crate::SCHED.as_mut_ptr(&here),
             cpu,
-            crate::EP_ARENA.as_mut_ptr(),
-            crate::IPC_QUEUES.as_mut_ptr(),
-            crate::TABLE_B.as_mut_ptr(),
+            crate::EP_ARENA.as_mut_ptr(&here),
+            crate::IPC_QUEUES.as_mut_ptr(&here),
+            crate::TABLE_B.as_mut_ptr(&here),
             BENCH_EP_CAP,
             crate::activate_address_space,
         )
@@ -538,9 +544,10 @@ fn partner_recv(cpu: &QemuVirtCpu) {
 /// entries are strictly serial — there is no concurrent access to order.
 #[inline]
 pub fn el0_roundtrip_tick(effect: SyscallEffect, is_bound: bool) -> SyscallEffect {
+    let here = crate::primary::require_primary();
     // SAFETY: `CPU` / `CONSOLE` are initialised before `start()`; single-core
     // cooperative, IRQs masked in the SVC handler. Audit: UNSAFE-2026-0010.
-    let cpu = crate::CPU.get();
+    let cpu = crate::CPU.get(&here);
     let now = cpu.now_ns();
     let prev = EL0_PREV_NS.swap(now, Ordering::Relaxed);
     let n = EL0_ENTRY_COUNT.fetch_add(1, Ordering::Relaxed);
@@ -563,7 +570,7 @@ pub fn el0_roundtrip_tick(effect: SyscallEffect, is_bound: bool) -> SyscallEffec
     if n >= EL0_WARMUP + N_EL0_ROUNDTRIPS {
         let total = EL0_ACCUM_NS.load(Ordering::Relaxed);
         // SAFETY: as above — `CONSOLE` initialised before `start()`. UNSAFE-2026-0010.
-        let console = crate::CONSOLE.get();
+        let console = crate::CONSOLE.get(&here);
         let mut w = FmtWriter(console);
         let _ = writeln!(
             w,

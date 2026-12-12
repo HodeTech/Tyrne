@@ -3,11 +3,17 @@
 use crate::cpu::{affinity, park};
 use core::cell::{OnceCell, Ref, RefCell, RefMut};
 
+/// Proof of primary identity in one pinned execution context. This is
+/// neither a lock nor a transferable permit. Recheck at each trap entry.
+/// A migration policy must replace this assumption before moving a task.
+pub(crate) struct Access(core::marker::PhantomData<*mut ()>);
+
 #[inline]
-pub(crate) fn require_primary() {
+pub(crate) fn require_primary() -> Access {
     if affinity() != 0 {
         park();
     }
+    Access(core::marker::PhantomData)
 }
 
 /// Only static storage is accessible. No cell reference escapes this module.
@@ -29,8 +35,7 @@ impl<T: 'static> Primary<T> {
         assert!(self.0.set(value).is_ok(), "duplicate boot publication");
     }
 
-    pub(crate) fn get(&'static self) -> &'static T {
-        require_primary();
+    pub(crate) fn get(&'static self, _here: &Access) -> &'static T {
         self.0.get().unwrap_or_else(|| park())
     }
 }
@@ -47,12 +52,12 @@ impl<T: 'static> Owned<T> {
         self.0.init(RefCell::new(value));
     }
 
-    pub(crate) fn borrow(&'static self) -> Ref<'static, T> {
-        self.0.get().borrow()
+    pub(crate) fn borrow(&'static self, here: &Access) -> Ref<'static, T> {
+        self.0.get(here).borrow()
     }
 
-    pub(crate) fn borrow_mut(&'static self) -> RefMut<'static, T> {
-        self.0.get().borrow_mut()
+    pub(crate) fn borrow_mut(&'static self, here: &Access) -> RefMut<'static, T> {
+        self.0.get(here).borrow_mut()
     }
 
     /// # Safety
@@ -61,8 +66,11 @@ impl<T: 'static> Owned<T> {
     /// this pointer. End all conflicting borrows before dereferencing and
     /// end each exclusive reference before switching. Never move the value.
     /// A borrow guard cannot span the raw handoff. Audit: UNSAFE-2026-0013.
-    pub(crate) unsafe fn as_mut_ptr(&'static self) -> *mut T {
-        let cell = self.0.get();
+    pub(crate) unsafe fn as_mut_ptr(&'static self, here: &Access) -> *mut T {
+        // SAFETY: A checked RefMut cannot span the ADR-0021 handoff.
+        // The slot is initialized and unborrowed here. Only the caller can
+        // ensure uniqueness at each later dereference. Audit: UNSAFE-2026-0013.
+        let cell = self.0.get(here);
         if cell.try_borrow_mut().is_err() {
             park();
         }

@@ -345,7 +345,7 @@ pub(crate) fn get_address_space_mut<M: Mmu>(
 /// returned by live `create_address_space` calls and v1 has no
 /// `destroy_address_space` caller path that races with the
 /// activation hook). Panicking unconditionally would abort the
-/// kernel from inside an `IrqGuard` scope (the activation hook
+/// kernel with interrupts masked (the activation hook
 /// always runs under one — see `yield_now` /
 /// `ipc_recv_and_yield` / `start` in `kernel/src/sched/mod.rs`),
 /// which is worse than continuing on the previously-active AS:

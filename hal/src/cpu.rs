@@ -91,7 +91,7 @@ pub trait Cpu: Send + Sync {
 /// RAII guard that masks interrupts for its lifetime and restores the
 /// previous mask state on drop.
 ///
-/// Construct with [`IrqGuard::new`] to enter a critical section. The
+/// Use [`IrqGuard::with`] to enter a critical section. The
 /// guard captures the interrupt state at entry, so nested guards compose
 /// correctly — dropping an inner guard leaves the outer section's mask
 /// in place rather than fully re-enabling interrupts.
@@ -107,9 +107,9 @@ pub trait Cpu: Send + Sync {
 /// ```ignore
 /// use tyrne_hal::IrqGuard;
 ///
-/// let _g = IrqGuard::new(cpu);
-/// // critical section: interrupts are masked here
-/// // `_g` drops at end of scope; interrupts restored to previous state
+/// IrqGuard::with(cpu, || {
+///     // interrupts masked here
+/// });
 /// ```
 ///
 /// The guard must end before a context switch. It can neither move to
@@ -130,17 +130,16 @@ pub struct IrqGuard<'a, C: Cpu + ?Sized> {
 }
 
 impl<'a, C: Cpu + ?Sized> IrqGuard<'a, C> {
-    /// Enter a critical section by masking interrupts on the current core.
-    ///
-    /// The interrupt state at the moment of construction is remembered and
-    /// restored when the returned guard is dropped.
-    pub fn new(cpu: &'a C) -> Self {
-        let prev = cpu.disable_irqs();
-        Self {
+    /// Run a non-switching operation with local interrupts masked.
+    /// Keeping the guard private to this scope forces reverse-order
+    /// restoration, including early returns and host unwinding.
+    pub fn with<R>(cpu: &'a C, operation: impl FnOnce() -> R) -> R {
+        let _guard = Self {
             cpu,
-            prev,
+            prev: cpu.disable_irqs(),
             local: core::marker::PhantomData,
-        }
+        };
+        operation()
     }
 }
 

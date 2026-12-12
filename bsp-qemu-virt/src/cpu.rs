@@ -444,7 +444,7 @@ unsafe extern "C" fn context_switch_asm(
 /// - `x20` = the userspace stack top,
 /// - `sp`  = the task's kernel stack (which is its `SP_EL1`).
 ///
-/// `DAIF` is masked across the dispatch (the scheduler holds `IrqGuard`), so
+/// `DAIF` is masked across the dispatch (the scheduler saves the mask), so
 /// no asynchronous exception interrupts the sequence. The trampoline (1)
 /// installs the EL0 `PSTATE` (`SP_EL0`/`ELR_EL1`/`SPSR_EL1`, consuming
 /// `x19`/`x20` first), (2) **scrubs the EL0-visible register file** — zeroes
@@ -727,7 +727,8 @@ impl Timer for QemuVirtCpu {
         // SAFETY: `GIC` is initialised in `kernel_entry` before any
         // task runs (and therefore before any `arm_deadline` caller
         // exists). Audit: UNSAFE-2026-0019 (GIC MMIO surface).
-        GIC.get().enable(TIMER_IRQ);
+        GIC.get(&crate::primary::require_primary())
+            .enable(TIMER_IRQ);
     }
 
     fn cancel_deadline(&self) {
@@ -748,7 +749,8 @@ impl Timer for QemuVirtCpu {
         // Idempotent if already disabled.
         // SAFETY: see `arm_deadline`'s GIC interaction.
         // Audit: UNSAFE-2026-0019.
-        GIC.get().disable(TIMER_IRQ);
+        GIC.get(&crate::primary::require_primary())
+            .disable(TIMER_IRQ);
     }
 
     fn resolution_ns(&self) -> u64 {
