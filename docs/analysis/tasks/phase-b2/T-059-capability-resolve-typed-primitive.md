@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-058](T-058-capability-table-on-arena.md)
@@ -31,13 +31,13 @@ Opened under [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md
 
 ## Acceptance criteria
 
-- [ ] `CapabilityTable` gains a crate-internal `fn resolve_typed<T>(&self, handle: CapHandle, extract: impl FnOnce(CapObject) -> Option<T>, required: CapRights) -> Result<T, CapError>` that does lookup, then extract-or-`WrongKind`, then rights-check-or-`InsufficientRights`, in that order; its doc comment cites ADR-0030 line 91. Unit tests in `kernel/src/cap/table.rs` pin each failure, success, the case "wrong kind and missing right returns `WrongKind`", and that `required = CapRights::empty()` demands nothing.
-- [ ] All five functions above delegate to it with a thin mapping to their own error type (`InvalidHandle` to `StaleHandle`, `WrongKind` to `WrongObjectKind`, `InsufficientRights` to `MissingRight` where applicable); none of the five bodies calls `lookup` directly any more, and their return types and public behaviour are unchanged.
-- [ ] The order is pinned at every site. Existing and unchanged: the wrong-kind-and-lacking-the-right tests for `ipc_send`/`ipc_recv`/`ipc_notify`/`ipc_cancel_recv` (`ipc/mod.rs:970,995,1011,1609`). To add: a `console_write` test with a wrong-kind capability that also lacks `CONSOLE_WRITE` (the current wrong-kind test at `dispatch.rs:1030` uses a capability that carries the right bit, so it cannot tell kind-first from rights-first); `Scheduler::resolve_ep_cap` stale and wrong-kind cases asserting `SchedError::Ipc(StaleHandle)` and `SchedError::Ipc(WrongObjectKind)` (`sched/mod.rs` has no such assertion today); an address-space capability with empty rights still resolves (the success test at `address_space.rs:993` uses a capability with non-empty rights), pinning the v1 rights model.
-- [ ] The arena-liveness `StaleHandle` that ADR-0030 (line 93) places after the rights check in the IPC operation bodies is untouched, and the existing test `send_with_dropped_cap_handle_returns_stale_handle` (`ipc/mod.rs:1026`) and its siblings still pass unchanged.
-- [ ] Tests and gates: `cargo host-test` (366 tests at HEAD) passes with no edited assertion; `cargo test --release` passes (`dispatch.rs` is touched and the two release-only tests must stay green); `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean; `tools/smoke.sh --int` PASS.
-- [ ] Security review recorded in the review history and the `Security-Review:` trailer, working the Capability-correctness checklist in [`security-review.md`](../../../standards/security-review.md).
-- [ ] Documentation: the comment above `validate_ep_cap` (`ipc/mod.rs:585-588`) and the `dispatch.rs` doc at `:306-320` point at the primitive instead of restating the order; the `table.rs` module doc names the primitive as the one place the ordering lives.
+- [x] `CapabilityTable` gains a crate-internal `fn resolve_typed<T>(&self, handle: CapHandle, extract: impl FnOnce(CapObject) -> Option<T>, required: CapRights) -> Result<T, CapError>` that does lookup, then extract-or-`WrongKind`, then rights-check-or-`InsufficientRights`, in that order; its doc comment cites ADR-0030 line 91. Unit tests in `kernel/src/cap/table.rs` pin each failure, success, the case "wrong kind and missing right returns `WrongKind`", and that `required = CapRights::empty()` demands nothing.
+- [x] All five functions above delegate to it with a thin mapping to their own error type (`InvalidHandle` to `StaleHandle`, `WrongKind` to `WrongObjectKind`, `InsufficientRights` to `MissingRight` where applicable); none of the five bodies calls `lookup` directly any more, and their return types and public behaviour are unchanged.
+- [x] The order is pinned at every site. Existing and unchanged: the wrong-kind-and-lacking-the-right tests for `ipc_send`/`ipc_recv`/`ipc_notify`/`ipc_cancel_recv` (`ipc/mod.rs:970,995,1011,1609`). To add: a `console_write` test with a wrong-kind capability that also lacks `CONSOLE_WRITE` (the current wrong-kind test at `dispatch.rs:1030` uses a capability that carries the right bit, so it cannot tell kind-first from rights-first); `Scheduler::resolve_ep_cap` stale and wrong-kind cases asserting `SchedError::Ipc(StaleHandle)` and `SchedError::Ipc(WrongObjectKind)` (`sched/mod.rs` has no such assertion today); an address-space capability with empty rights still resolves (the success test at `address_space.rs:993` uses a capability with non-empty rights), pinning the v1 rights model.
+- [x] The arena-liveness `StaleHandle` that ADR-0030 (line 93) places after the rights check in the IPC operation bodies is untouched, and the existing test `send_with_dropped_cap_handle_returns_stale_handle` (`ipc/mod.rs:1026`) and its siblings still pass unchanged.
+- [x] Tests and gates: `cargo host-test` (366 tests at HEAD) passes with no edited assertion; `cargo test --release` passes (`dispatch.rs` is touched and the two release-only tests must stay green); `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean; `tools/smoke.sh --int` PASS.
+- [x] Security review recorded in the review history and the `Security-Review:` trailer, working the Capability-correctness checklist in [`security-review.md`](../../../standards/security-review.md).
+- [x] Documentation: the comment above `validate_ep_cap` (`ipc/mod.rs:585-588`) and the `dispatch.rs` doc at `:306-320` point at the primitive instead of restating the order; the `table.rs` module doc names the primitive as the one place the ordering lives.
 
 ## Out of scope
 
@@ -54,15 +54,15 @@ Factor `resolve_typed` onto `CapabilityTable` exactly as the item sketches. Each
 
 Beyond the acceptance criteria:
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo kernel-clippy` clean.
-- [ ] `cargo host-test` passes with the new tests added.
-- [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
-- [ ] `tools/smoke.sh --int` PASS (kernel code changed).
-- [ ] No new `unsafe`, so no new audit entry.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040` and a `Security-Review: <reviewer>` trailer.
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo kernel-clippy` clean.
+- [x] `cargo host-test` passes with the new tests added.
+- [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
+- [x] `tools/smoke.sh --int` PASS (kernel code changed).
+- [x] No new `unsafe`, so no new audit entry.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040` and a `Security-Review: <reviewer>` trailer.
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -75,3 +75,4 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step6.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step6.md) | Both rounds approved through `19028f8`. The five sites preserve kind and rights precedence and IPC liveness. Debug optimized call shapes and existing host assertions were checked. |
