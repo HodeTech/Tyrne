@@ -19,7 +19,7 @@ As the secondary-start path, I want initialized shared boot objects to have enfo
 
 The current StaticCell and PMM proofs rely on a masked, single-core environment. C1 needs a minimal ownership foundation before CPU_ON; C2 will extend it to tasks and syscalls. Atomic bitmap updates alone do not protect allocation metadata, initialization or publication.
 
-The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. [T-075](../phase-b2/T-075-phase-b2-closure.md) records authorized B.2 closure. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs local execution once Accepted. The maintainer retains final review and completion authority.
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. [T-075](../phase-b2/T-075-phase-b2-closure.md) records authorized B.2 closure. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs local execution. The maintainer retains final review and completion authority.
 
 ## Acceptance criteria
 

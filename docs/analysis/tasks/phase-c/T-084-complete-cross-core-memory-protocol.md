@@ -19,7 +19,7 @@ As address-space owners, we want mapping changes to complete across affected cor
 
 Earlier milestones enforce a restricted AS/backing policy. C5 must provide a full cross-core protocol even if those workloads never mutate a shared live AS. Hardware broadcast versus IPI, ASIDs and lock topology remain design choices; invalidating a TLB alone does not terminate an already executing copy.
 
-The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. [T-075](../phase-b2/T-075-phase-b2-closure.md) records authorized B.2 closure. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs local execution once Accepted. The maintainer retains final review and completion authority.
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. [T-075](../phase-b2/T-075-phase-b2-closure.md) records authorized B.2 closure. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs local execution. The maintainer retains final review and completion authority.
 
 ## Acceptance criteria
 

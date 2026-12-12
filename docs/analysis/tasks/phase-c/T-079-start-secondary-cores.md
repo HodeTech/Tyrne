@@ -19,7 +19,7 @@ As the boot coordinator, I want configured cores to reach a unique bounded Rust 
 
 The primary reset path initializes BSS, tables and the primary stack. Re-entering it on a secondary would violate ownership. The PSCI entry is a physical address with a defined incoming state, not a high virtual Rust function pointer; a returned CPU_ON success does not establish readiness.
 
-The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. [T-075](../phase-b2/T-075-phase-b2-closure.md) records authorized B.2 closure. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs local execution once Accepted. The maintainer retains final review and completion authority.
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. [T-075](../phase-b2/T-075-phase-b2-closure.md) records authorized B.2 closure. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs local execution. The maintainer retains final review and completion authority.
 
 ## Acceptance criteria
 

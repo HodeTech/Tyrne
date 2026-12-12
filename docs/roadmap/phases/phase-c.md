@@ -12,7 +12,7 @@ Phase C extends the reviewed single-core kernel to concurrent execution on QEMU 
 
 ## Execution order and exposure gates
 
-The task contracts are drafts. They do not select lock topology, the HAL extension shape, kernel preemption policy, migration, ASIDs or a reclamation algorithm. File the corresponding ADR with simulations and verification mapping, then obtain Acceptance before dependent code. [ADR-0043](../../decisions/0043-documentation-corpus-consistency.md) assigns numeric ADR identities only at filing. ADR-0045's stacked-execution exception ends with B.2; ordinary dependency completion applies to C unless a new decision explicitly changes it. [ADR-0049](../../decisions/0049-phase-c-reviewed-delivery.md) proposes a Phase C exception contingent on Acceptance and T-075 completion.
+The task contracts are drafts. They do not select lock topology, the HAL extension shape, kernel preemption policy, migration, ASIDs or a reclamation algorithm. File the corresponding ADR with simulations and verification mapping, then obtain Acceptance before dependent code. [ADR-0043](../../decisions/0043-documentation-corpus-consistency.md) assigns numeric ADR identities only at filing. Accepted [ADR-0049](../../decisions/0049-phase-c-reviewed-delivery.md) permits a reviewed local prerequisite in this delivery after both independent rounds, committed corrections and applicable gates. The maintainer retains final approval.
 
 | Before allowing | Required evidence and owner |
 |---|---|

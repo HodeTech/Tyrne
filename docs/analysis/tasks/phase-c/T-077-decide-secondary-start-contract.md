@@ -19,7 +19,7 @@ As the maintainer, I want an architecture-reviewed secondary-start contract on t
 
 The B.2 implementation gate passed at `ad62fca`. T-074's recorded baseline predates ADR-0048 and is historical evidence, not the opening comparison for a changed merged tree. The C1 design must resolve the bootstrap ownership dependency without silently implementing the later scheduler.
 
-The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. [T-075](../phase-b2/T-075-phase-b2-closure.md) records authorized B.2 closure. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs local execution once Accepted. The maintainer retains final review and completion authority.
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. [T-075](../phase-b2/T-075-phase-b2-closure.md) records authorized B.2 closure. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs local execution. The maintainer retains final review and completion authority.
 
 ## Acceptance criteria
 

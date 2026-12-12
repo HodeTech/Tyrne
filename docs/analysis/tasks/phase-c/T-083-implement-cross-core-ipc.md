@@ -19,7 +19,7 @@ As tasks on separate cores, we want capability-gated request/reply and reliable 
 
 Existing EL0 send/recv call bare IPC primitives; the EL1 demo's receive bridge does not define EL0 scheduling semantics. GICv2 SGI completion also requires source information from the acknowledgement token, which cannot be reconstructed from the logical INTID alone.
 
-The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. [T-075](../phase-b2/T-075-phase-b2-closure.md) records authorized B.2 closure. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs local execution once Accepted. The maintainer retains final review and completion authority.
+The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) define the exposure gates. [T-075](../phase-b2/T-075-phase-b2-closure.md) records authorized B.2 closure. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs local execution. The maintainer retains final review and completion authority.
 
 ## Acceptance criteria
 

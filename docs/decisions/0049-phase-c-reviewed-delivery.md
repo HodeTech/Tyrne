@@ -1,6 +1,6 @@
 # 0049 — Reviewed delivery of Phase C on development
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik (Phase C decisions delegated to Codex)
 

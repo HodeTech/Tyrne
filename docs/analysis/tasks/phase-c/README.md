@@ -4,7 +4,7 @@ Tasks belonging to [Phase C](../../../roadmap/phases/phase-c.md).
 
 ## Index
 
-[T-075](../phase-b2/T-075-phase-b2-closure.md) is Done. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs this delivery once Accepted. The [merged-source comparison](../../reports/2026-12-12-pr50-merged-source.md) precedes any C1 runtime change.
+[T-075](../phase-b2/T-075-phase-b2-closure.md) is Done. [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) governs this delivery. The [merged-source comparison](../../reports/2026-12-12-pr50-merged-source.md) precedes any C1 runtime change.
 
 | ID | Title | Milestone | Status |
 |----|-------|-----------|--------|

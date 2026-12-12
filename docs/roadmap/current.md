@@ -22,7 +22,7 @@ The live pointer to selected work, task states and review triggers. Dated banner
 
 ### Next work and review triggers
 
-Keep [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) and [ADR-0050](../decisions/0050-qemu-secondary-start.md) subject to independent review before Acceptance. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
+Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. Review [ADR-0050](../decisions/0050-qemu-secondary-start.md) before Acceptance. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
 
 ### Last reviews
 
