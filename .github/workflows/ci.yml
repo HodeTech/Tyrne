@@ -132,6 +132,8 @@ jobs:
         run: |
           cargo +"$NIGHTLY_PIN" clippy --all-targets --features tyrne-kernel/debug-console -- -D warnings
           cargo +"$NIGHTLY_PIN" host-test --features tyrne-kernel/debug-console
+      - name: Required EL0 boundary host checks
+        run: tools/check-el0-boundary-tests.sh
       - name: Userspace SDK host tests
         run: |
           cargo +"$NIGHTLY_PIN" clippy -p tyrne-user --all-targets -- -D warnings

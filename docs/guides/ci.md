@@ -77,6 +77,7 @@ The CI matrix mirrors what a contributor should run locally before opening a PR:
 | `tools/build-userland.sh` + `cargo build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench` | `kernel-build`, restore debug image immediately before perf build |
 | `cargo clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench -- -D warnings` | `kernel-build`, last variant lint |
 | `tools/smoke.sh --debug-console --int` + `tools/smoke.sh --release --int` (matching images) | `qemu-smoke` |
+| `tools/check-el0-boundary-tests.sh` (named host rejection tests) | `lint-and-host-test` |
 | `tools/test-smoke-gates.sh` (synthetic traces) | `lint-and-host-test` and `qemu-smoke` |
 | `tools/test-smoke-gates.sh --real` (also private kernel variants) | `qemu-smoke` |
 | Native workspace check/clippy/test/Miri and `tools/test-ci-gates.sh --arm-host` (commands above) | `arm64-host-check` |
@@ -85,6 +86,8 @@ The CI matrix mirrors what a contributor should run locally before opening a PR:
 | `cargo llvm-cov --workspace --features tyrne-kernel/debug-console --exclude tyrne-bsp-qemu-virt --exclude tyrne-user --exclude tyrne-userland-hello --summary-only` | `coverage` |
 
 If you pass these locally, CI should pass too. Your local `cargo` runs the pinned nightly automatically (the `rust-toolchain.toml` override), which is the same toolchain the kernel CI jobs use — so a local/CI divergence on those jobs is rare. If you see one, confirm your pinned nightly is installed (`rustup toolchain list` should show `nightly-2026-01-15`); rustup installs it on first use, but a stale or partial install can drift. For the `host-stable-check` job, reproduce with the explicit prefix: `cargo +stable build` (install stable first with `rustup toolchain install stable` if needed).
+
+The EL0 boundary check requires the named host console-range, supervisor-page, later-unmapped-page and stale IPC-handle tests to pass. The guest smoke separately validates the selected console feature and task completion. Required marker lines must be unique and in order. Synthetic traces verify missing, misleading, duplicate and out-of-order lines and fault rejection.
 
 ### Lint and release regression probes
 

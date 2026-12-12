@@ -120,6 +120,15 @@ def main():
                         synthetic(f"{variant}-missing-{index}", profile, enabled,
                                   [m for m in markers if m != marker],
                                   diagnostic=f"FAIL: '{marker}' marker missing")
+                    synthetic(f"{variant}-lookalike", profile, enabled,
+                              [*markers[:-1], f"unverified: {COMPLETE}"],
+                              diagnostic=f"FAIL: '{COMPLETE}' marker missing")
+                    synthetic(f"{variant}-out-of-order", profile, enabled,
+                              [*markers[:-2], COMPLETE, EXIT],
+                              diagnostic=f"FAIL: '{COMPLETE}' marker arrived out of order")
+                    synthetic(f"{variant}-duplicate", profile, enabled,
+                              [*markers[:-1], EXIT, COMPLETE],
+                              diagnostic=f"FAIL: '{EXIT}' marker appears more than once")
                     for index, fault in enumerate(FAULTS):
                         synthetic(f"{variant}-fault-{index}", profile, enabled, markers + [fault],
                                   diagnostic="FAIL: a panic / CPU-fault class appeared")

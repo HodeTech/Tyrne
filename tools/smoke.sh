@@ -153,10 +153,26 @@ elif grep -Fq 'hello from userspace' "$LOG"; then
     echo "FAIL: console-disabled trace contains forbidden userspace greeting" >&2
     rc=1
 fi
+previous_line=0
 for marker in "${REQUIRED_MARKERS[@]}"; do
-    if ! grep -Fxq "$marker" "$LOG"; then
+    marker_line=$(awk -v marker="$marker" '
+        $0 == marker { line = NR; count++ }
+        END {
+            if (count > 1) print "duplicate"
+            else if (count == 1) print line
+        }
+    ' "$LOG")
+    if [[ -z "$marker_line" ]]; then
         echo "FAIL: '$marker' marker missing ($PROFILE EL0 smoke did not finish)" >&2
         rc=1
+    elif [[ "$marker_line" == duplicate ]]; then
+        echo "FAIL: '$marker' marker appears more than once" >&2
+        rc=1
+    elif (( marker_line <= previous_line )); then
+        echo "FAIL: '$marker' marker arrived out of order" >&2
+        rc=1
+    else
+        previous_line="$marker_line"
     fi
 done
 if grep -qE "tyrne panic|Translation fault|Permission fault|Data Abort|Prefetch Abort|Undefined Instruction" "$LOG"; then

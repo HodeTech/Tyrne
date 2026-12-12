@@ -85,6 +85,13 @@ tyrne: userspace task exited
 
 The first ERET enters hello; the console SVC returns through the second ERET. The exit SVC **does not ERET back to the exiting task**: its handler frame is abandoned while dispatching the next task. A build with the console feature disabled follows the same two-SVC structure without the greeting. Manual inspection of both fresh raw logs counted exactly two EL0 SVCs and no other exception class; the smoke script itself checks markers/fault patterns rather than counting SVCs. This successful path does not exhaustively prove isolation against hostile inputs.
 
+The host rejection checks can be run with `tools/check-el0-boundary-tests.sh`.
+They exercise an out-of-window console buffer, a supervisor-only page, a
+later unmapped page and a stale IPC handle. Both console failure classes and
+the multi-page boundary check verify rejection before output. Ordinary QEMU
+smoke separately verifies the real task binding and syscall path. It requires
+exact greeting (when enabled), exit and completion markers in order.
+
 ### Program and build pipeline
 
 The bare-metal entry excerpt from [hello's source](../../userland/hello/src/main.rs) is:
