@@ -1173,6 +1173,35 @@ mod tests {
     }
 
     #[test]
+    fn branching_revoke_frees_breadth_first_before_lifo_reuse() {
+        let mut table = CapabilityTable::new();
+        let root = table.insert_root(root_cap()).unwrap();
+        let older_child = table
+            .cap_derive(root, all_rights(), task_object(1))
+            .unwrap();
+        let newer_child = table
+            .cap_derive(root, all_rights(), task_object(2))
+            .unwrap();
+        let grandchild = table
+            .cap_derive(newer_child, all_rights(), task_object(3))
+            .unwrap();
+
+        assert_eq!(older_child, CapHandle::from_raw(1, 0));
+        assert_eq!(newer_child, CapHandle::from_raw(2, 0));
+        assert_eq!(grandchild, CapHandle::from_raw(3, 0));
+        table.cap_revoke(root).unwrap();
+
+        // Revoke visits the two children before the grandchild.
+        for index in [3, 1, 2] {
+            assert_eq!(
+                table.insert_root(root_cap()),
+                Ok(CapHandle::from_raw(index, 1))
+            );
+        }
+        assert!(table.lookup(root).is_ok());
+    }
+
+    #[test]
     fn failed_copy_and_derivation_leave_full_table_tree_intact() {
         let mut table = CapabilityTable::new();
         let parent = table.insert_root(root_cap()).unwrap();
