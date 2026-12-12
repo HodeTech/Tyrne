@@ -7,7 +7,7 @@
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-081](T-081-verify-asynchronous-interrupt-context.md)
 - **Informs:** [T-083](T-083-implement-cross-core-ipc.md)
-- **ADRs required:** [ADR-C3-scheduler-topology](../../../roadmap/phases/phase-c.md#adr-c3-scheduler-topology) (stable planned identity; file and obtain Acceptance before dependent implementation)
+- **ADRs required:** [ADR-C3-scheduler-topology](../../../roadmap/phases/phase-c.md#adr-c3-scheduler-topology) filed as [ADR-0052](../../../decisions/0052-pinned-preemption.md), requiring Acceptance before dependent implementation
 
 ---
 
