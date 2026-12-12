@@ -968,7 +968,7 @@ mod tests {
     // The four tests below close specific gaps that the R2 coverage
     // baseline flagged (cap/table.rs at 96.84 % regions before T-011):
     //
-    // 1. `cap_derive` on a full table — the `pop_free()` failure branch.
+    // 1. `cap_derive` on a full table returns `CapsExhausted`.
     //    `table_exhaustion_returns_caps_exhausted` exercises the same
     //    branch via `insert_root`, but `cap_derive` has its own call
     //    site and the path needs an active parent capability to derive
@@ -992,7 +992,7 @@ mod tests {
         let mut t = CapabilityTable::new();
         // Reserve slot 0 as the parent we will try to derive from.
         let parent = t.insert_root(root_cap()).unwrap();
-        // Fill the rest of the table with roots so `pop_free()` returns
+        // Fill the rest of the table with roots so arena allocation returns
         // None when `cap_derive` reaches it.
         let mut handles: [Option<CapHandle>; CAP_TABLE_CAPACITY] = [None; CAP_TABLE_CAPACITY];
         handles[0] = Some(parent);
