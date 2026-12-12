@@ -553,6 +553,7 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     // ── Private helpers ───────────────────────────────────────────────────────
 
     /// Resolve a capability handle to an [`EndpointHandle`].
+    #[inline]
     fn resolve_ep_cap(
         caller_table: &CapabilityTable,
         ep_cap: CapHandle,

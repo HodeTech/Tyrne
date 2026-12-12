@@ -524,6 +524,7 @@ fn partner_recv(cpu: &QemuVirtCpu) {
 ///
 /// `Relaxed` atomics: single-core and `syscall_entry` runs with IRQs masked, so
 /// entries are strictly serial — there is no concurrent access to order.
+#[inline]
 pub fn el0_roundtrip_tick(effect: SyscallEffect, is_bound: bool) -> SyscallEffect {
     // SAFETY: `CPU` / `CONSOLE` are initialised before `start()`; single-core
     // cooperative, IRQs masked in the SVC handler. Audit: UNSAFE-2026-0010.

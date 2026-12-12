@@ -1200,7 +1200,8 @@ extern "C" fn kernel_main_high() -> ! {
     // SAFETY: Raw writes through UnsafeCell initialize both StaticCells
     // before references to their contents can exist. Bootstrap is the
     // only writer and has exclusive access before either task dispatch
-    // path starts. Audit: UNSAFE-2026-0010.
+    // path starts. In-place static initialization avoids building a full
+    // capability table on the trap stack when falling back. Audit: UNSAFE-2026-0010.
     unsafe {
         (*BOOTSTRAP_AS_TABLE.0.get()).write(CapabilityTable::new());
         // Both boot paths can enter syscall_entry. Publish the empty
