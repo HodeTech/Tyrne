@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C2
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-079](T-079-start-secondary-cores.md)

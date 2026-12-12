@@ -1092,3 +1092,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Status:** Active.
 
 **Amendment (2026-12-12, UNSAFE-2026-0036 and UNSAFE-2026-0037 following 1870b50):** Apply the [bounded arbitration refinement](../decisions/0050-qemu-secondary-start.md). CPU 0 owns the terminal phase. A failed 16-attempt claim or wrong prior slot sets a separate sticky word with one release store. CPU 0 checks that word before issuing more requests and decides admission on the final acquire. A late rejection cannot affect completed records. The two-core invalid-token fixture checks the peer's power using one additional read-only affinity probe after a request and before the failure diagnostic.
+
+**Review recording (2026-12-12, T-079):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-startup.md) approve the C1 startup scope, including the corrections to UNSAFE-2026-0036 and UNSAFE-2026-0037 and the existing-site amendments.

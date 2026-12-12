@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C1
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-078](T-078-establish-bootstrap-ownership.md)
@@ -23,12 +23,12 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 
 ## Acceptance criteria
 
-- [ ] Implement the Accepted C1 entry protocol: preserve the context token, mask DAIF before shared access, select a distinct reserved aligned stack, normalize EL/FP/VBAR/translation state and enter the high continuation without reinitializing primary BSS or tables.
-- [ ] Validate full affinity, dense index, configured bounds and unique readiness before shared indexing. Publish the ready state with the selected ordering and reject invalid/duplicate identity and start requests.
-- [ ] Split one-time GIC distributor setup from per-core banked SGI/PPI configuration and CPU-interface setup. Sources remain masked until a valid handler contract exists; all secondaries stop at rendezvous/park.
-- [ ] Actual QEMU 1/2/4-core runs account for every configured core and record identity, stack range, EL and translation state without relying on atomic multi-byte UART output.
-- [ ] PSCI unsupported/error/already-on cases and missing/duplicate rendezvous have tested, bounded failure outcomes; failure prevents scheduler dispatch and preserves the specified park state. Distinguish a successful bounded park from launch failure, unrelated early exit or incomplete evidence. Label parser-only and argv-only tests separately.
-- [ ] One-core debug/release and applicable feature/perf gates pass; source and ELF identities accompany the boot evidence. Update boot/HAL architecture and unsafe audits, and complete the C1 milestone review before C2 starts.
+- [x] Implement the Accepted C1 entry protocol: preserve the context token, mask DAIF before shared access, select a distinct reserved aligned stack, normalize EL/FP/VBAR/translation state and enter the high continuation without reinitializing primary BSS or tables.
+- [x] Validate full affinity, dense index, configured bounds and unique readiness before shared indexing. Publish the ready state with the selected ordering and reject invalid/duplicate identity and start requests.
+- [x] Split one-time GIC distributor setup from per-core banked SGI/PPI configuration and CPU-interface setup. Sources remain masked until a valid handler contract exists; all secondaries stop at rendezvous/park.
+- [x] Actual QEMU 1/2/4-core runs account for every configured core and record identity, stack range, EL and translation state without relying on atomic multi-byte UART output.
+- [x] PSCI unsupported/error/already-on cases and missing/duplicate rendezvous have tested, bounded failure outcomes; failure prevents scheduler dispatch and preserves the specified park state. Distinguish a successful bounded park from launch failure, unrelated early exit or incomplete evidence. Label parser-only and argv-only tests separately.
+- [x] One-core debug/release and applicable feature/perf gates pass; source and ELF identities accompany the boot evidence. Update boot/HAL architecture and unsafe audits, and complete the C1 milestone review before C2 starts.
 
 ## Out of scope
 
@@ -40,11 +40,11 @@ Implement the physical entry stub and high continuation against T-078's ownershi
 
 ## Definition of done
 
-- [ ] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
-- [ ] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
-- [ ] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
-- [ ] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
-- [ ] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
+- [x] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
+- [x] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
+- [x] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
+- [x] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
+- [x] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
 
 ## Design notes
 
@@ -57,3 +57,4 @@ PC-03/06/09/10. Do not infer core entry from --smp cardinality, WFE from PSCI OF
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
+| 2026-12-12 | Codex and two independent rounds | [Implementation, guest evidence and corrections](../../reviews/code-reviews/2026-12-12-phase-c-startup.md), [security](../../reviews/security-reviews/2026-12-12-phase-c-startup.md) and [C1 review](../../reviews/business-reviews/2026-12-12-phase-c1.md). In Review pending maintainer integration. |

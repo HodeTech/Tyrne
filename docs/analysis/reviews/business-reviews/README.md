@@ -24,6 +24,7 @@ A business review may point at outcomes from those other reviews as part of "wha
 
 | Date | Scope | File |
 |------|-------|------|
+| 2026-12-12 | Phase C1 | [2026-12-12-phase-c1.md](2026-12-12-phase-c1.md) |
 | 2026-12-12 | Maintainer-initiated Phase C preflight; thirteen planning findings, no phase opening | [2026-12-12-phase-c-preflight.md](2026-12-12-phase-c-preflight.md) |
 | 2026-10-16 | B.2-2 completion after PR49 merge; twelve tasks Done, all161 criteria checked, first-main gates verified;26 tasks remain | [2026-10-16-phase-b2-track2-completion.md](2026-10-16-phase-b2-track2-completion.md) |
 | 2026-04-21 | Milestone A2 — Capability table foundation | [2026-04-21-A2-completion.md](2026-04-21-A2-completion.md) |

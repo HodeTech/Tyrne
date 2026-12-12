@@ -6,25 +6,25 @@ The live pointer to selected work, task states and review triggers. Dated banner
 ## Live state — 2026-12-12
 
 - **Active phase:** [C — Multi-core](phases/phase-c.md).
-- **Selected track:** C1
-- **Active task:** [T-079](../analysis/tasks/phase-c/T-079-start-secondary-cores.md), In Progress.
+- **Selected track:** C2
+- **Active task:** [T-080](../analysis/tasks/phase-c/T-080-establish-per-core-task-ownership.md), In Progress.
 - **Working branch:** development.
 - **Last closed phase:** [B.2](phases/phase-b2.md), 47 tasks Done after [merged-source verification](../analysis/reports/2026-12-12-pr50-merged-source.md) and explicit authorization.
-- **Phase inventory:** 9 tasks — 2 In Review, 1 In Progress, 6 Draft; see the [task index](../analysis/tasks/phase-c/README.md).
+- **Phase inventory:** 9 tasks — 3 In Review, 1 In Progress, 5 Draft; see the [task index](../analysis/tasks/phase-c/README.md).
 
 ### Selected task states
 
 | Task | Status |
 |------|--------|
-| [T-077](../analysis/tasks/phase-c/T-077-decide-secondary-start-contract.md) | In Review |
-| [T-078](../analysis/tasks/phase-c/T-078-establish-bootstrap-ownership.md) | In Review |
-| [T-079](../analysis/tasks/phase-c/T-079-start-secondary-cores.md) | In Progress |
+| [T-080](../analysis/tasks/phase-c/T-080-establish-per-core-task-ownership.md) | In Progress |
 
 ### Next work and review triggers
 
-Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. Implement [ADR-0050](../decisions/0050-qemu-secondary-start.md) in ownership order. T-078 has passed both rounds. Qualify startup, including terminal failure and independent peer state, before C2. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
+Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. C1 passed local milestone review. File and review the C2 ownership, lifecycle and root-switch decision before expanding peer access. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
 
 ### Last reviews
+
+[C1 milestone](../analysis/reviews/business-reviews/2026-12-12-phase-c1.md), [startup and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-startup.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-c-startup.md) cover T-079.
 
 [Bootstrap ownership and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-ownership.md) and [independent security](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve the T-078 corrections.
 
