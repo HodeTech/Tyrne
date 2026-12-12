@@ -31,6 +31,7 @@ Choose **C**. Under [ADR-0013](0013-roadmap-and-planning.md), replace these road
 |---|---|
 | [Dependency sketch](../roadmap/phases/README.md#dependency-sketch) and [D closure](../roadmap/phases/phase-d.md#phase-d-closure) | Replace the blanket D → E dependency with the split below. |
 | [D4](../roadmap/phases/phase-d.md#milestone-d4--arm-generic-timer-on-pi-4) and [D7](../roadmap/phases/phase-d.md#milestone-d7--sd-card-boot) | Remove the D7 timer expectation. D7 now precedes D4, with integrated timer evidence at D8. |
+| [D firmware disposition](../roadmap/phases/phase-d.md#resolved) | Withdraw the inferred permission to bundle closed firmware. Keep it outside Tyrne outputs. D1 must establish a compliant path under [P7](../standards/architectural-principles.md#p7--no-proprietary-blobs) before claiming support. |
 | [E scope](../roadmap/phases/phase-e.md) | Introduce E0, the fixed QEMU service contract and demonstration. Separate early service qualification from real device integration. |
 | [F4 and F5](../roadmap/phases/phase-f.md) and [G scope](../roadmap/phases/phase-g.md) | Remove the assumption of an installed F4 device for F5. Bring required protections forward. |
 | [J timing and hooks](../roadmap/phases/phase-j.md#prerequisites-and-hooks) | Make readiness specific to each optional feature. Preserve all four planned hooks. |
@@ -51,7 +52,8 @@ Not applicable. This decision governs planning order.
 
 - [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md) cleared the shared gate for C and D under [ADR-0040](0040-phase-b2-consolidation-bridge.md).
 - [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md) established the exact comparison source and its fixed-workload limits.
-- [T-086](../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md) and [T-087](../analysis/tasks/phase-d/T-087-scaffold-pi4-bsp.md) identify the first decision and implementation boundary. Both are Draft. Their completion gates the normal branch point.\n- Activation requires separate Acceptance after review and consistent [phase plans](../roadmap/phases/README.md), [task indexes](../analysis/tasks/README.md) and [live selection](../roadmap/current.md). Until then, keep D1 selected and do not start dependent work.
+- [T-086](../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md) and [T-087](../analysis/tasks/phase-d/T-087-scaffold-pi4-bsp.md) identify the first decision and implementation boundary. Both are Draft. Their completion gates the normal branch point.
+- Activation requires separate Acceptance after review and consistent [phase plans](../roadmap/phases/README.md), [task indexes](../analysis/tasks/README.md) and [live selection](../roadmap/current.md). Until then, keep D1 selected and do not start dependent work.
 
 The decision changes milestone eligibility only. It creates no runtime interface, new tool, purchase, publication permission, platform support claim or task approval.
 
