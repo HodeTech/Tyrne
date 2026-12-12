@@ -9,6 +9,8 @@
 This files [ADR-C2-per-core-state](../roadmap/phases/phase-c.md#adr-c2-per-core-state).
 [Secondary boot](0050-qemu-secondary-start.md) identifies up to four coherent QEMU CPUs. C1 permits only CPU 0 to access a scheduler. [The scheduler](../../kernel/src/sched/mod.rs) uses parallel slot arrays and raw stable table pointers. An unchecked index can confuse different generations. A valid tuple alone cannot keep an arena or a translated page alive. The retained bootstrap low root still maps kernel memory and must stay out of task execution.
 
+This ADR supersedes [ADR-0028](0028-address-space-data-structure.md) only for the steady-state QEMU activation sequence and [ADR-0030](0030-syscall-abi.md) only for the BSP binding preconditions. Their AS objects, capability checks and wire ABI stand. The earlier low-root replacement did not exclude speculative refill under the outgoing root. Treating an unverified execution context as a recoverable missing authority could return to user code under the wrong mapping.
+
 ## Decision drivers
 
 - Keep a statically bounded, heap-free machine with no migration, no lock held over a switch and no extra user authority.
@@ -29,7 +31,7 @@ Choose option 1. C2 initializes isolated local state on each CPU. Only CPU 0 exe
 
 #### Membership
 
-Derive local access only from a valid full MPIDR affinity and configured membership. Before release publication of the configured count permit CPU 0 only. The configured count is immutable. After acquiring that count but before online admission, a peer must also hold its exact Entering slot from the bounded C1 claim. Its only permitted bank operations then are one-shot initialization and a local self-check before Ready. No normal access follows Ready on a peer in C2. A failed admission leaves the online mask empty. The isolated one-core perf image uses CPU 0 alone without a peer launch.
+Derive local access only from a valid full MPIDR affinity and configured membership. Before release publication of the configured count permit CPU 0 only. The configured count is immutable. After acquiring that count but before online admission, a peer must also hold its exact Entering slot from the bounded C1 claim. Its only permitted bank operations then are one-shot initialization and a local self-check before Ready. No normal access follows Ready on a peer in C2. A failed admission leaves the online mask empty. The isolated perf image checks the physical count is one and uses local present and online masks of one after its boot initialization, leaving the C1 rendezvous unused.
 
 Present bits are the low count bits. Online bits become the same mask only after successful C1 admission. Neither means remote task dispatch is permitted. No hotplug. Use a private non-Send, non-Sync access witness bound to the invoking CPU. Re-establish it at task and exception entry. No arbitrary index can select another CPU's storage.
 
@@ -57,7 +59,7 @@ CPU 0 alone assembles the loader transaction before peer start. Exclusively borr
 
 Reject occupied registration slots, duplicate table pointers, shared user roots and invalid user bindings before context mutation or enqueue. Idle is registered exactly once on a free slot. Retain the full generation-bearing handle. Validate generation and live state before every dequeue-to-context handoff, including idle and wake. A retired registration cannot become Ready. Resolve the current handle against its exact registration, Task arena entry, AS handle, live AS arena entry, nonempty window, unique table and installed root while interrupts exclude reentry. Keep scheduler and arena ownership through the last user copy and capability operation.
 
-Distinguish two failure classes. A valid execution identity and root with missing authority (table or window) can dispatch only through the empty fallback. A missing, stale or retired task, stale AS, mismatched handle or unverifiable root is a fatal execution invariant. Stop before any dispatch or ERET, even for a syscall that needs no table. No mismatched user frame may resume.
+Distinguish two failure classes. A valid execution identity and root with missing authority (table or window) can dispatch only through the empty fallback. Preserve `NoCurrentTask` for its task control calls and existing capability failures for data operations. A missing, stale or retired task, stale AS, mismatched handle or unverifiable root is a fatal execution invariant. Stop before any dispatch or ERET, even for a syscall that needs no table. No mismatched user frame may resume.
 
 The retained table pointer serves only as an opaque identity. Compare it with the expected stable slot and obtain a checked mutable borrow from the slot itself for each use. Never convert the recorded pointer to a reference. Reject a conflicting ordinary or nested borrow before touching the queue or capabilities, and test unchanged participants on that path. The private perf copy caller uses its own storage. On a yielding syscall retain only the expected identity across the switch and revalidate it and the actual translation regime before return.
 
@@ -68,6 +70,8 @@ Enforce a one-way seal at the common BSP map/unmap boundary for every driver ins
 ### Local translation switch
 
 Keep ASID 0, TTBR0.CnP zero, TCR.A1 zero, coherent inner-shareable tables and the global high half. The [Arm TLB rules](https://support.arm.com/documentation/ddi0487/md/-Part-D-The-AArch64-System-Level-Architecture/-Chapter-D8-The-AArch64-Virtual-Memory-System-Architecture/-D8-16-Translation-Lookaside-Buffers) permit speculative refills. A flush while the outgoing root is still installed is insufficient. Follow the [Arm memory management guide](https://documentation-service.arm.com/static/68e680a2587fd957f5efd742?token=) for local invalidation, completion and instruction synchronization.
+
+Every post-bootstrap activation goes through one CPU 0 and DAIF-masked writer, including copied or freshly constructed MMU drivers. Require all masks, reject the protected bootstrap span as a requested root and expose the empty-root operation only through a dedicated kernel path. The caller translates the bootstrap task handle to that path. C3 must review this CPU 0 gate before any peer root switch.
 
 Keep execution, stack, vectors and data high and interrupts masked throughout. Reserve a permanent aligned zero L0 in the linker-protected bootstrap table span. Exclude it from PMM allocation and reject it as an edit target, intermediate provider frame or leaf alias. Complete descriptor stores and outgoing accesses with DSB ISH. Install the empty root and synchronize with ISB before TLBI VMALLE1, DSB ISH and ISB. No valid low translation can refill in that interval. Install the incoming private root and clear EPD0 with ISB before any low use.
 
@@ -134,6 +138,9 @@ The external syscall ABI and boot-image trust model remain unchanged.
 - Con — A failing owner can block unrelated CPUs and raw context transfers still require an ownership handoff.
 
 ## References
+
+- [Earlier activation protocol](0028-address-space-data-structure.md)
+- [Earlier BSP caller selection and preserved ABI](0030-syscall-abi.md)
 
 - [CPU context contract](0020-cpu-trait-v2-context-switch.md)
 - [Backing ownership](0047-frame-provider-ownership-contract.md)
