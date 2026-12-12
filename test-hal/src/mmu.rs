@@ -431,10 +431,9 @@ impl Mmu for OutOfFramesMmu {
 /// A VA registered via [`Self::block`] (or [`Self::with_blocked`]) makes
 /// [`Mmu::map`] return [`MmuError::AlreadyMapped`] after input validation,
 /// and [`Mmu::unmap`] and [`Mmu::translate`] return [`MmuError::BlockMapped`]. The block is
-/// checked before any mutation or frame consumption. Any VA not in
-/// the blocked set delegates to the inner [`FakeMmu`] unchanged, so the
-/// success path and the `NotMapped` / `AlreadyMapped` / alignment
-/// behaviours stay faithful.
+/// checked before any mutation or frame consumption. Map and unmap check
+/// the requested VA, while translate checks its aligned page base. If no
+/// block matches, the call delegates to the inner [`FakeMmu`] unchanged.
 ///
 /// # Example
 ///
