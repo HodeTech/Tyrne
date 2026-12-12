@@ -212,16 +212,18 @@ def check_row(row, index, count, s, cpu, *, parked=True):
     return v["bank"]
 
 
-def run(args, verify=traces, stop_on=(), *, trap_stop=None):
+def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), inspect=None):
     def expired(*_):
         raise TimeoutError("independent boot deadline exceeded")
 
     with tempfile.TemporaryDirectory(prefix="tyrne-smp-") as work:
         uart, trace = (Path(work) / name for name in ("uart", "trace"))
         machine = "virt,gic-version=2,virtualization=" + ("on" if args.el2 else "off") + ",secure=off"
+        debug = "int,unimp" if args.unimp else "int"
+        debug += "".join(",trace:" + name for name in extra_trace)
         command = ["qemu-system-aarch64", "-accel", "tcg", "-M", machine, "-cpu", "cortex-a72",
                    "-m", "128M", "-smp", str(args.smp), "-display", "none", "-monitor", "none",
-                   "-serial", f"file:{uart}", "-d", "int,unimp" if args.unimp else "int", "-D", str(trace), "-qmp", "stdio", "-S",
+                   "-serial", f"file:{uart}", "-d", debug, "-D", str(trace), "-qmp", "stdio", "-S",
                    "-kernel", str(args.elf)]
         digest = hashlib.sha256(Path(args.elf).read_bytes()).hexdigest()
         q = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -267,6 +269,8 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None):
             registers = request("human-monitor-command", **{"command-line": "info registers -a"})
             cpus = stopped_cpus(registers, args.smp)
             print("stopped", cpus)
+            if inspect:
+                inspect(request, symbols, args)
             print("linked", {name: hex(val) for name, val in symbols.items() if name.startswith("tyrne_")})
             request("quit")
             require(q.wait(timeout=2) == 0, "emulator quit failed")

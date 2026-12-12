@@ -25,6 +25,11 @@ def check_frame(dis):
                re.findall(r"^([0-9a-f]+) <(tyrne_\w+)>:$", dis, re.M)}
     ops = {int(addr, 16): " ".join(op.partition("//")[0].lower().split())
            for addr, op in re.findall(r"^([0-9a-f]+):\s+(.+)$", dis, re.M)}
+    enter = symbols["tyrne_run_enter"]
+    require([ops[enter + 4 * i] for i in range(3)] == [
+        "mov sp, x0", f"bl {symbols['tyrne_run_ready']:#x} <tyrne_run_ready>",
+        f"b {symbols['tyrne_run_restore']:#x} <tyrne_run_restore>"],
+        "setup must publish from the private stack before restoring")
     for i in range(16):
         dest = "tyrne_irq_save" if i in (5, 9) else "tyrne_run_fault"
         require(ops[symbols["tyrne_run_vectors"] + 128 * i] == f"b {symbols[dest]:#x} <{dest}>",
@@ -54,16 +59,60 @@ def check_frame(dis):
         require(ops[pc] == expected, f"IRQ {pc:#x} expected {expected}, got {ops[pc]}")
 
 
+GIC_EVENTS = ("gic_cpu_read", "gic_cpu_write", "gic_set_irq")
+
+
+def check_gic(trace, count, case):
+    banks = [[] for _ in range(count)]
+    for line in trace.splitlines():
+        if line.startswith(("gic_cpu_read ", "gic_cpu_write ")):
+            match = re.fullmatch(r"gic_cpu_(read|write) cpu (\d+) iface \1 at (0x\w+):? (0x\w+)", line)
+            require(match, f"unrecognized GIC interface trace {line}")
+            action, cpu, address, value = match.groups()
+            offset = int(address, 16)
+            if offset in (12, 16):
+                banks[int(cpu)].append((action, offset, int(value, 16)))
+        elif line.startswith("gic_set_irq irq 27 "):
+            match = re.fullmatch(r"gic_set_irq irq 27 level ([01]) cpumask (0x\w+) target (0x\w+)", line)
+            require(match, f"unrecognized PPI trace {line}")
+            level, mask, target = (int(v, 0) for v in match.groups())
+            require(mask == target and mask in (1, 2, 4, 8), "unexpected PPI destination")
+            banks[mask.bit_length() - 1].append(("level", level))
+    for cpu, ops in enumerate(banks):
+        samples = 8 if cpu == 0 and not case else 4
+        cycle = [("level", 1), ("read", 12, 27), ("level", 0), ("write", 16, 27)]
+        expected = [("read", 12, 1023)] + cycle * samples
+        # A newly armed compare may assert while the privileged fault
+        # is being handled. The masked tail disables it without an IAR.
+        if case and ops == expected + [("level", 1), ("level", 0)]:
+            continue
+        require(ops == expected, f"CPU {cpu} IAR, level or EOI error {ops}")
+
+
+def check_failure(request, symbols, args):
+    address = symbols["TYRNE_FAILED"] - guest.OFFSET
+    state = request("human-monitor-command", **{"command-line": f"xp /1wx {address:#x}"})
+    print("sticky failure", state.strip())
+    require(int(state.split(":")[1], 16) == int(bool(args.privilege)), "wrong sticky failure state")
+
+
 def verify(log, trace, count, console, symbols, cpus, case):
     del console
+    check_gic(trace, count, case)
     records = [line for line in log.splitlines() if line.startswith("tyrne: core ")]
     require(len(records) == count and not any(s in log for s in (
         guest.DISPATCH, guest.FAILED, guest.UNSUPPORTED, guest.HELLO, "panic", "fault", "Abort")),
         "missing admission or unexpected diagnostic")
+    base = symbols["TYRNE_IRQ_STACKS"]
+    require(symbols["__bss_start"] <= base and base + 4 * 16384 <= symbols["__boot_pt_start"]
+            and base % 16 == 0, "unreserved run stack")
     banks = set()
     for i, row in enumerate(records):
         banks.add(guest.check_row(row, i, count, symbols, cpus[i], parked=False))
         guest.check_park(cpus[i], symbols["tyrne_reject_wait"])
+        lo = base + 16384 * i
+        require(lo + 16 <= cpus[i]["SP"] <= lo + 16384 and cpus[i]["SP"] % 16 == 0,
+                "unexpected terminal stack")
     require(len(banks) == count and len({cpu["SP"] for cpu in cpus.values()}) == count,
             "local stack or scheduler bank reused")
     events = [line for line in trace.splitlines() if line.startswith("Taking exception")]
@@ -116,6 +165,11 @@ def controls(log, trace, count, console, symbols, cpus, case):
     for change in (trace.replace(IRQ, "lost ", 1), trace + IRQ + "0\n", trace + PRIV + "\n",
                    trace.replace("SPSR 0xa0000345", "SPSR 0xa00003c5", 1)):
         reject(verify, log, change, *args)
+    eoi = next(line for line in trace.splitlines() if line.startswith("gic_cpu_write ") and "0x00000010 " in line)
+    reject(verify, log, trace.replace(eoi, "", 1), *args)
+    reject(verify, log, eoi + "\n" + trace, *args)
+    reject(verify, log, trace.replace("level 0", "level 1", 1), *args)
+    print("PASS synthetic rejection: missing or spurious EOI and failed deassertion")
     print("PASS synthetic rejection: canary, source, report, missed/extra IRQ, fault and mask")
 
 
@@ -154,7 +208,8 @@ def main():
             word = 0xd51be320 if args.privilege == "timer" else 0xd50342df
             copy.write_bytes(data[:start] + word.to_bytes(4, "little") + data[start + 4:])
             args.elf = copy
-        guest.run(args, controls if args.controls else verify, (DONE,), trap_stop=PRIV if args.privilege else None)
+        guest.run(args, controls if args.controls else verify, (DONE,), trap_stop=PRIV if args.privilege else None,
+                  extra_trace=GIC_EVENTS, inspect=check_failure)
         if args.controls:
             # Withhold the completion trigger from the observer. Even a
             # successful masked park must not satisfy this deadline.

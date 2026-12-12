@@ -36,6 +36,7 @@ fn missing_late_and_post_cutoff_reports_never_admit_failed_execution() {
         if case == 0 {
             gate.publish(1);
         }
+        assert_eq!(gate.committed_execute(), case >= 3);
         assert_eq!(gate.acquire(&failed, || true), case == 4);
         assert_eq!(failed.load(Acquire), u32::from(case != 4));
         failed.store(1, Release);

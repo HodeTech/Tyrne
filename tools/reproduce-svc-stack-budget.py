@@ -110,6 +110,8 @@ def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK
         if address in path:
             raise ValueError(('recursive edge', names[address], path))
         function = names[address]
+        if function == 'tyrne_run_fault':
+            assert not any(re.search(r'\bsp\b', args) or op in ('bl', 'blr') for _, op, args in functions[address])
         if function.startswith('core::panicking::'):
             return 0, ()
         instructions = functions[address]
@@ -195,7 +197,7 @@ def capture_image(directory, profile, variant, feature, llvm, output):
     if feature.startswith("irq-check"):
         # The only interrupted EL1 code is stackless. The terminal
         # continuation runs after ERET with all masks set and a fresh SP.
-        for entry, spill in (("tyrne_timer_entry", 832), ("tyrne_irq_finish", 0)):
+        for entry, spill in (("tyrne_run_ready", 832), ("tyrne_timer_entry", 832), ("tyrne_irq_finish", 0)):
             verify(output, stem, entry, spill, 16384 - 16)
     else:
         verify(output, stem)

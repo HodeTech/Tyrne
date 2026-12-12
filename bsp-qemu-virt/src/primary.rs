@@ -1,5 +1,5 @@
 //! Affinity-zero and pinned local storage. Initialize each bank in masked boot.
-//! After dispatch only the immutable GIC handle is read from IRQ context.
+//! After dispatch the IRQ reads only immutable CPU and GIC handles.
 use crate::cpu::{affinity, park};
 use core::cell::{OnceCell, Ref, RefCell, RefMut};
 
@@ -61,7 +61,7 @@ pub(crate) struct PerCore<T>([OnceCell<T>; 4]);
 // SAFETY: A CPU constructs and accesses only its own element, once per
 // physical affinity. C2 pins all contexts. Initialization runs masked,
 // peers cannot escape Entering and the only IRQ reader uses the separate
-// immutable GIC cell. OnceCell cannot establish CPU identity on its own.
+// immutable CPU and GIC cells. OnceCell cannot establish CPU identity on its own.
 // Audit: UNSAFE-2026-0038.
 unsafe impl<T> Sync for PerCore<T> {}
 

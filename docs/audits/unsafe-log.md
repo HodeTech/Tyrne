@@ -124,6 +124,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, commit 2a4af80): Fatal mask.** `cpu.rs::mask_fatal` sets all DAIF bits before fatal output in `main.rs::panic`. A local IRQ-only guard cannot cover the other exception classes.
 
+**Amendment (2026-12-12, commit 69605fb and T-081 first review): Park after release.** BSP cpu::park diverts a run-mode stop into the stackless failure tail. Pre-release parking retains the old masked wait. A returning diagnostic could continue after failure.
+
 ### UNSAFE-2026-0008 — context-switch assembly in `context_switch_asm` and callers
 
 - **Introduced:** 2026-04-21, T-004 / A5 context-switch implementation.
@@ -369,6 +371,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, T-079): Secondary startup.** The startup platform reads CNTVCT_EL0 with ISB for the per-peer deadline at EL1. The counter runs through WFE. A separate finite poll bound covers a stalled counter. A wall-clock watchdog covers stalled firmware.
 
+**Amendment (2026-12-12, commit 69605fb and T-081 first review): Bounded sampling.** BSP run::count uses ISB and the local virtual counter under EL1. Each wait also has a finite iteration bound. Host wall time cannot supply the guest deadline.
+
 ### UNSAFE-2026-0016 — boot-time `CurrentEL` self-check in `QemuVirtCpu::new`
 
 - **Introduced:** 2026-04-27, T-009 second-read review follow-up. Closes the runtime-check half of Review 1's High #1 finding (the documentation half landed in commit `39fb66c`).
@@ -490,6 +494,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, commit 2a4af80): Per-CPU GIC.** `gic.rs::set_bit_register` restricts shared lines to the primary. In `startup.rs::tyrne_peer_main` the unique peer initializes only its bank. A global distributor reset on each CPU would disturb admitted peers.
 
+**Amendment (2026-12-12, commit 69605fb and T-081 first review): Banked IAR and EOIR.** QemuVirtGic::acknowledge excludes all four special IDs and its combined-mode end_of_interrupt consumes the exact token between DSBs with a final ISB. Only the pinned local owner can service its interface. Line numbers alone discard source bits. T-081 observes actual IAR, PPI 27 level and EOIR separately on each bank.
+
 ### UNSAFE-2026-0020 — EL1 exception vector table install + asm trampolines
 
 - **Introduced:** 2026-04-28, T-012. The vector table assembled in [`bsp-qemu-virt/src/vectors.s`](../../bsp-qemu-virt/src/vectors.s) plus the Rust handlers in [`bsp-qemu-virt/src/exceptions.rs`](../../bsp-qemu-virt/src/exceptions.rs) (`irq_entry`, `panic_entry`, `TrapFrame`) plus the `MSR VBAR_EL1` + `MSR DAIFClr` blocks in [`bsp-qemu-virt/src/main.rs`](../../bsp-qemu-virt/src/main.rs)'s `kernel_entry`.
@@ -539,6 +545,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, commit 2a4af80): IRQ bank.** `exceptions.rs::irq_entry` uses the primary GIC only while peers have parked vectors and DAIF masked. An unchecked global device reference would lose the affinity invariant.
 
+**Amendment (2026-12-12, commit 69605fb and T-081 first review): Retire partial IRQ entry.** vectors.s retains synchronous entry and masked fatal handling. The old 192-byte frame and irq_entry are removed. Their reserved bytes and partial register set cannot support asynchronous return. The separate run path is recorded under 0042 and the old IRQ take obligation is exercised there.
+
 ### UNSAFE-2026-0021 — EL1 virtual generic-timer compare-register writes
 
 - **Introduced:** 2026-04-28, [T-012 — Exception infrastructure and interrupt delivery](../analysis/tasks/phase-b/T-012-exception-and-irq-infrastructure.md). Lights up the IRQ-armed half of the [`Timer`](../../hal/src/timer.rs) trait the time-source half (T-009 / UNSAFE-2026-0015) left as `unimplemented!()`.
@@ -567,6 +575,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
   **Amendment (2026-05-08): closure-path indexed.** Same closure-path resolution as UNSAFE-2026-0019 / 0020's 2026-05-08 Amendments: the three architected timer-write sites this entry audits are exercised when the first deadline-arming syscall (introduced in [Milestone B5 — Syscall boundary](../roadmap/phases/phase-b.md), ADR-0030 entry-point) calls `arm_deadline`, which writes `CNTV_CVAL_EL0` (compare register) + `CNTV_CTL_EL0` (enable bit). The IRQ-handler mask side (`MSR CNTV_CTL_EL0 = 2` in `irq_entry`) follows from the deadline firing. That commit's body lifts this `Pending QEMU smoke verification` status note via a follow-on Amendment. Recorded after the [2026-05-07 PR #12-#17 multi-axis review's Track-H NIT-1](../analysis/reviews/code-reviews/2026-05-07-pr-12-to-17-multi-axis-review/track-h-audit.md). No semantic change.
 
 **Amendment (2026-12-12, T-079): Secondary startup.** Every core masks and disables its virtual timer before local GIC admission. This privileged system-register write requires EL1. Disabling only the distributor cannot establish timer state.
+
+**Amendment (2026-12-12, commit 69605fb and T-081 first review): Exercise local compare and source mask.** run::arm and service program the owning virtual timer, synchronize control writes, silence the level source before EOI and rearm after completion except for a finished interval. The fatal tail masks the source. No other context programs that bank. The primary-only Timer convenience method cannot program a peer. This covers real IRQ delivery in QEMU, leaving hardware and general cancellation races separate.
 
 ### UNSAFE-2026-0022 — page-table descriptor writes in `mmu_bootstrap`
 
@@ -1119,6 +1129,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 2a4af80): Local publication.** `startup.rs::tyrne_peer_main` initializes its own device and scheduler before Ready and makes no later stack accesses. A marker preceding initialization would admit partially populated banks.
 
+**Amendment (2026-12-12, commit 69605fb and T-081 first review): Optional release after Ready.** startup::tyrne_peer_main takes the new run::publish tail only on the isolated image. No payload access follows release. Ready cannot authorize execution without a separate acquisition. Reusing the permanent WFE path would leave the peer unavailable for this test.
+
 ### UNSAFE-2026-0037 — QEMU firmware conduit and state witnesses
 
 - **Introduced:** 2026-12-12, T-079.
@@ -1147,6 +1159,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Reviewed by:** Implementing agent, independent verdicts follow source review.
 - **Status:** Active.
 
+**Amendment (2026-12-12, commit 69605fb and T-081 first review): Admitted local banks.** primary::Local::admitted reconstructs nontransferable identity from full hardware affinity, membership and release. IRQ service reads only immutable CPU and controller handles, after one-shot initialization. No pointer received from another CPU authorizes access.
+
 ### UNSAFE-2026-0039 — Private EL1 root replacement control
 
 - **Introduced:** 2026-12-12, T-080.
@@ -1173,6 +1187,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Reviewed by:** Implementing agent, independent verdicts follow source review.
 - **Status:** Active.
 
+**Amendment (2026-12-12, commit 69605fb and T-081 first review): Strengthen controller identity.** The issuer requires a nonzero-sized stable instance. Its address and concrete type must both match. A transparent wrapper can share an address, so address alone is insufficient. The raw token is never formatted.
+
 ### UNSAFE-2026-0041 — Release and local setup of run-mode banks
 
 - **Introduced:** 2026-12-12, T-081.
@@ -1183,6 +1199,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Reviewed by:** Implementing agent, independent verdicts follow source review.
 - **Status:** Active.
 
+**Amendment (2026-12-12, commit 69605fb and T-081 first review): Protect the complete handoff.** Install run fault vectors on the peer before Ready and on CPU 0 before the setup release. The nominal guard and top frame are prepared on the bootstrap stack. A naked tail switches SP before tyrne_run_ready publishes its report. A post-publication stack change would leave a window with the wrong active stack.
+
 ### UNSAFE-2026-0042 — Complete asynchronous entry and return
 
 - **Introduced:** 2026-12-12, T-081.
@@ -1192,3 +1210,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Rejected alternatives:** A cooperative register subset loses live state. A compiler prologue can overwrite registers before saving them and cannot safely replace SP.
 - **Reviewed by:** Implementing agent, independent verdicts follow source review.
 - **Status:** Active.
+
+**Amendment (2026-12-12, commit 69605fb and T-081 first review).** The linker symbols are address-only. The masked `tyrne_run_enter` installs SP before calling the setup continuation. Both the continuation and first IRQ use their own 832-byte spill budget on the private stack. The loaded entry and stack mappings are checked directly. The naked `fail` tail branches to the stackless fault vector. A normal function could push data below a failing canary.

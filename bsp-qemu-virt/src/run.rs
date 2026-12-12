@@ -9,7 +9,7 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use tyrne_hal::{Console, IrqController, Mmu};
+use tyrne_hal::{Console, IrqController, MappingFlags, Mmu, VirtAddr, PAGE_SIZE};
 use tyrne_kernel::mm::AddressSpaceHandle;
 
 // SAFETY: ADR-0052. Full save precedes every Rust entry. Only the
@@ -17,6 +17,10 @@ use tyrne_kernel::mm::AddressSpaceHandle;
 // The compiler cannot supply asynchronous entry. Audit: UNSAFE-2026-0042.
 global_asm!(include_str!("run_vectors.s"));
 
+// SAFETY: Only the addresses of these linked symbols are used. The
+// aligned vector table and stackless loop are in run_vectors.s. The
+// linker places the high L0 in reserved RAM. No Rust implementation
+// can provide their addresses. Audit: UNSAFE-2026-0041 and UNSAFE-2026-0042.
 unsafe extern "C" {
     static tyrne_run_vectors: u8;
     static tyrne_irq_spin: u8;
@@ -37,12 +41,15 @@ struct Stack(UnsafeCell<[u64; STACK_BYTES / 8]>);
 // No other code accesses the bytes. Audit: UNSAFE-2026-0041.
 unsafe impl Sync for Stack {}
 
-static STACKS: [Stack; 4] = [const { Stack(UnsafeCell::new([0; STACK_BYTES / 8])) }; 4];
+#[unsafe(no_mangle)]
+static TYRNE_IRQ_STACKS: [Stack; 4] = [const { Stack(UnsafeCell::new([0; STACK_BYTES / 8])) }; 4];
 static SETUP: Gate = Gate::new();
 #[unsafe(no_mangle)]
 static TYRNE_FAILED: AtomicU32 = AtomicU32::new(0);
 #[unsafe(no_mangle)]
 static TYRNE_SETUP: AtomicU32 = AtomicU32::new(0);
+static USER_ENTRY: AtomicUsize = AtomicUsize::new(0);
+static USER_SP: AtomicUsize = AtomicUsize::new(0);
 static ROOT: AtomicUsize = AtomicUsize::new(0);
 static DONE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 static TICKS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
@@ -103,14 +110,14 @@ impl Frame {
     fn pattern(id: usize, user: bool) -> Self {
         let tag = 0x1000 | ((id as u64) << 8) | (u64::from(user) << 11);
         let pc = if user {
-            crate::USERSPACE_IMAGE_BASE_VA
+            USER_ENTRY.load(Relaxed)
         } else {
             core::ptr::addr_of!(tyrne_irq_spin) as usize
         };
         Self {
             x: core::array::from_fn(|i| (tag << 40) | i as u64),
             sp: if user {
-                (crate::USERSPACE_IMAGE_BASE_VA + 8192) as u64
+                USER_SP.load(Relaxed) as u64
             } else {
                 tag << 4
             },
@@ -132,7 +139,7 @@ const fn bank(id: usize) -> u64 {
 }
 
 fn stack(here: &Local) -> *mut u64 {
-    STACKS[here.id()].0.get().cast()
+    TYRNE_IRQ_STACKS[here.id()].0.get().cast()
 }
 
 fn slot(here: &Local) -> *mut Frame {
@@ -145,10 +152,12 @@ pub(crate) fn started() -> bool {
     TYRNE_SETUP.load(Acquire) != 0
 }
 
-pub(crate) fn fail() -> ! {
-    cpu::mask_fatal();
-    TYRNE_FAILED.store(1, Release);
-    startup::reject()
+#[unsafe(naked)]
+pub(crate) extern "C" fn fail() -> ! {
+    // SAFETY: EL1 in the high regime. A suspect guard must never cause
+    // another stack-consuming call. Only assembly guarantees a direct
+    // branch to the masked failure tail. Audit: UNSAFE-2026-0042.
+    naked_asm!("b tyrne_run_fault")
 }
 
 fn require(ok: bool) {
@@ -167,6 +176,9 @@ pub(crate) unsafe extern "C" fn publish(slot: *mut u32) -> ! {
     // using the stack until CPU 0 permits masked setup. An ordinary Rust
     // call could access the old stack while waiting. Audit: UNSAFE-2026-0041.
     naked_asm!(
+        // Cover the entire post-Ready interval with the stackless fault path.
+        "adrp x1, tyrne_run_vectors", "add x1,x1,:lo12:tyrne_run_vectors",
+        "msr vbar_el1,x1", "isb",
         "mov w1, #3", "stlr w1, [x0]",
         "adrp x1, TYRNE_SETUP", "add x1,x1,:lo12:TYRNE_SETUP",
         "2: ldar w2,[x1]", "cbnz w2,3f", "wfe", "b 2b",
@@ -175,15 +187,38 @@ pub(crate) unsafe extern "C" fn publish(slot: *mut u32) -> ! {
 }
 
 /// Called once from the completed C1 boot, before cooperative entry.
-pub(crate) fn launch(count: u32, handle: AddressSpaceHandle) {
+pub(crate) fn launch(count: u32, handle: AddressSpaceHandle, entry: VirtAddr, top: VirtAddr) {
     let here = crate::primary::require_primary();
     let root = {
         let arena = crate::AS_ARENA.borrow(&here);
         let space = tyrne_kernel::mm::get_address_space(&arena, handle).unwrap_or_else(|| fail());
-        crate::MMU.get(&here).activate(space.inner());
+        let mmu = crate::MMU.get(&here);
+        let stack_page = VirtAddr(top.0.checked_sub(PAGE_SIZE).unwrap_or_else(|| fail()));
+        let (code, rx) = mmu
+            .translate(space.inner(), entry)
+            .unwrap_or_else(|_| fail());
+        let (stack, rw) = mmu
+            .translate(space.inner(), stack_page)
+            .unwrap_or_else(|_| fail());
+        require(
+            entry.0 == crate::USERSPACE_IMAGE_BASE_VA
+                && top.0.is_multiple_of(PAGE_SIZE)
+                && code != stack
+                && rx == MappingFlags::USER | MappingFlags::EXECUTE
+                && rw == MappingFlags::USER | MappingFlags::WRITE,
+        );
+        mmu.activate(space.inner());
         space.inner().root().as_usize()
     };
     require(crate::mmu::installed(root) && startup::online().count_ones() == count);
+    // SAFETY: The primary is still masked in the high regime.
+    // Install stackless failure handling before releasing any peer.
+    // There is no safe register write. Audit: UNSAFE-2026-0041.
+    unsafe {
+        asm!("msr vbar_el1,{}", "isb", in(reg) core::ptr::addr_of!(tyrne_run_vectors),options(nostack));
+    }
+    USER_ENTRY.store(entry.0, Relaxed);
+    USER_SP.store(top.0, Relaxed);
     ROOT.store(root, Relaxed);
     TYRNE_SETUP.store(count, Release);
     // SAFETY: Complete the setup store before waking coherent peers.
@@ -248,11 +283,12 @@ fn protect(id: usize) {
 /// Consume the freshly initialized exception slot of this CPU exactly
 /// once. No references or work on the bootstrap stack may remain live.
 #[unsafe(naked)]
-unsafe extern "C" fn enter(frame: *mut Frame) -> ! {
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tyrne_run_enter(frame: *mut Frame) -> ! {
     // SAFETY: The unique slot immediately below the private top has
     // complete frame geometry. Changing SP requires a prologue-free
     // tail and cannot be expressed in safe Rust. Audit: UNSAFE-2026-0042.
-    naked_asm!("mov sp,x0", "b tyrne_run_restore")
+    naked_asm!("mov sp,x0", "bl {ready}", "b tyrne_run_restore", ready=sym tyrne_run_ready)
 }
 
 extern "C" fn setup() -> ! {
@@ -261,13 +297,10 @@ extern "C" fn setup() -> ! {
     protect(id);
     let hz = CPU.get(&here).frequency_hz();
     require((200..=u64::from(u32::MAX)).contains(&hz));
-    let gic = GIC.get(&here);
-    // An actual empty acknowledge must not generate EOI.
-    if let Some(unexpected) = gic.acknowledge() {
-        gic.end_of_interrupt(unexpected);
-        fail()
-    }
-    gic.enable(cpu::TIMER_IRQ);
+    // Exercise the same service path with a real empty interface.
+    // Special IDs never reach source handling or EOIR.
+    require(!service(&here));
+    GIC.get(&here).enable(cpu::TIMER_IRQ);
     // SAFETY: one-shot setup under all masks. The first two guard
     // words and top frame are disjoint, aligned and private. No safe
     // reference may outlive the handoff. Audit: UNSAFE-2026-0041.
@@ -277,6 +310,18 @@ extern "C" fn setup() -> ! {
             .write_volatile([GUARD, !GUARD]);
         slot(&here).write(Frame::pattern(id, false));
     }
+    // SAFETY: The complete initial frame is above the new stack.
+    // No lock or arena borrow crosses this handoff. The masked
+    // continuation publishes readiness on that stack. Audit: UNSAFE-2026-0042.
+    unsafe { tyrne_run_enter(slot(&here)) }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn tyrne_run_ready() {
+    let here = Local::admitted();
+    let id = here.id();
+    let hz = CPU.get(&here).frequency_hz();
+    guard(&here);
     SETUP.publish(id);
     if id == 0 {
         SETUP.decide(
@@ -289,9 +334,6 @@ extern "C" fn setup() -> ! {
     require(SETUP.acquire(&TYRNE_FAILED, budget(hz)));
     arm(hz);
     require(TYRNE_FAILED.load(Acquire) == 0);
-    // SAFETY: initial frame and controls established above. No lock or
-    // arena borrow crosses the raw SP change. Audit: UNSAFE-2026-0042.
-    unsafe { enter(slot(&here)) }
 }
 
 fn arm(hz: u64) {
@@ -328,7 +370,9 @@ fn guard(here: &Local) {
     // aliases the exception frame. It lies below the statically bounded
     // stack. An ordinary read could be elided. Audit: UNSAFE-2026-0041.
     let observed = unsafe { stack(here).cast::<[u64; 2]>().read_volatile() };
-    require(observed == [GUARD, !GUARD]);
+    if observed != [GUARD, !GUARD] {
+        fail()
+    }
 }
 
 /// # Safety

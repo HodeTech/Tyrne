@@ -75,7 +75,7 @@ The EL0 path is live: [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.
 
 [`IrqController`](../../hal/src/irq_controller.rs) keeps the [ADR-0011](../decisions/0011-irq-controller-trait.md) four-method split. [ADR-0052](../decisions/0052-pinned-preemption.md) changes the last two operations to `acknowledge() -> Option<IrqAck<'_>>` and `end_of_interrupt(IrqAck<'_>)`. Enable and disable still use the line number.
 
-One token holds the decoded line, issuing controller identity and complete acknowledgement including SGI source bits. The caller must consume it on the originating CPU. The type prevents copying and sending between threads. Dropping it performs no MMIO. GICv2 INTIDs 1020–1023 return None. The qualification path silences the timer before combined EOI. Any other active line completes before failure.
+One token holds the decoded line, issuing controller type and nonzero-sized instance address and complete acknowledgement including SGI source bits. The caller must consume it on the originating CPU. The type prevents copying and sending between threads. Dropping it performs no MMIO. GICv2 INTIDs 1020–1023 return None. The qualification path silences the timer before combined EOI. Any other active line completes before failure.
 
 #### `Timer`
 

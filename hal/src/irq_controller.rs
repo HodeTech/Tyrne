@@ -22,11 +22,11 @@ pub struct IrqNumber(pub u32);
 /// send::<tyrne_hal::IrqAck<'static>>();
 /// ```
 #[must_use = "complete a real interrupt exactly once on this CPU"]
-#[derive(Debug)]
 pub struct IrqAck<'a> {
     line: IrqNumber,
     value: u32,
     owner: *const (),
+    issuer: core::any::TypeId,
     _borrow: core::marker::PhantomData<&'a ()>,
 }
 
@@ -37,8 +37,10 @@ impl<'a> IrqAck<'a> {
     ///
     /// Only the controller implementation may construct this value, once
     /// per real active interrupt, with the matching line and opaque value.
+    /// The non-zero-sized owner must uniquely designate one pinned
+    /// interface for the entire borrow. Raw identity is never logged.
     /// Callers must not invent a pending hardware operation. Audit: UNSAFE-2026-0040.
-    pub unsafe fn from_controller<C: IrqController>(
+    pub unsafe fn from_controller<C: IrqController + 'static>(
         owner: &'a C,
         line: IrqNumber,
         value: u32,
@@ -46,7 +48,9 @@ impl<'a> IrqAck<'a> {
         // SAFETY: the device driver witnessed the actual acknowledgement.
         // A public safe constructor would allow forged device completion.
         // Carry the shared borrow until consumption. Audit: UNSAFE-2026-0040.
+        const { assert!(core::mem::size_of::<C>() != 0) };
         Self {
+            issuer: core::any::TypeId::of::<C>(),
             line,
             value,
             owner: core::ptr::from_ref(owner).cast(),
@@ -62,8 +66,10 @@ impl<'a> IrqAck<'a> {
 
     /// Consume at the matching controller. Reject cross-interface completion.
     #[must_use]
-    pub fn complete<C: IrqController>(self, owner: &C) -> Option<u32> {
-        (self.owner == core::ptr::from_ref(owner).cast()).then_some(self.value)
+    pub fn complete<C: IrqController + 'static>(self, owner: &C) -> Option<u32> {
+        (self.issuer == core::any::TypeId::of::<C>()
+            && self.owner == core::ptr::from_ref(owner).cast())
+        .then_some(self.value)
     }
 }
 

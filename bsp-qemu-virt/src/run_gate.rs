@@ -50,6 +50,11 @@ impl Gate {
         self.decision.store(phase, Release);
     }
 
+    #[cfg(test)]
+    pub(crate) fn committed_execute(&self) -> bool {
+        self.decision.load(Acquire) == EXECUTE
+    }
+
     pub(crate) fn acquire(&self, failure: &AtomicU32, mut within: impl FnMut() -> bool) -> bool {
         while within() {
             match self.decision.load(Acquire) {

@@ -44,15 +44,17 @@ impl FakeIrqController {
         }
     }
 
-    /// Inject a pending interrupt.
+    /// Inject a pending interrupt. Special IDs 1020 through 1023
+    /// model an empty GIC acknowledgement.
     ///
     /// The fake does not check that `irq` is enabled — tests that want
     /// to verify enable-gating can compose `is_enabled` with this.
     ///
     /// # Panics
     ///
-    /// Panics if the internal mutex has been poisoned.
+    /// Panics on IDs above 1023 or a poisoned mutex.
     pub fn inject(&self, irq: IrqNumber) {
+        assert!(irq.0 <= 1023, "invalid GICv2 interrupt ID");
         self.locked().pending.push_back((irq, irq.0));
     }
 
@@ -125,6 +127,9 @@ impl IrqController for FakeIrqController {
 
     fn acknowledge(&self) -> Option<IrqAck<'_>> {
         let (line, value) = self.locked().pending.pop_front()?;
+        if line.0 >= FAKE_MAX_IRQ {
+            return None;
+        }
         // SAFETY: consuming one injected pending operation is the fake
         // equivalent of reading IAR. It cannot target a different controller.
         // The HAL prevents safe token fabrication. Audit: UNSAFE-2026-0040.
@@ -144,6 +149,40 @@ impl IrqController for FakeIrqController {
 mod tests {
     use super::FakeIrqController;
     use tyrne_hal::{IrqController, IrqNumber};
+
+    #[test]
+    fn matching_address_alone_cannot_authorize_a_wrapper() {
+        #[repr(transparent)]
+        struct Wrapper(FakeIrqController);
+        impl IrqController for Wrapper {
+            fn enable(&self, irq: IrqNumber) {
+                self.0.enable(irq);
+            }
+            fn disable(&self, irq: IrqNumber) {
+                self.0.disable(irq);
+            }
+            fn acknowledge(&self) -> Option<tyrne_hal::IrqAck<'_>> {
+                self.0.acknowledge()
+            }
+            fn end_of_interrupt(&self, ack: tyrne_hal::IrqAck<'_>) {
+                self.0.end_of_interrupt(ack);
+            }
+        }
+        let wrapped = Wrapper(FakeIrqController::new());
+        wrapped.0.inject(IrqNumber(27));
+        assert!(wrapped.acknowledge().unwrap().complete(&wrapped).is_none());
+    }
+
+    #[test]
+    fn special_acknowledgements_never_create_completion_tokens() {
+        let ic = FakeIrqController::new();
+        for id in 1020..=1023 {
+            ic.inject(IrqNumber(id));
+            assert!(ic.acknowledge().is_none());
+        }
+        assert_eq!(ic.pending_count(), 0);
+        assert!(ic.eoi_history().is_empty());
+    }
 
     #[test]
     fn enable_marks_line_as_enabled() {

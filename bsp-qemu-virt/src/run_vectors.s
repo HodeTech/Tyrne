@@ -46,6 +46,9 @@ tyrne_run_fault:
     add x0, x0, :lo12:TYRNE_FAILED
     mov w1, #1
     stlr w1, [x0]
+    mov x1, #2
+    msr cntv_ctl_el0, x1
+    isb
     b tyrne_rejected
 
 .global tyrne_irq_spin

@@ -29,7 +29,7 @@ The installed +0x200 path was the B5 EL1-stub proxy. The real +0x400 path was ru
 
 ### Dispatch flow (IRQ path)
 
-[ADR-0052](../decisions/0052-pinned-preemption.md) replaces the historical partial IRQ trampoline. After C1 admission the `irq-check` image enables only EL1h and AArch64 EL0t IRQ vectors at +0x280 and +0x480. All other entries publish sticky failure without stack access. The first ERET transfers to a stackless loop using a private 16 KiB SP_EL1 stack per CPU. IRQs remain masked while any Rust handler runs.
+[ADR-0052](../decisions/0052-pinned-preemption.md) replaces the historical partial IRQ trampoline. After the masked C3 setup the `irq-check` image enables only EL1h and AArch64 EL0t IRQ delivery at +0x280 and +0x480. All other entries publish sticky failure without stack access. Each CPU installs a private 16 KiB SP_EL1 stack before publishing setup-ready. The first ERET transfers to a stackless loop. IRQs remain masked while any Rust handler runs.
 
 ```mermaid
 flowchart TD

@@ -125,9 +125,9 @@ Uniform high linking simplifies aliases and constrains the usable physical windo
 
 ## Open questions
 
-Peer task ownership requires the C2 decision. C1 deliberately leaves the secondary stack and its slot reserved after parking.
+C2 retains each pinned bank and the C1 bootstrap stack for the entire boot. Concurrent user execution requires a separate run-mode release.
 
-[Phase C](../roadmap/phases/phase-c.md) owns the atomic caller-binding and SP_EL1 high-water gates before richer scheduling. [Phase D](../roadmap/phases/phase-d.md) owns hardware BSP/translation/trap-state work. [Phase E](../roadmap/phases/phase-e.md) owns untrusted loading/service authority and lifecycle; verified boot and firmware contracts require deployment decisions. Idle/timer infrastructure still needs a real arming workload for its recorded IRQ-dispatch evidence gap.
+[Phase C](../roadmap/phases/phase-c.md) owns the atomic caller-binding and SP_EL1 high-water gates before richer scheduling. [Phase D](../roadmap/phases/phase-d.md) owns hardware BSP/translation/trap-state work. [Phase E](../roadmap/phases/phase-e.md) owns untrusted loading/service authority and lifecycle; verified boot and firmware contracts require deployment decisions. The qualification image exercises real timer delivery. Scheduled idle wake has its own T-082 gate.
 
 ## References
 
@@ -138,4 +138,4 @@ Peer task ownership requires the C2 decision. C1 deliberately leaves the seconda
 
 ## Optional timer qualification
 
-The [run gate](../../bsp-qemu-virt/src/run_gate.rs) starts only after complete ordinary admission. CPU 0 publishes the sealed input, completes a release store and wakes Ready peers. Each CPU installs the high run vectors, protects its local controls and prepares its private stack under masks. All setup reports must precede CPU 0's final acquire of the common failure word. Both bounded polls and a timer deadline protect the second gate. All participants recheck failure before first entry. Only the IRQ image takes this path.
+The [run gate](../../bsp-qemu-virt/src/run_gate.rs) starts only after complete ordinary admission. CPU 0 publishes the sealed input, completes a release store and wakes Ready peers. Peers install high fault vectors before Ready and CPU 0 before the setup release. Each CPU protects its controls and switches to its private stack under masks before publishing setup-ready. All setup reports must precede CPU 0's final acquire of the common failure word. Both bounded polls and a timer deadline protect the second gate. All participants recheck failure before first entry. Only the IRQ image takes this path.

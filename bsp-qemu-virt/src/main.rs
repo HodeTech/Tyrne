@@ -1502,7 +1502,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
             startup::reject();
         }
         #[cfg(feature = "irq-check")]
-        run::launch(count, user_as_handle);
+        run::launch(count, user_as_handle, loaded.entry_va, loaded.stack_top_va);
         // Keep all masks through first dispatch. Only an EL0 return
         // may select a different PSTATE before the C3 IRQ gate.
         console.write_bytes(b"tyrne: starting cooperative scheduler\n");
