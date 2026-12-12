@@ -133,6 +133,8 @@ Entries are in chronological order.
 
   Rejected alternatives recorded for completeness: (a) Routing IRQ handlers through a `&mut Scheduler<C>` parameter would require the trampoline to construct that reference — re-introducing the very aliasing hazard this ADR closed. (b) Returning a `WakeRequest` enum from `irq_entry` for the post-`eret` task to act on would push the aliasing window into the task body, which is even worse because the task body is BSP code (less reviewed than the kernel). (c) A per-CPU "pending IRQ work" mailbox that the scheduler drains on the next `yield` would work but adds a queue layer the cooperative single-CPU v1 does not need; revisit during Phase C SMP work.
 
+- **2026-12-12 — T-078 switch lifetime correction.** Extend the existing raw-pointer discipline through [the HAL switch](0020-cpu-trait-v2-context-switch.md#revision-notes). Form slot addresses directly from the raw scheduler pointer without borrowing the context array. When A switches to B, B can later save into B and reload A before the first call returns. Distinct indices within one call cannot justify retaining references across both calls. Keep guard, table, queue and arena borrows outside that window. This does not authorize task migration. [ADR-0050](0050-qemu-secondary-start.md) requires pinned ownership.
+
 ## References
 
 - [ADR-0013 — Roadmap and planning process](0013-roadmap-and-planning.md) — the planning framework inside which this ADR is written.

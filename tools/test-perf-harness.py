@@ -23,6 +23,11 @@ class HarnessTests(unittest.TestCase):
             elf.parent.mkdir(parents=True)
             elf.write_text(f"synthetic {profile} fixture, never executed")
         shutil.copy2(Path(__file__).with_name("perf-harness.sh"), self.root / "tools/perf-harness.sh")
+        # Shorten only the deadline in the disposable harness. Keep the
+        # real wait, status classification, termination and reap paths.
+        deadline = Path(__file__).with_name("qemu_deadline.py").read_text()
+        (self.root / "tools/qemu_deadline.py").write_text(
+            deadline.replace("float(sys.argv[1])", "0.18"))
         scripts = {
             "tools/run-qemu.sh": '''#!/usr/bin/env bash
 set -euo pipefail
@@ -31,6 +36,8 @@ if [[ "${1:-}" == --release ]]; then
     profile=release
     shift
 fi
+[[ "$1" == --smp && "$2" == 1 ]]
+shift 2
 input="$PERF_FIXTURE_TARGET/aarch64-unknown-none/$profile/tyrne-bsp-qemu-virt"
 [[ "$#" -eq 1 && "$1" != "$input" && "$(cat "$1")" == "synthetic $profile fixture, never executed" ]]
 count=0
@@ -39,16 +46,39 @@ count=$((count + 1))
 echo "$count" > "$PERF_COUNTER"
 case "$PERF_SAMPLES" in
  zero) exit 1 ;;
+ half) [[ "$count" -gt 10 ]] || exit 1 ;;
  partial) [[ "$count" -ne 1 ]] || exit 1 ;;
  replace) printf 'replacement ELF' > "$input" ;;
 esac
+if [[ "$PERF_GREETING" == before_ready ]]; then echo 'hello from userspace'; fi
+echo "tyrne: core 0 ready aff=0x0 target=0x0 pc=0xffffffff40081980 present=0x1 online=0x1"
 case "$PERF_GREETING" in
  on) printf 'hello from userspace\r\n' ;;
  mixed) if [[ "$count" -eq 1 ]]; then echo 'hello from userspace'; fi ;;
  double) printf 'hello from userspace\nhello from userspace\n' ;;
 esac
+case "$PERF_SAMPLES" in
+ missing_exit|exit_after_completion) ;;
+ *) echo 'tyrne: userspace task exited' ;;
+esac
+if [[ "$PERF_SAMPLES" == duplicate_exit ]]; then echo 'tyrne: userspace task exited'; fi
+if [[ "$PERF_GREETING" == after_exit ]]; then echo 'hello from userspace'; fi
+echo "tyrne: all tasks complete"
+if [[ "$PERF_SAMPLES" == exit_after_completion ]]; then echo 'tyrne: userspace task exited'; fi
+if [[ "$PERF_GREETING" == after_completion ]]; then echo 'hello from userspace'; fi
+case "$PERF_SAMPLES" in
+ extra) echo "tyrne: core 1 ready aff=0x1 present=0x3 online=0x3" ;;
+ duplicate) echo "tyrne: boot-to-end elapsed = 1000 ns" ;;
+ panic) echo '!! tyrne panic !!' ;;
+ zero_time) count=0 ;;
+ malformed) echo "tyrne: boot-to-end elapsed = 997 ns extra"; exit 0 ;;
+ shuffled) count=$(( (count * 7) % 20 + 1 )) ;;
+esac
 echo "tyrne: boot-to-end elapsed = $((count * 1000000)) ns"
+if [[ "$PERF_SAMPLES" == failed ]]; then exit 1; fi
 if [[ "$PERF_GREETING" == late ]]; then echo 'hello from userspace'; fi
+if [[ "$PERF_SAMPLES" == early ]]; then exit 0; fi
+exec /bin/sleep 10
 ''',
             "bin/qemu-system-aarch64": "#!/usr/bin/env bash\necho 'QEMU fixture version'\n",
             "bin/rustc": "#!/usr/bin/env bash\necho 'rustc fixture compiler'\n",
@@ -85,7 +115,9 @@ esac
         return reports[0]
 
     def test_twenty_samples_metadata_and_band(self):
-        run = self.run_harness(20)
+        self.env["QEMU_SMP"] = "2"
+        self.env["PERF_SAMPLES"] = "shuffled"
+        run = self.run_harness(20, "--require-all")
         self.assertEqual(run.returncode, 0, run.stderr)
         report = self.report().read_text()
         for text in ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "rustc fixture compiler", "nightly-fixture-aarch64-host",
@@ -96,6 +128,13 @@ esac
         self.assertIn("| Host OS / release / machine | `Darwin 27.0.0 arm64` |", report)
         self.assertIn("| Active toolchain | `nightly-fixture-aarch64-host` |", report)
         self.assertNotIn(self.env["PERF_PRIVATE_PATH"], report)
+        self.assertIn("| QEMU CPUs | 1 |", report)
+        for metric, value in (("min", 1), ("p10", 2), ("p50", 10), ("p90", 18),
+                              ("p99", 20), ("max", 20), ("mean", 10.5), ("stddev", 5.766281)):
+            self.assertIn(f"| {metric} | {value * 1e6:,.0f} | {value:.3f} |", report)
+        self.assertIn("cached `CNTFRQ_EL0` frequency", report)
+        self.assertIn("does not enable `-icount`", report)
+        self.assertNotIn("based on emulated instructions", report)
         self.assertNotIn("overridden by", report)
 
     def test_unavailable_metadata_does_not_discard_measurements(self):
@@ -148,6 +187,56 @@ esac
         report = self.report().read_text()
         self.assertIn("| Iterations valid | 2 |", report)
         self.assertIn("| Iterations failed | 1 |", report)
+
+    def test_incomplete_ci_series_is_rejected(self):
+        self.env["PERF_SAMPLES"] = "half"
+        result = self.run_harness(20, "--require-all")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("10/20 valid", result.stderr)
+        self.assertFalse(list((self.root / "docs/analysis/reports").iterdir()))
+
+    def test_delayed_wait_rejects_exited_child(self):
+        # Simulate an observer descheduled until after both exit and timeout.
+        import qemu_deadline
+        from unittest.mock import patch
+        with patch.object(qemu_deadline.subprocess, "Popen") as popen, \
+                patch.object(qemu_deadline.os, "killpg") as killpg:
+            child = popen.return_value
+            child.wait.side_effect = subprocess.TimeoutExpired("fixture", 1)
+            child.poll.return_value = 0
+            with self.assertRaisesRegex(SystemExit, "premature QEMU exit"):
+                qemu_deadline.observe(["fixture"], 1, None)
+            killpg.assert_not_called()
+
+    def test_zero_exit_racing_term_requires_qemu_acknowledgment(self):
+        import qemu_deadline
+        from unittest.mock import patch
+        with tempfile.TemporaryFile() as trace, \
+                patch.object(qemu_deadline.subprocess, "Popen") as popen, \
+                patch.object(qemu_deadline.os, "killpg") as killpg:
+            child = popen.return_value
+            child.wait.side_effect = [subprocess.TimeoutExpired("fixture", 1), 0, 0]
+            child.poll.return_value = None
+            with self.assertRaisesRegex(SystemExit, "without acknowledging TERM"):
+                qemu_deadline.observe(["fixture"], 1, trace)
+            killpg.assert_called_once()
+
+    def test_invalid_samples_never_count(self):
+        for sample in ("extra", "duplicate", "panic", "malformed", "zero_time", "failed", "early",
+                       "missing_exit", "duplicate_exit", "exit_after_completion"):
+            with self.subTest(sample=sample):
+                self.env["PERF_SAMPLES"] = sample
+                run = self.run_harness(1)
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn("zero valid samples", run.stderr)
+
+    def test_misordered_greeting_never_counts(self):
+        for greeting in ("before_ready", "after_exit", "after_completion"):
+            with self.subTest(greeting=greeting):
+                self.env["PERF_GREETING"] = greeting
+                run = self.run_harness(1, "--require-all", "--debug-console")
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn("zero valid samples", run.stderr)
 
     def test_release_boots_the_selected_target_elf(self):
         run = self.run_harness(1, "--release")

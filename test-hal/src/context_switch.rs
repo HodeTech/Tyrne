@@ -88,7 +88,7 @@ pub struct FakeTaskContext {
 /// // (b) `a`/`b` are live `FakeTaskContext`s; the fake performs no real switch
 /// //     and never dereferences register state — it only records.
 /// // (c) The trait method is `unsafe` by contract; no safe alternative exists.
-/// unsafe { cs.context_switch(&mut a, &b) };
+/// unsafe { cs.context_switch(&raw mut a, &raw const b) };
 /// assert!(a.switched);
 /// assert_eq!(cs.switch_count(), 1);
 /// ```
@@ -152,12 +152,20 @@ impl ContextSwitch for FakeContextSwitch {
     /// Inherits the [`ContextSwitch::context_switch`] trait contract, but
     /// the fake performs **no** register save/restore and no stack swap —
     /// it only marks `current.switched` and increments a counter. It
-    /// therefore never dereferences a real saved context and cannot
-    /// corrupt host state regardless of the caller's invariants. Callers
-    /// in tests still satisfy the contract (IRQs masked, valid contexts)
-    /// to mirror production call sequences.
-    unsafe fn context_switch(&self, current: &mut Self::TaskContext, _next: &Self::TaskContext) {
-        current.switched = true;
+    /// requires a live, aligned, writable current slot. The incoming
+    /// pointer is never read by the fake.
+    // SAFETY: The HAL caller grants a live exclusive save slot for this
+    // simulated write. The raw signature must match real transfers even
+    // though the fake returns synchronously. Audit: UNSAFE-2026-0008.
+    unsafe fn context_switch(
+        &self,
+        current: *mut Self::TaskContext,
+        _next: *const Self::TaskContext,
+    ) {
+        // SAFETY: The caller owns this initialized save slot exclusively
+        // during this write. The raw HAL API prevents a reference from
+        // spanning a real switch. Audit: UNSAFE-2026-0008.
+        unsafe { (*current).switched = true };
         self.locked().switch_count += 1;
     }
 
@@ -316,7 +324,7 @@ mod tests {
     fn context_switch_marks_current_and_counts() {
         let cs = FakeContextSwitch::new();
         let mut a = FakeTaskContext::default();
-        let b = FakeTaskContext::default();
+        let mut b = FakeTaskContext::default();
 
         // SAFETY:
         // (a) `context_switch` is `unsafe` — for a real CPU it saves/restores
@@ -324,7 +332,7 @@ mod tests {
         // (b) `a`/`b` are live `FakeTaskContext`s; the fake performs no real
         //     switch and only records, dereferencing no register state.
         // (c) The trait method is `unsafe` by contract; no safe alternative.
-        unsafe { cs.context_switch(&mut a, &b) };
+        unsafe { cs.context_switch(&raw mut a, &raw const b) };
         assert!(a.switched);
         assert!(!b.switched);
         assert_eq!(cs.switch_count(), 1);
@@ -332,8 +340,19 @@ mod tests {
         // SAFETY: as the first `context_switch` call above — (a) the trait
         // method is `unsafe`, (b) the fake only records over live contexts and
         // derefs no register state, (c) no safe alternative to the `unsafe` API.
-        unsafe { cs.context_switch(&mut a, &b) };
+        unsafe { cs.context_switch(&raw mut a, &raw const b) };
         assert_eq!(cs.switch_count(), 2);
+
+        // Pin the raw HAL signature and reverse the slot roles. The
+        // recording fake returns synchronously and cannot model an
+        // outstanding stack frame during a hardware context switch.
+        let switch: unsafe fn(&FakeContextSwitch, *mut FakeTaskContext, *const FakeTaskContext) =
+            FakeContextSwitch::context_switch;
+        // SAFETY: Distinct, aligned and live fake slots. Only the selected
+        // output flag is written. This checks the actual unsafe HAL API.
+        unsafe { switch(&cs, &raw mut b, &raw const a) };
+        assert!(b.switched);
+        assert_eq!(cs.switch_count(), 3);
     }
 
     #[test]

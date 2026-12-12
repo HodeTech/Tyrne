@@ -8,12 +8,12 @@
 
 Tyrne is built around a single idea: **no ambient authority**.
 Kernel-mediated object operations are authorised by explicitly granted capabilities, and the kernel is designed to keep the trusted computing base auditable.
-Userspace drivers, filesystems and network stacks are the target architecture. Today the QEMU BSP supplies privileged hardware drivers; the running workload is two EL1 demo tasks and one EL0 hello program.
+Userspace drivers, filesystems and network stacks are the target architecture. Today the QEMU BSP supplies privileged hardware drivers; the default workload is two EL1 demo tasks and one EL0 hello program.
 
 The project is pre-alpha.
 The kernel boots end-to-end on QEMU `virt` aarch64 today, runs a capability-gated IPC demo, and serves the first real userspace task in EL0 via a capability-gated syscall boundary.
 Phase B is **complete** (closed 2026-06-01) — EL1/EL0 privilege separation, the capability-gated syscall ABI, per-task address spaces, and the first real userspace binary are all done.
-Phase B.2 (consolidation and hardening: CI gates, correctness fixes, documentation catch-up — [ADR-0040](docs/decisions/0040-phase-b2-consolidation-bridge.md)) is the active phase; Phase C (multi-core) is next and opens when B.2 closes.
+[Phase B.2 closed](docs/analysis/reports/2026-12-12-pr50-merged-source.md) on 2026-12-12. [Phase C](docs/roadmap/phases/phase-c.md) is active.
 
 ---
 
@@ -30,8 +30,8 @@ Phase B.2 (consolidation and hardening: CI gates, correctness fixes, documentati
 | Task loader (load half) | **Done** — `load_image` produces a `LoadedImage` describing a populated address space for a `.rodata`-resident raw-flat blob. |
 | Syscall ABI + dispatcher | **Done** — Phase B5; `SVC` trap → panic-free dispatcher → typed `SyscallError`; four default syscalls plus feature-gated, capability-checked `console_write`; validated copy-from/to-user primitives. |
 | First userspace task (EL0) | **Done** — Phase B6 (closed 2026-06-01); `userland/hello` runs in its own address space, attempts `console_write` through the real lower-EL `+0x400` vector (greeting with the `debug-console` feature), and exits via `task_exit`; per-page user-VA translation + per-task capability table in place. |
-| Consolidation and hardening | **Active** — Phase B.2 ([ADR-0040](docs/decisions/0040-phase-b2-consolidation-bridge.md)); real CI gates (`--release`, userland clippy, QEMU smoke), correctness and robustness fixes, documentation catch-up; tasks in [`docs/analysis/tasks/phase-b2/`](docs/analysis/tasks/phase-b2/README.md). |
-| Multi-core + preemption | **Next** (gated by B.2) — Phase C; secondary core bring-up (PSCI), per-core state, preemptive scheduling, cross-core IPC, multi-core TLB shootdown. |
+| Consolidation and hardening | **Done** — [Phase B.2](docs/analysis/tasks/phase-b2/README.md), including native ARM64 Miri, QEMU smoke and release gates. |
+| Multi-core + preemption | **Active** — [Local integration review](docs/analysis/reports/2026-12-12-phase-c-verification.md) covers PSCI startup, pinned preemption, cross-core IPC and shared translation completion on QEMU. |
 
 The active task and its current state live in [`docs/roadmap/current.md`](docs/roadmap/current.md).
 Full phase plans are under [`docs/roadmap/phases/`](docs/roadmap/phases/).
@@ -78,17 +78,17 @@ The primary development target is QEMU's `virt` machine.
 From the repository root, build userland before the BSP, then run the diagnostic image:
 
 ```sh
-# 1. Generate hello.bin for the debug profile.
+# 1. Generate hello.debug.bin for the debug profile.
 tools/build-userland.sh
 
-# 2. Build the kernel image (aarch64-unknown-none), embedding hello.bin.
+# 2. Build the kernel image (aarch64-unknown-none), embedding hello.debug.bin.
 cargo kernel-build-debug
 
 # 3. Boot the built kernel under QEMU.
 tools/run-qemu.sh
 ```
 
-You should see the debug serial lines below in this order. `...` elides build/host-dependent values; the [fresh T-050 trace](docs/analysis/reports/2026-10-13-t050-entry-document-verification.md) records the exact output.
+You should see the debug serial lines below in this order. `...` elides build/host-dependent values; the [T-085 trace](docs/analysis/reviews/business-reviews/2026-12-12-phase-c-integration.md#what-landed) records the exact output.
 
 ```text
 tyrne: hello from kernel_main
@@ -97,6 +97,7 @@ tyrne: high-half active
 tyrne: pmm initialized (... frames available; ... reserved)
 tyrne: address-space-arena ready (... slots used; bootstrap AS root = ...)
 tyrne: timer ready (... Hz, resolution ... ns)
+tyrne: core 0 ready aff=0x0 ...
 tyrne: starting cooperative scheduler
 tyrne: task B — waiting for IPC
 tyrne: task A -- sending IPC
@@ -114,8 +115,10 @@ Exit QEMU with `Ctrl-A x`; Task A spins after completion. For a bounded exceptio
 tools/smoke.sh --debug-console --int
 ```
 
-For a default build without the userspace console, use `tools/smoke.sh --int` or `tools/smoke.sh --release --int`. Both reach task exit and completion without the greeting. Rebuild matching userland before switching profiles because both write the same ignored `hello.bin`.
+For a default build without the userspace console, use `tools/smoke.sh --int` or `tools/smoke.sh --release --int`. Both reach task exit and completion without the greeting. Build each userland profile before its corresponding BSP. Cargo selects `hello.debug.bin` or `hello.release.bin`. The last conversion also writes `hello.bin` for inspection only. The QEMU CPU set is fixed until reset. Hotplug and peer restart are unsupported.
 Full prerequisites, troubleshooting, and a line-by-line trace breakdown live in [`docs/guides/run-under-qemu.md`](docs/guides/run-under-qemu.md).
+
+**Multi-core checks.** To see four admitted CPUs and the ordinary demo, run `tools/smoke.sh --smp 4 --timeout 10`. The combined preemption, shared-memory and remote IPC guest exports a clean `HEAD`, builds in a disposable tree and checks terminal state through QMP. [Combined guest check](docs/guides/run-under-qemu.md#verify-shared-translation-completion)
 
 **Host-side tests** (no QEMU required):
 
@@ -206,7 +209,7 @@ It is one of seven rules listed at the top of [`CLAUDE.md`](CLAUDE.md).
 │                       wiring up every subsystem in order.
 ├── userland/
 │   ├── tyrne-user/      Safe syscall wrappers and audited bare-metal SVC shim.
-│   └── hello/           First EL0 program; build-userland.sh generates hello.bin.
+│   └── hello/           First EL0 program; build-userland.sh generates profile images.
 ├── tools/              Developer helpers (userland build, QEMU smoke, perf harness).
 ├── docs/
 │   ├── architecture/   System design chapters (overview · boot · scheduler

@@ -31,6 +31,19 @@ A security review is a **separate pass** from the code review — it is performe
 
 | Date | Scope | Verdict | File |
 |------|-------|---------|------|
+| 2026-12-12 | Phase C integration, both independent rounds | Approve | [2026-12-12-phase-c-integration.md](2026-12-12-phase-c-integration.md) |
+| 2026-12-12 | Phase C memory, both independent rounds | Approve | [2026-12-12-phase-c-memory.md](2026-12-12-phase-c-memory.md) |
+| 2026-12-12 | Phase C memory design, both independent rounds | Approve | [2026-12-12-phase-c-memory-design.md](2026-12-12-phase-c-memory-design.md) |
+| 2026-12-12 | Phase C remote, both independent rounds | Approve | [2026-12-12-phase-c-remote.md](2026-12-12-phase-c-remote.md) |
+| 2026-12-12 | Phase C wake design, both independent rounds | Approve | [2026-12-12-phase-c-wake-design.md](2026-12-12-phase-c-wake-design.md) |
+| 2026-12-12 | Phase C preempt, both independent rounds | Approve | [2026-12-12-phase-c-preempt.md](2026-12-12-phase-c-preempt.md) |
+| 2026-12-12 | Phase C irq, both independent rounds | Approve | [2026-12-12-phase-c-irq.md](2026-12-12-phase-c-irq.md) |
+| 2026-12-12 | Phase C scheduler design, both independent rounds | Approve | [2026-12-12-phase-c-scheduler-design.md](2026-12-12-phase-c-scheduler-design.md) |
+| 2026-12-12 | Phase C local, both independent rounds | Approve | [2026-12-12-phase-c-local.md](2026-12-12-phase-c-local.md) |
+| 2026-12-12 | Phase C local design, both independent rounds | Approve | [2026-12-12-phase-c-local-design.md](2026-12-12-phase-c-local-design.md) |
+| 2026-12-12 | Phase C startup, both independent rounds | Approve | [2026-12-12-phase-c-startup.md](2026-12-12-phase-c-startup.md) |
+| 2026-12-12 | Phase C ownership, both independent rounds | Approve | [2026-12-12-phase-c-ownership.md](2026-12-12-phase-c-ownership.md) |
+| 2026-12-12 | Phase C start design, both independent rounds | Approve | [2026-12-12-phase-c-start-design.md](2026-12-12-phase-c-start-design.md) |
 | 2026-12-12 | Phase C planning preflight, sequential advisory security pass | Changes requested for planning; no runtime approval | [2026-12-12-phase-c-preflight.md](2026-12-12-phase-c-preflight.md) |
 | 2026-10-15 | B.2-2 integrated Step13 ab847ee..7d1eca0; both fresh rounds, one Low fixed/verified, zero new R2 or unresolved findings; final-tip/human gates separate | Approve | [2026-10-15-phase-b2-track2-integration.md](2026-10-15-phase-b2-track2-integration.md) |
 | 2026-10-15 | T056 integration91a64b5..4044b79, both fresh rounds and committed-fix reconciliations; nine groups closed, Step13/final-tip/maintainer gates pending | Approve | [2026-10-15-t056-integration.md](2026-10-15-t056-integration.md) |

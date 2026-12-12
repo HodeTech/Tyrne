@@ -139,6 +139,8 @@ The kernel image, along with firmware, `config.txt`, and any boot files, is plac
 
 ## Milestone D8 — QEMU parity on Pi 4
 
+The [T-085 handoff](../../analysis/reports/2026-12-12-phase-c-verification.md#hardware-handoff) identifies the full local C candidate and physical validation matrix. B.2 closed on 2026-12-12. Confirm the actual integrated source at D8 and account for any later changes. The candidate grants no hardware credit.
+
 Validate the declared integrated QEMU source baseline on Pi 4. C/D overlap is permitted after B.2; freeze and name the included C scope instead of inferring it from a phase label.
 
 ### Sub-breakdown
@@ -298,11 +300,11 @@ The remaining HAL/BSP hardware findings: GIC-400 register-programming completene
   - Action: Either define the constant once (e.g. in `gic.rs` or a small shared `irq_ids` module) and import it from both sites, or add `const _: () = assert!(TIMER_IRQ_ID == crate::cpu::TIMER_IRQ.0);` next to one of the two definitions. Pi 4's PPI routing for the generic timer (Milestone D4) is a different line number in principle, so this pattern needs to not silently drift a second time when `bsp-pi4` defines its own copy.
   - Gates: Milestone D2/D4.
 
-- **[⚪ LOW]** GICv2 `acknowledge()`/`end_of_interrupt()` mask away GICC_IAR's CPU-ID subfield (bits [12:10]), which GICv2 requires be echoed back verbatim in GICC_EOIR for SGIs. *(The review filed this against two slightly different line ranges in `gic.rs` as separate items; they are the same underlying gap, merged here.)*
+- **QEMU action completed in C4.** The original GICv2 review found that masking IAR down to an interrupt ID lost the SGI source. [ADR-0053](../../decisions/0053-cross-core-ipc.md) now covers directed SGIs on QEMU virt.
   - Location: `bsp-qemu-virt/src/gic.rs:364-376` / `:369-370` (`acknowledge`) and `:378-385` (`end_of_interrupt`); `hal/src/irq_controller.rs:13 (IrqNumber)`.
-  - Action: Zero-cost today; no action needed for v1 (single-core, timer-only — no SGI/IPI traffic). When the future SGI/IPI ADR is written, preserve the CPU-ID subfield explicitly: either widen `IrqNumber` (or add a parallel raw-acknowledge type / a dedicated `acknowledge_sgi()` path) to carry the untruncated GICC_IAR value through to `end_of_interrupt`, or scope a GIC-driver-private raw-EOI path for the SGI ID range. Leave a forward-note next to the relevant mask constant now so it is discoverable without re-deriving it later.
+  - The HAL retains the full acknowledgement token for matching EOIR. Spurious special IDs receive no EOI. The hardware qualification below remains open.
   - Note: the review's historical quotation "ADR-0043, roadmap C4" names the eventual SGI/IPI decision, now [ADR-C4-cross-core-wakeup](phase-c.md#adr-c4-cross-core-wakeup). It is distinct from Phase D's GIC-400 register-layout decision, [ADR-D2-gic400-register-layout](#adr-d2-gic400-register-layout). T-054/Accepted [ADR-0043](../../decisions/0043-documentation-corpus-consistency.md) resolves the old numeric collision by purpose; the quoted old number is evidence, not an allocation.
-  - Gates: none directly in Phase D (single-core Pi 4 has no SGI/IPI traffic yet); tracked here so it is not lost before Phase C's SGI/IPI work is ported to Pi 4 in a later phase.
+  - Gate at D8 for a baseline including directed notifications. Verify target identities, source bits and full acknowledgement on each CPU.
 
 - **[⚪ LOW]** Reported per-op perf-bench numbers never disclose build profile, even though the default toolchain path is `dev` (opt-level=1), not `release`.
   - Location: `bsp-qemu-virt/src/perf_bench.rs:367-374 (ctx-switch banner)`, `:390-397 (IPC banner)`, `:531-536 (EL0 banner)`.

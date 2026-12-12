@@ -162,6 +162,83 @@ pub struct SyscallContext<'a, M: Mmu> {
     pub mmu: &'a M,
 }
 
+/// Check all caller-local IPC arguments before contending for a shared
+/// domain. True selects IPC dispatch. Keep the exclusive caller borrow
+/// and validate the live assignment and queue inside the transaction.
+///
+/// # Errors
+///
+/// Return the existing typed rejection in ABI precedence order.
+pub fn preflight_pinned<Space>(
+    caller: &SyscallCaller<'_, Space>,
+    args: SyscallArgs,
+) -> Result<bool, SyscallError> {
+    let cap = decode_required_cap_handle(args.args[0]);
+    match SyscallNumber::decode(args.number) {
+        Some(SyscallNumber::Send) => {
+            crate::ipc::preflight_send(
+                caller.table,
+                cap,
+                super::abi::decode_cap_handle(args.args[5]),
+            )?;
+        }
+        Some(SyscallNumber::Recv) => {
+            crate::ipc::validate_ep_cap(caller.table, cap, CapRights::RECV)?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// Execute one pinned syscall. Return a notification target only after
+/// successful IPC commit. Release the shared domain before notification
+/// and all guards before switching or exception return. The ABI is unchanged.
+#[must_use]
+pub fn dispatch_pinned<M: Mmu>(
+    ipc: &mut crate::ipc::pinned::PinnedIpc,
+    owner: crate::ipc::pinned::Owner,
+    caller: SyscallCaller<'_, M::AddressSpace>,
+    console: &dyn Console,
+    mmu: &M,
+    args: SyscallArgs,
+) -> (SyscallEffect, Option<crate::ipc::pinned::Owner>) {
+    let handle = decode_required_cap_handle(args.args[0]);
+    let mut target = None;
+    let effect = match SyscallNumber::decode(args.number) {
+        Some(SyscallNumber::Send) => SyscallEffect::Resume(
+            match ipc.send(
+                handle,
+                caller.table,
+                decode_send_message(args.args),
+                super::abi::decode_cap_handle(args.args[5]),
+            ) {
+                Ok((outcome, receiver)) => {
+                    target = Some(receiver);
+                    SyscallReturn::ok().with_payload::<0>(encode_send_outcome(outcome))
+                }
+                Err(e) => SyscallReturn::error(e.into()),
+            },
+        ),
+        Some(SyscallNumber::Recv) => {
+            SyscallEffect::Resume(match ipc.recv(owner, handle, caller.table) {
+                Ok(outcome) => encode_recv_outcome(outcome),
+                Err(e) => SyscallReturn::error(e.into()),
+            })
+        }
+        _ => dispatch(
+            &mut SyscallContext {
+                ep_arena: &mut ipc.arena,
+                queues: &mut ipc.queues,
+                caller,
+                console,
+                mmu,
+            },
+            args,
+        ),
+    };
+    (effect, target)
+}
+
 /// Decode and execute one syscall, returning the trampoline's next action.
 ///
 /// **Panic-free on every syscall input.** An unrecognised number (including `0`
@@ -789,6 +866,143 @@ mod tests {
     }
 
     // ── send / recv ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn typed_pinned_rejections_precede_shared_contention() {
+        use crate::ipc::pinned::{Owner, PinnedIpc};
+        use crate::obj::TaskHandle;
+        use crate::sync::IrqLock;
+        use tyrne_test_hal::FakeCpu;
+        let mut ipc = PinnedIpc::default();
+        let (mut tx, mut rx) = (CapabilityTable::new(), CapabilityTable::new());
+        let who = Owner {
+            cpu: 1,
+            task: TaskHandle::test_handle(1, 7),
+        };
+        let (s, _) = ipc.grant(&mut tx, &mut rx, who).unwrap();
+        let wrong = tx
+            .insert_root(Capability::new(CapRights::SEND, CapObject::Task(who.task)))
+            .unwrap();
+        let s = encode_cap_handle(Some(s));
+        let (_, space) = empty_mmu_as();
+        let caller = bind_test_caller(&mut tx, UserAccessWindow::empty(), &space);
+        let lock = IrqLock::new(ipc);
+        let preflight = |num, cap, transfer| {
+            super::preflight_pinned(&caller, call(num, [cap, 0, 0, 0, 0, transfer]))
+        };
+        lock.test_transaction(&FakeCpu::new(), |_| {
+            for (number, handle, error) in [
+                (SyscallNumber::Send, NULL_CAP_HANDLE, IpcError::StaleHandle),
+                (
+                    SyscallNumber::Send,
+                    encode_cap_handle(Some(wrong)),
+                    IpcError::WrongObjectKind,
+                ),
+                (SyscallNumber::Recv, s, IpcError::MissingRight),
+                (SyscallNumber::Send, s, IpcError::InvalidTransferCap),
+            ] {
+                assert_eq!(preflight(number, handle, s), Err(SyscallError::Ipc(error)));
+            }
+            assert_eq!(preflight(SyscallNumber::Send, s, NULL_CAP_HANDLE), Ok(true));
+            assert_eq!(preflight(SyscallNumber::TaskExit, s, s), Ok(false));
+        })
+        .unwrap();
+        assert!(tx.lookup(wrong).is_ok());
+    }
+
+    #[test]
+    fn pinned_dispatch_notifies_only_after_transfer_and_preserves_failed_retry() {
+        use crate::ipc::pinned::{Owner, PinnedIpc};
+        use crate::obj::TaskHandle;
+        let owner = |cpu| Owner {
+            cpu,
+            task: TaskHandle::test_handle(1, 7),
+        };
+        let (mut tx, mut rx) = (CapabilityTable::new(), CapabilityTable::new());
+        let mut ipc = PinnedIpc::default();
+        let (s, r) = ipc.grant(&mut tx, &mut rx, owner(1)).unwrap();
+        let token = |t: &mut CapabilityTable| {
+            t.insert_root(Capability::new(
+                CapRights::TRANSFER,
+                CapObject::Task(owner(0).task),
+            ))
+            .unwrap()
+        };
+        let one = token(&mut tx);
+        let two = token(&mut tx);
+        let (mmu, space) = empty_mmu_as();
+        let mut invoke = |cpu, table: &mut CapabilityTable, args| {
+            let caller = bind_test_caller(table, UserAccessWindow::empty(), &space);
+            let (effect, notify) = super::dispatch_pinned(
+                &mut ipc,
+                owner(cpu),
+                caller,
+                &FakeConsole::new(),
+                &mmu,
+                args,
+            );
+            let SyscallEffect::Resume(result) = effect else {
+                panic!("unexpected suspension")
+            };
+            (result, notify)
+        };
+        let recv = || {
+            call(
+                SyscallNumber::Recv,
+                [encode_cap_handle(Some(r)), 0, 0, 0, 0, 0],
+            )
+        };
+        let send = |cap| {
+            call(
+                SyscallNumber::Send,
+                [
+                    encode_cap_handle(Some(s)),
+                    9,
+                    1,
+                    2,
+                    3,
+                    encode_cap_handle(Some(cap)),
+                ],
+            )
+        };
+        assert_eq!(
+            invoke(1, &mut rx, recv()),
+            (
+                SyscallReturn::ok().with_payload::<0>(RECV_OUTCOME_PENDING),
+                None
+            )
+        );
+        assert_eq!(
+            invoke(0, &mut tx, send(one)),
+            (SyscallReturn::ok(), Some(owner(1)))
+        );
+        assert!(tx.lookup(one).is_err());
+        assert_eq!(
+            invoke(0, &mut tx, send(two)),
+            (
+                SyscallReturn::error(SyscallError::Ipc(IpcError::QueueFull)),
+                None
+            )
+        );
+        assert!(tx.lookup(two).is_ok());
+        let (result, notify) = invoke(1, &mut rx, recv());
+        assert_eq!((result.status, notify), (0, None));
+        assert_eq!(result.payload[..5], [RECV_OUTCOME_RECEIVED, 9, 1, 2, 3]);
+        assert_eq!(
+            rx.lookup(decode_cap_handle(result.payload[5]).unwrap())
+                .unwrap()
+                .object(),
+            CapObject::Task(owner(0).task)
+        );
+        assert_eq!(
+            invoke(0, &mut tx, send(two)),
+            (
+                SyscallReturn::ok().with_payload::<0>(SEND_OUTCOME_ENQUEUED),
+                Some(owner(1))
+            )
+        );
+        assert!(tx.lookup(two).is_err());
+    }
 
     #[test]
     fn send_with_no_receiver_enqueues_and_returns_ok() {

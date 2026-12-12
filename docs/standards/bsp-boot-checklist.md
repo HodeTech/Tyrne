@@ -64,9 +64,9 @@ _start:
     /* ... EL drop, stack setup, BSS zero, bl kernel_entry, ... */
 ```
 
-Tasks unmask interrupts explicitly via `Cpu::restore_irq_state(IrqState(0))`
-when they need them. No code path in `_start` or the early kernel
-unmasks DAIF.
+Keep DAIF masked in early boot, cooperative dispatch and idle. Restore a saved mask only on its owning CPU. The dedicated [run protocol](../decisions/0052-pinned-preemption.md) permits interrupt delivery only after all required participants have installed resumable state.
+
+For secondary-capable BSPs verify the firmware conduit, exact affinity and interrupt target, unique stackless claim, private aligned stack and guard range, vector and translation state, local interrupt bank and masked Ready publication. Require the full set before dispatch. Exercise failed admission, bounded failure reporting and stopped peers. [ADR-0050](../decisions/0050-qemu-secondary-start.md) extends the original QEMU primary flow. Restart and hotplug require a separate lifetime protocol.
 
 **What goes wrong if skipped:** A spurious interrupt during BSS zeroing
 or stack setup jumps into address 0x0 / 0x200 (the reset value of

@@ -44,6 +44,8 @@ on:
 
 # Cancel in-progress runs for the same branch — we only care about
 # the latest commit's verdict, not intermediate ones.
+# Push validates each branch tip. Pull requests validate the synthetic merge
+# against the base branch, so a head SHA cannot safely deduplicate the events.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -82,6 +84,7 @@ jobs:
   lint-and-host-test:
     name: fmt + clippy + host tests (nightly)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -116,6 +119,14 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NIGHTLY_PIN }}-
       - name: cargo fmt --check
         run: cargo +"$NIGHTLY_PIN" fmt --all -- --check
+      - name: Check workflow files with actionlint 1.7.12
+        run: |
+          url=https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          digest=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 "$url" -o "$RUNNER_TEMP/actionlint.tar.gz"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
       - name: ShellCheck tooling scripts
         run: |
           shellcheck --version
@@ -127,19 +138,19 @@ jobs:
       - name: HAL panic-family negative regression probe (isolated)
         run: tools/test-ci-gates.sh --hal
       - name: cargo host-test
-        run: cargo +"$NIGHTLY_PIN" host-test
+        run: tools/check-nonempty-tests.sh cargo +"$NIGHTLY_PIN" host-test
       - name: Host debug-console suite
         run: |
           cargo +"$NIGHTLY_PIN" clippy --all-targets --features tyrne-kernel/debug-console,tyrne-kernel/perf-bench -- -D warnings
-          cargo +"$NIGHTLY_PIN" host-test --features tyrne-kernel/debug-console,tyrne-kernel/perf-bench
+          tools/check-nonempty-tests.sh cargo +"$NIGHTLY_PIN" host-test --features tyrne-kernel/debug-console,tyrne-kernel/perf-bench
       - name: Required EL0 boundary host checks
         run: tools/check-el0-boundary-tests.sh
       - name: Userspace SDK host tests
         run: |
           cargo +"$NIGHTLY_PIN" clippy -p tyrne-user --all-targets -- -D warnings
-          cargo +"$NIGHTLY_PIN" test -p tyrne-user
+          tools/check-nonempty-tests.sh cargo +"$NIGHTLY_PIN" test -p tyrne-user
       - name: cargo test --release (host crates)
-        run: cargo +"$NIGHTLY_PIN" test --release
+        run: tools/check-nonempty-tests.sh cargo +"$NIGHTLY_PIN" test --release
       - name: Feature-disabled release syscall gate (both tests must run)
         run: tools/check-release-tests.sh
       - name: Feature-disabled release gate regression probe (isolated)
@@ -153,6 +164,8 @@ jobs:
           grep -Fxq 'test syscall::dispatch::tests::console_write_emits_buffer_and_returns_byte_count ... ok' "$LOG"
       - name: QEMU tooling argument regression checks (stubbed)
         run: tools/test-qemu-tooling.sh
+      - name: QEMU tooling cancellation checks (stubbed)
+        run: python3 tools/test-qemu-cancellation.py
       - name: Smoke gate trace fixtures (synthetic, no guest)
         run: tools/test-smoke-gates.sh
       - name: Branch-protection safety fixtures (offline, no admin credentials)
@@ -169,6 +182,7 @@ jobs:
   kernel-build:
     name: aarch64-unknown-none kernel build (nightly)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -194,7 +208,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-cargo-aarch64-${{ env.NIGHTLY_PIN }}-
       - name: build userland image (ADR-0039)
-        # Produces userland/hello/hello.bin (rust-objcopy of the userland crate)
+        # Produces userland/hello/hello.debug.bin (rust-objcopy of the userland crate)
         # which the BSP embeds via include_bytes!; MUST run before kernel-build,
         # whose build.rs panics if the .bin is absent.
         run: tools/build-userland.sh
@@ -202,6 +216,22 @@ jobs:
         run: cargo +"$NIGHTLY_PIN" kernel-build
       - name: cargo kernel-clippy
         run: cargo +"$NIGHTLY_PIN" kernel-clippy
+      - name: Verify independent debug and release userland payloads
+        run: python3 tools/test-userland-profiles.py
+      - name: Check BSP documentation and dedicated run configurations
+        run: |
+          RUSTDOCFLAGS="-D warnings" cargo +"$NIGHTLY_PIN" doc --target aarch64-unknown-none --no-deps -p tyrne-bsp-qemu-virt
+          RUSTDOCFLAGS="-D warnings" cargo +"$NIGHTLY_PIN" doc --target aarch64-unknown-none --no-deps -p tyrne-bsp-qemu-virt --features perf-bench
+          for mode in irq-check preempt remote-ipc memory-check; do
+            cargo +"$NIGHTLY_PIN" check --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features "$mode"
+          done
+          for mode in --all-features --features=irq-check,preempt; do
+            if cargo +"$NIGHTLY_PIN" kernel-build "$mode" > "$RUNNER_TEMP/invalid-mode" 2>&1; then
+              echo "conflicting run images compiled"
+              exit 1
+            fi
+            grep -F 'select one dedicated run mode' "$RUNNER_TEMP/invalid-mode"
+          done
       - name: Debug-console kernel clippy
         run: cargo +"$NIGHTLY_PIN" clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features debug-console -- -D warnings
       - name: Reject a mismatched BSP console feature graph
@@ -231,10 +261,7 @@ jobs:
         run: |
           cargo +"$NIGHTLY_PIN" build --release --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console
           cargo +"$NIGHTLY_PIN" clippy --release --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console -- -D warnings
-      # The release build overwrote hello.bin; restore the matching debug image
-      # immediately before the non-release perf-bench build and lint.
-      - name: Restore debug userland image for perf-bench
-        run: tools/build-userland.sh
+      # This build must select the debug image even after release conversion.
       - name: Build debug perf-bench variant
         run: cargo +"$NIGHTLY_PIN" build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench
       - name: Lint debug perf-bench variant
@@ -244,11 +271,11 @@ jobs:
           cargo +"$NIGHTLY_PIN" build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console
           cargo +"$NIGHTLY_PIN" clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console -- -D warnings
 
-  # ─── Actual guest smoke: single-core debug and release ─────────────────
+  # ─── Guest smoke, SMP and terminal controls ───────────────────────────
   qemu-smoke:
     name: QEMU debug + release smoke (nightly)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         # Explicit bash enables pipefail; unspecified Linux shell is bash -e.
@@ -263,8 +290,11 @@ jobs:
           echo "SMOKE_EVIDENCE=$SMOKE_EVIDENCE" >> "$GITHUB_ENV"
           mkdir -p "$SMOKE_EVIDENCE/debug" "$SMOKE_EVIDENCE/release"
           date +%s > "$SMOKE_EVIDENCE/started-seconds"
+          status=$(git status --porcelain=v1 --untracked-files=all)
           {
             echo "source_sha=$(git rev-parse HEAD)"
+            echo "source_tree=$(git rev-parse 'HEAD^{tree}')"
+            if [[ -z "$status" ]]; then echo 'source_worktree=clean'; else echo 'source_worktree=dirty'; fi
             echo "run_id=$GITHUB_RUN_ID"
             echo "run_attempt=$GITHUB_RUN_ATTEMPT"
             echo "started_utc=$(date -u +%FT%TZ)"
@@ -276,6 +306,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-system-arm
           qemu-system-aarch64 --version | tee "$SMOKE_EVIDENCE/qemu-version.txt"
+          qemu-system-aarch64 -trace help > "$SMOKE_EVIDENCE/qemu-trace-events.txt"
+          for event in gic_cpu_read gic_cpu_write gic_set_irq gic_dist_write; do
+            grep -Fx "$event" "$SMOKE_EVIDENCE/qemu-trace-events.txt"
+          done
       - name: Install pinned nightly + aarch64 target
         run: |
           rustup toolchain install "$NIGHTLY_PIN" --component clippy --component llvm-tools-preview --no-self-update
@@ -304,11 +338,27 @@ jobs:
           tools/build-userland.sh
           cargo +"$NIGHTLY_PIN" kernel-build-debug
       - name: Debug EL0 console smoke (actual guest)
-        run: TMPDIR="$SMOKE_EVIDENCE/debug" tools/smoke.sh --int --debug-console target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/debug.output.log"
+        run: TMPDIR="$SMOKE_EVIDENCE/debug" tools/smoke.sh --int --debug-console --expect-sha256 "$(sha256sum target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt | cut -d' ' -f1)" target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/debug.output.log"
+      - name: Check linked topology, parked PCs and PSCI outcomes
+        run: |
+          python3 tools/test-smp.py
+          elf=target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt
+          for n in 1 2 3 4; do
+            python3 tools/check-smp.py --debug-console --smp "$n" "$elf" 2>&1 | tee "$SMOKE_EVIDENCE/debug/smp-$n.log"
+          done
+          python3 tools/check-smp.py --smp 2 --el2 --unsupported "$elf" 2>&1 | tee "$SMOKE_EVIDENCE/debug/smp-reject-el2.log"
+          python3 tools/check-smp.py --smp 5 --unsupported "$elf" 2>&1 | tee "$SMOKE_EVIDENCE/debug/smp-reject-count.log"
+          cargo +"$NIGHTLY_PIN" kernel-build --features smp-bad-token --target-dir target/token-control
+          python3 tools/check-smp.py --smp 2 --bad-token target/token-control/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/debug/smp-reject-bad-token.log"
       - name: Build matching release userland and kernel
         run: |
           tools/build-userland.sh --release
           cargo +"$NIGHTLY_PIN" kernel-build-release
+      - name: Check release peer entry and masks
+        run: |
+          for n in 1 2 3 4; do
+            python3 tools/check-smp.py --smp "$n" target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/release/smp-$n.log"
+          done
       - name: Verify linked SVC FP/SIMD preservation (debug and release)
         run: |
           python3 tools/check-svc-fp-state.py \
@@ -316,9 +366,38 @@ jobs:
             target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt \
             2>&1 | tee "$SMOKE_EVIDENCE/svc-fp-state.log"
       - name: Release EL0 smoke (actual guest)
-        run: TMPDIR="$SMOKE_EVIDENCE/release" tools/smoke.sh --release --int target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/release.output.log"
+        run: TMPDIR="$SMOKE_EVIDENCE/release" tools/smoke.sh --release --int --expect-sha256 "$(sha256sum target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt | cut -d' ' -f1)" target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/release.output.log"
       - name: Expected-failure smoke probes (isolated actual guests + fixtures)
         run: tools/test-smoke-gates.sh --real --artifact-dir "$SMOKE_EVIDENCE/probes"
+      - name: Check private EL0 yield, mismatched root, table conflict and partial load
+        run: python3 tools/test-core-bindings.py --artifacts "$SMOKE_EVIDENCE/core-bindings" 2>&1 | tee "$SMOKE_EVIDENCE/core-bindings.log"
+      - name: Check admission failure, setup stop and peer timer readback
+        run: |
+          mkdir -p "$SMOKE_EVIDENCE/startup-timer"
+          python3 tools/test-startup-timer.py --artifacts "$SMOKE_EVIDENCE/startup-timer/debug" \
+            2>&1 | tee "$SMOKE_EVIDENCE/startup-timer-debug.log"
+          python3 tools/test-startup-timer.py --release --artifacts "$SMOKE_EVIDENCE/startup-timer/release" \
+            2>&1 | tee "$SMOKE_EVIDENCE/startup-timer-release.log"
+      - name: Exercise local timer interrupts and EL0 privilege controls
+        run: tools/test-irq.sh "$SMOKE_EVIDENCE/irq"
+      - name: Bound compiled asynchronous paths on the tested revision
+        run: python3 tools/reproduce-svc-stack-budget.py --revision HEAD --irq --tested "$SMOKE_EVIDENCE/irq" 2>&1 | tee "$SMOKE_EVIDENCE/irq/stack.log"
+      - name: Verify real EL0 boundary rejections
+        run: python3 tools/test-el0-boundaries.py --artifacts "$SMOKE_EVIDENCE/boundaries" 2>&1 | tee "$SMOKE_EVIDENCE/boundaries.log"
+      - name: Check pinned task rotation, idle wake and terminal controls
+        run: |
+          python3 tools/test-preempt.py --artifacts "$SMOKE_EVIDENCE/preempt" 2>&1 | tee "$SMOKE_EVIDENCE/preempt.log"
+          python3 tools/reproduce-svc-stack-budget.py --revision HEAD --preempt --tested "$SMOKE_EVIDENCE/preempt" 2>&1 | tee "$SMOKE_EVIDENCE/preempt/stack.log"
+      - name: Verify directed SGIs, remote delivery and stop without timer rescue
+        run: |
+          python3 tools/test-remote-ipc.py --artifacts "$SMOKE_EVIDENCE/remote" 2>&1 | tee "$SMOKE_EVIDENCE/remote.log"
+          python3 tools/reproduce-svc-stack-budget.py --revision HEAD --remote --tested "$SMOKE_EVIDENCE/remote" 2>&1 | tee "$SMOKE_EVIDENCE/remote/stack.log"
+      - name: Check shared translations, lifetime and completion before IPC
+        run: |
+          python3 tools/test-memory.py --artifacts "$SMOKE_EVIDENCE/memory" 2>&1 | tee "$SMOKE_EVIDENCE/memory.log"
+          python3 tools/reproduce-svc-stack-budget.py --revision HEAD --memory --tested "$SMOKE_EVIDENCE/memory" 2>&1 | tee "$SMOKE_EVIDENCE/memory/stack.log"
+      - name: Verify dedicated run SVC and delivery failure contracts
+        run: python3 tools/test-run-contracts.py --artifacts "$SMOKE_EVIDENCE/run-contracts" 2>&1 | tee "$SMOKE_EVIDENCE/run-contracts.log"
       - name: Check actual BSP MMU address-range errors in EL1
         env:
           CARGO_TARGET_DIR: target/mmu-range
@@ -387,11 +466,11 @@ jobs:
       - name: Arch-only hello regression probe (isolated, expected failure)
         run: tools/test-ci-gates.sh --arm-host
       - name: Native workspace tests (excl. only BSP)
-        run: cargo +"$NIGHTLY_PIN" test --workspace --exclude tyrne-bsp-qemu-virt
+        run: tools/check-nonempty-tests.sh cargo +"$NIGHTLY_PIN" test --workspace --exclude tyrne-bsp-qemu-virt
       - name: Native ARM64 Miri setup
         run: cargo +"$NIGHTLY_PIN" miri setup
       - name: Native workspace Miri (excl. only BSP)
-        run: cargo +"$NIGHTLY_PIN" miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console
+        run: tools/check-nonempty-tests.sh cargo +"$NIGHTLY_PIN" miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console
 
   # ─── Host stable check: host crates compile + test on stable ────────────
   # A genuine "the host-buildable crates compile and pass tests on stable
@@ -410,6 +489,7 @@ jobs:
   host-stable-check:
     name: host crates on stable
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -436,7 +516,7 @@ jobs:
       - name: cargo +stable build (host crates)
         run: cargo +stable build
       - name: cargo +stable host-test
-        run: cargo +stable host-test
+        run: tools/check-nonempty-tests.sh cargo +stable host-test
 
   # ─── Miri: aliasing validation ──────────────────────────────────────────
   # Runs the full host-test suite under Miri's Stacked Borrows checker
@@ -447,6 +527,7 @@ jobs:
   miri:
     name: miri (Stacked Borrows)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -470,7 +551,7 @@ jobs:
       - name: cargo miri setup
         run: cargo +"$NIGHTLY_PIN" miri setup
       - name: cargo miri test (excl. BSP)
-        run: cargo +"$NIGHTLY_PIN" miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console
+        run: tools/check-nonempty-tests.sh cargo +"$NIGHTLY_PIN" miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console
 
   # ─── Coverage: informational ────────────────────────────────────────────
   # Produces an lcov report. Does NOT fail on a coverage drop today

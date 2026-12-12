@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-063](T-063-syscall-error-taxonomy-polish.md), [T-037](T-037-userland-bare-metal-cfg-gate.md), [T-038](T-038-console-write-x2-clobber.md) (same files; land first to avoid conflicts)
 - **Informs:** none
@@ -67,3 +68,7 @@ Add the newtype and thread it through the three signatures; keep the packed-hand
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Delegated design decision | Use an opaque transparent CapWord with explicit raw conversion and a typed error kind with capability and IPC families. Preserve raw status for unknown codes and retain unconditional no_std. |
 | 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step8.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step8.md) | Both rounds approve through `51f8d82`. CapWord wraps the unchanged ABI word and redacts Debug. Typed status classification preserves unknown raw words. Debug and release hello artifacts match the immediate baseline and the reviewed T-038 image byte for byte. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

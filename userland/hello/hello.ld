@@ -31,7 +31,11 @@ SECTIONS {
 
     .rodata : ALIGN(8) {
         *(.rodata .rodata.*)
+        LONG(HELLO_PROFILE_TAG)
     }
+
+    ASSERT(. - USERSPACE_IMAGE_BASE_VA <= 4096,
+        "userland hello: image including profile tag must fit in one page")
 
     /* v1 forbids writable data (image is USER|EXECUTE, no WRITE) and is
      * non-PIC (fixed VA — no relocations). Collect any stray .data/.bss/.got so

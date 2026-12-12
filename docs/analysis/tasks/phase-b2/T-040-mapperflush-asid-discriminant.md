@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** Phase C Milestone C5, multi-core TLB shootdown ([`phase-c.md`](../../../roadmap/phases/phase-c.md))
@@ -71,3 +72,7 @@ Beyond the acceptance criteria:
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
 | 2026-12-12 | Delegated design decision | Accepted ADR-0009 rider records root identity, recoverable mismatch and local full invalidation for a committed mutation. |
 | 2026-12-12 | Implementation and both independent review rounds | Matching map/unmap, mismatch with retry, two live address spaces and committed-result recovery verified. Ordinary QEMU exercises BSP map/activation. See [code](../../reviews/code-reviews/2026-12-12-phase-b2-step3.md) and [security](../../reviews/security-reviews/2026-12-12-phase-b2-step3.md). Maintainer review and merge pending. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

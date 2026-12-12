@@ -211,8 +211,8 @@ pub const fn encode_cap_handle(handle: Option<CapHandle>) -> u64 {
 
 /// Unpack a register word into an optional capability handle.
 ///
-/// The [`NULL_CAP_HANDLE`] sentinel decodes to `None`; any other word decodes
-/// to `Some(handle)` by splitting the low 48 bits into `(index, generation)`.
+/// Only [`NULL_CAP_HANDLE`] decodes to `None`. A noncanonical word becomes
+/// an invalid handle so a malformed transfer cannot silently disappear.
 /// The reconstructed handle is **not trusted** — [`crate::cap::CapabilityTable::lookup`]
 /// validates it against the live slot's generation, so a malformed or stale
 /// word simply fails lookup (see [`CapHandle::from_raw`]).
@@ -226,9 +226,7 @@ pub const fn decode_cap_handle(word: u64) -> Option<CapHandle> {
     if word == NULL_CAP_HANDLE {
         None
     } else {
-        let index = word as u16;
-        let generation = (word >> 16) as u32;
-        Some(CapHandle::from_raw(index, generation))
+        Some(decode_required_cap_handle(word))
     }
 }
 
@@ -247,6 +245,9 @@ pub const fn decode_cap_handle(word: u64) -> Option<CapHandle> {
               `(word >> 16) as u32` takes the generation bits 16..48"
 )]
 pub const fn decode_required_cap_handle(word: u64) -> CapHandle {
+    if word >> 48 != 0 {
+        return CapHandle::from_raw(u16::MAX, u32::MAX);
+    }
     let index = word as u16;
     let generation = (word >> 16) as u32;
     CapHandle::from_raw(index, generation)
@@ -324,6 +325,15 @@ mod tests {
     use crate::ipc::{Message, RecvOutcome, SendOutcome};
 
     // ── number decode ────────────────────────────────────────────────────────
+
+    #[test]
+    fn high_bits_cannot_alias_a_live_cap_or_omit_a_transfer() {
+        for word in [1 << 48, u64::MAX << 48, 1 << 63 | 3] {
+            let bad = decode_required_cap_handle(word);
+            assert_eq!(bad.index(), u16::MAX);
+            assert_eq!(decode_cap_handle(word), Some(bad));
+        }
+    }
 
     #[test]
     fn decode_maps_v1_numbers() {

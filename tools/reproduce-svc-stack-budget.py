@@ -20,7 +20,7 @@ FEATURES = (
 )
 
 
-def verify(directory, stem):
+def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK_BYTES):
     functions = {}
     names = {}
     mangled = {}
@@ -58,14 +58,24 @@ def verify(directory, stem):
         return matched
 
     uart_name = '<tyrne_bsp_qemu_virt::console::Pl011Uart as tyrne_hal::console::Console>::write_bytes'
+    silent_name = '<tyrne_bsp_qemu_virt::run::mode::Silent as tyrne_hal::console::Console>::write_bytes'
     writer_name = '<tyrne_hal::console::FmtWriter as core::fmt::Write>'
-    for symbol in (uart_name, writer_name + '::write_str', writer_name + '::write_char',
+    for symbol in (uart_name, silent_name, writer_name + '::write_str', writer_name + '::write_char',
                    '<u64 as core::fmt::Display>::fmt', 'tyrne_bsp_qemu_virt::cpu::context_switch_asm'):
         aliases = [(name, address) for name, address in symbols.items() if name.startswith(symbol)]
         for name, address in aliases:
             names[address] = name
 
+    walker = 'tyrne_bsp_qemu_virt::mmu::walk_or_alloc_table'
+    provider = ' as tyrne_hal::mmu::FrameProvider>::alloc_frame'
+
     def resolve_indirect(function, operation, register, previous):
+        if function == walker and entry in ('tyrne_run_ready', 'tyrne_svc_entry', 'syscall_entry'):
+            if stem.startswith('debug-'):
+                assert (operation, register) == ('blr', 'x8') and previous == ('ldr', 'x8, [x21, #0x18]'), previous
+            else:
+                assert (operation, register) == ('blr', 'x4')
+            return prefix('<tyrne_bsp_qemu_virt::mmu::NullFrameProvider' + provider)
         if 'syscall::dispatch::dispatch' in function and operation == 'blr' and register == 'x8':
             assert previous == ('ldr', 'x8, [x8, #0x18]'), previous
             return exact(uart_name)
@@ -110,7 +120,15 @@ def verify(directory, stem):
         if address in path:
             raise ValueError(('recursive edge', names[address], path))
         function = names[address]
-        if function.startswith('core::panicking::'):
+        if function in ('tyrne_run_fault', 'tyrne_run_failure', 'tyrne_notify_stop', 'tyrne_run_stop'):
+            assert not any(re.search(r'\bsp\b', args) or op in ('bl', 'blr') for _, op, args in functions[address])
+        if entry == 'syscall_entry' and function.startswith('core::panicking::'):
+            # Historical ADR-0048 compatibility budget is for returning SVCs.
+            return 0, ()
+        if entry != 'syscall_entry' and function == 'tyrne_bsp_qemu_virt::boot_panic':
+            # Unreachable after permanent TYRNE_SETUP publication. The
+            # compiler panic helpers, handler and run failure tail count.
+            assert names[path[-1]] == '__rustc::rust_begin_unwind'
             return 0, ()
         instructions = functions[address]
         callees = set()
@@ -120,8 +138,21 @@ def verify(directory, stem):
                 previous_indirect_load = (op, args)
             if op in ('blr', 'br'):
                 target = resolve_indirect(function, op, args, previous_indirect_load)
-                callees.add(target)
-                resolved_calls.add((function, pc, names[target]))
+                targets = {target}
+                if function == walker:
+                    # Masked run phase. The allocator supplies the inventory
+                    # before map. The walker only sees Tables or the null
+                    # provider used on a non-allocating walk.
+                    # Include even the boot PMM in the upper bound.
+                    targets.update(addr for name, addr in symbols.items() if provider in name)
+                    assert len(targets) == (3 if '-memory' in stem else 2)
+                # The same indirect console call has two possible vtables
+                # in run mode. Include even the currently empty peer sink.
+                if entry == 'tyrne_svc_entry' and 'syscall::dispatch::dispatch' in function:
+                    targets.add(exact(silent_name))
+                callees.update(targets)
+                for concrete in targets:
+                    resolved_calls.add((function, pc, names[concrete]))
             if op in ('bl', 'b') or op.startswith('b.') or op in ('cbz', 'cbnz', 'tbz', 'tbnz'):
                 direct = re.search(r'0x([0-9a-f]+) <(.*)>$', args)
                 assert direct or op != 'bl', (function, pc, op, args)
@@ -138,11 +169,11 @@ def verify(directory, stem):
         longest, chain = max((bound(callee, path + (address,)) for callee in callees), default=(0, ()))
         return frame + longest, ((frame, function),) + chain
 
-    frame, chain = bound(exact('syscall_entry'))
-    total = frame + TRAP_BYTES
-    if total >= STACK_BYTES:
+    frame, chain = bound(exact(entry))
+    total = frame + spill
+    if total >= limit:
         raise ValueError(f'{stem}: the {total}-byte bound exhausts the task stack')
-    print(f'{stem}: {total} bytes, {STACK_BYTES - total} bytes margin')
+    print(f'{stem} {entry}: {total} bytes, {limit - total} bytes margin')
     print('  deepest chain: ' + ' + '.join(f'{size} {name}' for size, name in chain))
     print('  prologue-derived frames:')
     for func, size in sorted(measured_prologues):
@@ -160,7 +191,7 @@ def run(command, directory, env=None):
     return result.stdout
 
 
-def capture_image(directory, profile, variant, feature, llvm, output):
+def capture_image(directory, profile, variant, feature, llvm, output, tested):
     stem = f"{profile}-{variant}"
     target = directory / "target"
     env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
@@ -181,6 +212,15 @@ def capture_image(directory, profile, variant, feature, llvm, output):
         texts.append(code.read_bytes())
     if not texts[0] or texts[0] != texts[1]:
         raise ValueError(f"{stem}: stack metadata build changed executable text")
+    if tested:
+        console = "on" if "debug-console" in feature else "off"
+        guest = tested / f"{profile}-{console}.elf"
+        observed = output / f"{stem}.tested.text"
+        run([llvm / "llvm-objcopy", f"--dump-section=.text={observed}", guest,
+             output / "copy.elf"], directory)
+        if observed.read_bytes() != texts[0]:
+            raise ValueError(f"{stem}: tested guest differs from bounded text")
+        print(f"{stem}: tested ELF SHA-256 {hashlib.sha256(guest.read_bytes()).hexdigest()}")
     print(f"{stem}: both .text SHA-256 {hashlib.sha256(texts[0]).hexdigest()}", flush=True)
 
     disassemble = [llvm / "llvm-objdump", "-d", "--no-show-raw-insn", "--print-imm-hex"]
@@ -192,13 +232,32 @@ def capture_image(directory, profile, variant, feature, llvm, output):
     }
     for suffix, command in commands.items():
         (output / f"{stem}.{suffix}").write_bytes(run(command, directory))
-    verify(output, stem)
+    if feature.startswith(("preempt", "remote-ipc", "memory-check")):
+        for entry, spill in (("tyrne_run_ready", 832), ("tyrne_timer_entry", 832),
+                             ("tyrne_svc_entry", 832), ("tyrne_idle_check", 832)):
+            verify(output, stem, entry, spill, 16384 - 16)
+    elif feature.startswith("irq-check"):
+        # The only interrupted EL1 code is stackless. The terminal
+        # continuation runs after ERET with all masks set and a fresh SP.
+        for entry, spill in (("tyrne_run_ready", 832), ("tyrne_timer_entry", 832), ("tyrne_irq_finish", 0)):
+            verify(output, stem, entry, spill, 16384 - 16)
+    else:
+        verify(output, stem)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", default=SOURCE, help="Git revision to rebuild and review")
+    parser.add_argument("--irq", action="store_true", help="check the isolated C3 IRQ and terminal stacks")
+    parser.add_argument("--preempt", action="store_true", help="bound C3 preemptive run-mode stacks")
+    parser.add_argument("--memory", action="store_true", help="bound C5 shared-memory and run-mode stacks")
+    parser.add_argument("--remote", action="store_true", help="bound C4 run-mode stacks")
+    parser.add_argument("--tested", type=Path, help="compare the test-irq.sh guest images with bounded text")
     args = parser.parse_args()
+    if args.tested:
+        if not (args.irq or args.preempt or args.remote or args.memory):
+            parser.error("--tested requires --irq, --preempt, --remote or --memory")
+        args.tested = args.tested.resolve()
     if not __debug__:
         parser.error("run without Python optimization so verification assertions are enabled")
     repository = Path(__file__).resolve().parent.parent
@@ -212,9 +271,22 @@ def main():
         output = directory / "evidence"
         output.mkdir()
         print(f"Executable source {revision}", flush=True)
+        features = (("irq", "irq-check"), ("irq-console", "irq-check,debug-console")) if args.irq else FEATURES
+        if args.preempt:
+            if args.irq:
+                parser.error("select only one run mode")
+            features = (("preempt", "preempt"), ("preempt-console", "preempt,debug-console"))
+        if args.remote:
+            if args.irq or args.preempt:
+                parser.error("select only one run mode")
+            features = (("remote", "remote-ipc"), ("remote-console", "remote-ipc,debug-console"))
+        if args.memory:
+            if args.irq or args.preempt or args.remote:
+                parser.error("select only one run mode")
+            features = (("memory", "memory-check"), ("memory-console", "memory-check,debug-console"))
         for profile in ("debug", "release"):
-            for variant, feature in FEATURES:
-                capture_image(directory, profile, variant, feature, llvm, output)
+            for variant, feature in features:
+                capture_image(directory, profile, variant, feature, llvm, output, args.tested)
 
 
 if __name__ == "__main__":

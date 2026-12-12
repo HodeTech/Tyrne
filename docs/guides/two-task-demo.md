@@ -2,7 +2,7 @@
 
 Run the current QEMU demo and follow its capability-checked IPC exchange. The two privileged demo tasks originated in Phase A ([T-005](../analysis/tasks/phase-a/T-005-two-task-ipc-demo.md)); today's reference BSP also schedules the EL0 hello program between them.
 
-**Refresh status:** In Review — T-050; both fresh code/security rounds complete, maintainer review pending. **Verified:** 2026-10-13, source `75de2ba90e151bae33e14d2db4a8278837e7775d`; [fresh build/trace evidence](../analysis/reports/2026-10-13-t050-entry-document-verification.md).
+**T-050 completed 2026-10-16.** For current multicore validation see [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md). **Original verification:** 2026-10-13, source `75de2ba90e151bae33e14d2db4a8278837e7775d`; [fresh build/trace evidence](../analysis/reports/2026-10-13-t050-entry-document-verification.md).
 
 ## Goal
 
@@ -11,8 +11,8 @@ Build the matching userland/kernel profiles, observe B → A → EL0 hello/exit 
 ## Prerequisites
 
 - A checkout with the pinned Rust toolchain, `aarch64-unknown-none`, `llvm-tools-preview`, and `qemu-system-aarch64`; follow [Run under QEMU](run-under-qemu.md#prerequisites).
-- Run commands from the repository root. The BSP embeds `userland/hello/hello.bin`, so build userland before the BSP and match debug/release profiles.
-- For bounded smoke runs, either `timeout` or Perl, as described in the [QEMU guide](run-under-qemu.md).
+- Run commands from the repository root. The BSP embeds `userland/hello/hello.<profile>.bin`, so build userland before the BSP and match debug/release profiles.
+- For bounded smoke runs, Python 3, as described in the [QEMU guide](run-under-qemu.md).
 
 ## Steps
 
@@ -48,7 +48,7 @@ Build the matching userland/kernel profiles, observe B → A → EL0 hello/exit 
    tools/smoke.sh --release --int
    ```
 
-   When returning to debug, rebuild debug userland before the debug BSP again: both profiles write the same `hello.bin` path.
+   Each profile has a separate image. Rebuild matching userland after source changes.
 
 ## Verifying it worked
 
@@ -63,6 +63,7 @@ tyrne: high-half active
 tyrne: pmm initialized (... frames available; ... reserved)
 tyrne: address-space-arena ready (... slots used; bootstrap AS root = ...)
 tyrne: timer ready (... Hz, resolution ... ns)
+tyrne: core 0 ready aff=0x0 ... present=0x1 online=0x1
 tyrne: starting cooperative scheduler
 tyrne: task B — waiting for IPC
 tyrne: task A -- sending IPC
@@ -96,7 +97,7 @@ The elapsed line measures from the `kernel_main_high` snapshot after MMU activat
 
 ## Troubleshooting
 
-- **Missing hello.bin:** build userland first, with the same profile as the BSP. A plain runner does not build either artifact.
+- **Missing profile image.** build userland first, with the same profile as the BSP. A plain runner does not build either artifact.
 - **No greeting with the console disabled.** The call returns `BadSyscallNumber`, and task exit and completion still appear.
 - **Silent hang:** use the interactive runner's exception log, then inspect the exact path it prints after quitting QEMU:
 

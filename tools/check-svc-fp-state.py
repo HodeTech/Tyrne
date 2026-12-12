@@ -12,22 +12,22 @@ def check_trampoline(disassembly: str) -> None:
     symbols = {
         name: int(address, 16)
         for address, name in re.findall(
-            r"^([0-9a-f]+) <(tyrne_vectors|tyrne_sync_trampoline)>:$", disassembly, re.M
+            r"^([0-9a-f]+) <(tyrne_vectors|tyrne_sync_trampoline|tyrne_unhandled_exception_trampoline)>:$", disassembly, re.M
         )
     }
-    if len(symbols) != 2:
+    if len(symbols) != 3:
         raise ValueError("missing vector table or SVC trampoline symbol")
     instructions = {
-        int(match[1], 16): " ".join(match[2].lower().split())
+        int(match[1], 16): " ".join(match[2].partition("//")[0].lower().split())
         for line in disassembly.splitlines()
         if (match := re.fullmatch(r"\s*([0-9a-f]+):\s+(.*\S)\s*", line))
     }
 
     vectors = symbols["tyrne_vectors"]
     trampoline = symbols["tyrne_sync_trampoline"]
-    for slot in (0x200, 0x400):
-        if instructions.get(vectors + slot) != f"b 0x{trampoline:x} <tyrne_sync_trampoline>":
-            raise ValueError(f"vector slot 0x{slot:x} must branch directly to the SVC trampoline")
+    for slot, target in ((0x200, "tyrne_unhandled_exception_trampoline"), (0x400, "tyrne_sync_trampoline")):
+        if instructions.get(vectors + slot) != f"b 0x{symbols[target]:x} <{target}>":
+            raise ValueError(f"vector slot 0x{slot:x} must branch directly to {target}")
 
     gpr_pairs = ["x0, x1, [sp]"] + [
         f"x{reg}, x{reg + 1}, [sp, #0x{8 * reg:x}]" for reg in range(2, 30, 2)
@@ -40,7 +40,9 @@ def check_trampoline(disassembly: str) -> None:
         *(f"stp {pair}" for pair in gpr_pairs),
         "mrs x0, sp_el0", "stp x30, x0, [sp, #0xf0]",
         "mrs x0, elr_el1", "mrs x1, spsr_el1", "stp x0, x1, [sp, #0x100]",
-        "mrs x0, esr_el1", "lsr x0, x0, #26", "and x0, x0, #0x3f", "cmp x0, #0x15",
+        "tst x1, #0x1f", "reject", "and x2, x1, #0x3c0", "cmp x2, #0x3c0", "reject",
+        "mrs x0, esr_el1", "tst x0, #0xffff", "reject",
+        "lsr x0, x0, #26", "and x0, x0, #0x3f", "cmp x0, #0x15",
     ]
     returning = [
         "sub sp, sp, #0x210", "mrs x0, fpcr", "mrs x1, fpsr", "stp x0, x1, [sp]",
@@ -56,7 +58,9 @@ def check_trampoline(disassembly: str) -> None:
     after_eret = trampoline + 4 * (len(prologue) + 1 + len(returning))
     if after_eret not in instructions:
         raise ValueError("missing the non-SVC fault path")
-    expected = [*prologue, f"b.ne 0x{after_eret:x}", *returning]
+    reject = f"b.ne 0x{after_eret:x}"
+    expected = [reject if item == "reject" else item for item in prologue]
+    expected.extend([reject, *returning, "mov x0, #0x0", "mrs x1, esr_el1", "bl <panic_entry>"])
 
     for index, instruction in enumerate(expected):
         address = trampoline + 4 * index
@@ -77,7 +81,7 @@ def main() -> int:
         for elf in args.elf:
             disassembly = subprocess.check_output(
                 [str(objdump), "-d", "--no-show-raw-insn", "--print-imm-hex",
-                 "--disassemble-symbols=tyrne_vectors,tyrne_sync_trampoline", str(elf)],
+                 "--disassemble-symbols=tyrne_vectors,tyrne_sync_trampoline,tyrne_unhandled_exception_trampoline", str(elf)],
                 text=True,
             )
             try:

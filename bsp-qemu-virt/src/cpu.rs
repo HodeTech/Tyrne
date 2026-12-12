@@ -7,29 +7,18 @@
 //!   (generic; see [ADR-0020]).
 //! - [`tyrne_hal::Timer`] — monotonic time via the ARM Generic Timer's
 //!   **virtual** counter (`CNTVCT_EL0`) and frequency register
-//!   (`CNTFRQ_EL0`); see [ADR-0010]. The deadline-arming half
-//!   (`arm_deadline` / `cancel_deadline`) is **implemented** (it programs
-//!   `CNTV_CVAL_EL0` / `CNTV_CTL_EL0` per ADR-0010's 2026-04-28 revision /
-//!   T-012); it stays runtime-unexercised in the v1 cooperative demo,
-//!   which arms no deadline, but the code path is complete. Reading the
-//!   virtual counter (rather than the physical `CNTPCT_EL0`) keeps the
-//!   read side aligned with the deadline-arming side, which programs
-//!   `CNTV_CVAL_EL0` / `CNTV_CTL_EL0` per ADR-0010's references and
-//!   ADR-0022's first-rider sub-rider.
+//!   (`CNTFRQ_EL0`); see [ADR-0010]. Deadlines program `CNTV_CVAL_EL0`
+//!   and `CNTV_CTL_EL0` and use the executing CPU's banked GIC PPI 27.
 //!
 //! # Safety overview
 //!
-//! The context-switch assembly (`context_switch_asm`) is the only intrinsically
-//! unsafe operation in this file. Every other `unsafe impl` is a marker that
-//! follows from the struct's invariants, and every inline-asm system-register
-//! read is a non-mutating MRS at EL1. See the individual `// SAFETY:` comments
+//! The assembly controls context switches, exception return, DAIF, and the
+//! executing CPU's timer. See the individual `// SAFETY:` comments
 //! and the audit entries `UNSAFE-2026-0006` through `UNSAFE-2026-0009`, plus
 //! `UNSAFE-2026-0015` for the Timer-trait additions and `UNSAFE-2026-0016`
 //! (boot-time `CurrentEL` self-check, with its T-013 Amendment recording the
-//! load-bearing-post-condition shift after ADR-0024). The `MRS CurrentEL` itself
-//! is now performed by the safe-Rust `tyrne_hal::cpu::current_el()` helper —
-//! audited under `UNSAFE-2026-0018` — rather than duplicated as an inline-asm
-//! block in this file.
+//! boot postcondition after ADR-0024). Timer programming is covered by
+//! `UNSAFE-2026-0021`, and first EL0 entry by `UNSAFE-2026-0032`.
 //!
 //! [ADR-0010]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0010-timer-trait.md
 //! [ADR-0020]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0020-cpu-trait-v2-context-switch.md
@@ -46,7 +35,7 @@ use crate::GIC;
 /// virtual timer raises this interrupt when `CNTVCT_EL0` reaches the
 /// programmed `CNTV_CVAL_EL0` value (with `CNTV_CTL_EL0.ENABLE = 1`
 /// and `CNTV_CTL_EL0.IMASK = 0`).
-const TIMER_IRQ: IrqNumber = IrqNumber(27);
+pub(crate) const TIMER_IRQ: IrqNumber = IrqNumber(27);
 
 // ─── QemuVirtCpu ────────────────────────────────────────────────────────────
 
@@ -62,8 +51,8 @@ const TIMER_IRQ: IrqNumber = IrqNumber(27);
 ///
 /// - `frequency_hz` — value of `CNTFRQ_EL0`, the system counter frequency
 ///   in Hz. ARM ARM treats this as firmware-set; QEMU virt sets it to
-///   62.5 MHz. `Timer::now_ns` reads it on every call (along with
-///   `CNTVCT_EL0`) and forwards to [`tyrne_hal::timer::ticks_to_ns`],
+///   62.5 MHz. `Timer::now_ns` combines this cached value with a fresh
+///   `CNTVCT_EL0` sample via [`tyrne_hal::timer::ticks_to_ns`],
 ///   which performs the 128-bit `count * 1e9 / frequency_hz` conversion.
 /// - `resolution_ns` — round-to-nearest result of
 ///   [`tyrne_hal::timer::resolution_ns_for_freq`] computed once at
@@ -93,7 +82,7 @@ impl QemuVirtCpu {
     /// `restore_irq_state` on both may produce inconsistent DAIF state —
     /// the second instance's saved `IrqState` would reflect a different DAIF
     /// snapshot and restoring it would silently override the first instance's
-    /// state. In v1 (single-core), construct exactly once in `kernel_entry`.
+    /// state. Construct once per CPU during masked boot, before admission.
     ///
     /// # Panics
     ///
@@ -199,10 +188,9 @@ impl QemuVirtCpu {
 // SAFETY: `QemuVirtCpu` holds two `u64` fields written exactly once at
 // construction (`frequency_hz` and `resolution_ns`); afterwards it is
 // effectively immutable. It has no interior mutability and holds no
-// pointers. Sending it between threads is safe — the only shared hardware
-// resources (DAIF, the generic timer's CNTVCT/CNTFRQ) are accessed via
-// per-core system registers that are inherently thread-local in a
-// single-core system.
+// pointers. DAIF and timer control access the executing core's registers.
+// Deadline methods validate the pinned handle and local interrupt bank
+// before making changes.
 // Rejected alternatives: wrapping in a `Mutex` or `AtomicUsize` would add
 // overhead with no benefit — the cached fields never change after `new()`,
 // and DAIF / CNTVCT are per-core registers, not shared memory; there is
@@ -222,20 +210,40 @@ unsafe impl Send for QemuVirtCpu {}
 // Audit: UNSAFE-2026-0006 (post-T-009 scope under the 2026-04-23 Amendment).
 unsafe impl Sync for QemuVirtCpu {}
 
+/// Full affinity, excluding non-affinity MPIDR fields.
+pub(crate) fn affinity() -> u64 {
+    let raw: u64;
+    // SAFETY: EL1 can read its own MPIDR without touching memory. No
+    // safe intrinsic exposes the affinity. Audit: UNSAFE-2026-0007.
+    unsafe { asm!("mrs {}, mpidr_el1", out(reg) raw, options(nostack)) };
+    raw & 0x00ff_00ff_ffff
+}
+
+/// Terminal path. After run admission publish failure before parking.
+pub(crate) fn park() -> ! {
+    #[cfg(any(feature = "irq-check", feature = "preempt"))]
+    if crate::run::started() {
+        crate::run::fail()
+    }
+    // SAFETY: Privileged DAIF and WFE lack safe Rust equivalents. At EL1
+    // all masks may be set and a spurious wake only repeats the wait.
+    // Audit: UNSAFE-2026-0007.
+    unsafe {
+        asm!(
+            "msr daifset, #0xf",
+            "2: wfe",
+            "b 2b",
+            options(nostack, noreturn)
+        )
+    }
+}
+
 impl Cpu for QemuVirtCpu {
     fn current_core_id(&self) -> CoreId {
-        let mpidr: u64;
-        // SAFETY: `MRS x, MPIDR_EL1` is a non-privileged read of a read-only
-        // system register. It does not modify any state and is always available
-        // in EL1. Audit: UNSAFE-2026-0007.
-        unsafe {
-            asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nostack, nomem));
-        }
-        // AFF0 (bits 7:0) identifies the core within a cluster. QEMU virt
-        // presents a flat topology where AFF0 == core index.
-        #[allow(clippy::cast_possible_truncation, reason = "AFF0 fits in u32")]
-        let id = (mpidr & 0xFF) as u32;
-        id
+        u32::try_from(affinity())
+            .ok()
+            .filter(|id| *id < 4)
+            .unwrap_or_else(|| park())
     }
 
     fn disable_irqs(&self) -> IrqState {
@@ -251,7 +259,7 @@ impl Cpu for QemuVirtCpu {
                 "mrs {daif}, daif",
                 "msr daifset, #0xf",
                 daif = out(reg) daif,
-                options(nostack, nomem),
+                options(nostack),
             );
         }
         IrqState(daif)
@@ -264,7 +272,7 @@ impl Cpu for QemuVirtCpu {
         // could enable or suppress interrupts unexpectedly, but the contract
         // documents this requirement. Audit: UNSAFE-2026-0007.
         unsafe {
-            asm!("msr daif, {}", in(reg) state.0, options(nostack, nomem));
+            asm!("msr daif, {}", in(reg) state.0, options(nostack));
         }
     }
 
@@ -273,16 +281,9 @@ impl Cpu for QemuVirtCpu {
         // modify registers or memory; it only affects CPU power state.
         // Audit: UNSAFE-2026-0007.
         //
-        // FORWARD HAZARD (C7-003): `nomem` is correct for v1 — `WFI` itself
-        // touches no memory, and v1's `irq_entry` is ack-and-ignore, so the
-        // idle loop observes nothing across the wake that `nomem` could
-        // reorder. When a scheduler-wake hook lands (an `irq_entry` that
-        // writes a flag idle's post-WFI code reads via a non-volatile
-        // path), `nomem` would permit that read to be hoisted *before* the
-        // `WFI`. At that point either drop `nomem` here or make the wake
-        // flag `Atomic`/volatile. Routed to the security pass.
+        // Keep the compiler from hoisting wake-dependent reads.
         unsafe {
-            asm!("wfi", options(nostack, nomem));
+            asm!("wfi", options(nostack));
         }
     }
 
@@ -435,7 +436,7 @@ unsafe extern "C" fn context_switch_asm(
 /// - `x20` = the userspace stack top,
 /// - `sp`  = the task's kernel stack (which is its `SP_EL1`).
 ///
-/// `DAIF` is masked across the dispatch (the scheduler holds `IrqGuard`), so
+/// `DAIF` is masked across the dispatch (the scheduler saves the mask), so
 /// no asynchronous exception interrupts the sequence. The trampoline (1)
 /// installs the EL0 `PSTATE` (`SP_EL0`/`ELR_EL1`/`SPSR_EL1`, consuming
 /// `x19`/`x20` first), (2) **scrubs the EL0-visible register file** — zeroes
@@ -570,16 +571,23 @@ unsafe extern "C" fn enter_el0() -> ! {
 impl ContextSwitch for QemuVirtCpu {
     type TaskContext = Aarch64TaskContext;
 
-    unsafe fn context_switch(&self, current: &mut Self::TaskContext, next: &Self::TaskContext) {
-        // SAFETY: caller guarantees interrupts are disabled and both contexts
-        // are valid. We forward directly to the assembly stub which upholds
-        // the AAPCS64 callee-save contract. Audit: UNSAFE-2026-0008.
-        unsafe {
-            context_switch_asm(
-                core::ptr::from_mut::<Aarch64TaskContext>(current),
-                core::ptr::from_ref::<Aarch64TaskContext>(next),
-            );
-        }
+    /// # Safety
+    ///
+    /// Uphold the HAL switch contract with masked IRQs, distinct live slots
+    /// and an initialized restore context until transfer completes.
+    // SAFETY: The scheduler ends borrows before passing its pinned slots.
+    // Only the raw HAL boundary can change stacks without carrying references
+    // into another turn. Audit: UNSAFE-2026-0008.
+    unsafe fn context_switch(
+        &self,
+        current: *mut Self::TaskContext,
+        next: *const Self::TaskContext,
+    ) {
+        // SAFETY: IRQs are masked and these are distinct, live slots
+        // with exclusive save and initialized restore access. The naked
+        // routine finishes both accesses before transfer. A reference
+        // argument could outlive this turn. Audit: UNSAFE-2026-0008.
+        unsafe { context_switch_asm(current, next) };
     }
 
     unsafe fn init_context(
@@ -631,10 +639,10 @@ impl ContextSwitch for QemuVirtCpu {
 impl Timer for QemuVirtCpu {
     fn now_ns(&self) -> u64 {
         let count: u64;
-        // SAFETY: `MRS x, CNTVCT_EL0` is a non-privileged read of the
+        // SAFETY: `MRS x, CNTVCT_EL0` is a side-effect-free read of the
         // virtual count register of the ARM Generic Timer. Tyrne reads the
         // **virtual** counter (CNTVCT) rather than the physical one
-        // (CNTPCT) so the read side and the deferred deadline-arming side
+        // (CNTPCT) so the read side and the deadline-arming side
         // (`CNTV_CVAL_EL0` / `CNTV_CTL_EL0`, see ADR-0010 references and
         // ADR-0022's first-rider sub-rider) live in the same register
         // family. On QEMU virt with `CNTVOFF_EL2 = 0` the two counters
@@ -657,7 +665,7 @@ impl Timer for QemuVirtCpu {
         // Rejected alternatives:
         // (a) Read `CNTPCT_EL0` (physical) instead — rejected during
         //     T-009's second-read review per ADR-0010's register-family
-        //     mandate; would silently mismatch the deferred deadline-
+        //     mandate; would silently mismatch the deadline-
         //     arming side once `CNTVOFF_EL2 ≠ 0`.
         // (b) No safe-Rust way to read a system register; the `Timer`
         //     trait is the safe abstraction wrapping this MRS.
@@ -683,72 +691,88 @@ impl Timer for QemuVirtCpu {
         // at the ~584-year extreme.
         let target_ticks = ns_to_ticks(deadline_ns, self.frequency_hz);
 
-        // Step 1: Write the comparator (`CNTV_CVAL_EL0`).
-        // SAFETY: `MSR x, CNTV_CVAL_EL0` is the architected write to
-        // the EL1 virtual timer's compare register. At EL1 in the
-        // non-VHE configuration (per ADR-0024 + UNSAFE-2026-0017),
-        // CNTV_CVAL_EL0 is unconditionally writable — the
-        // `CNTHCTL_EL2.EL1{V,P}TEN` gating that exists in VHE mode
-        // does not apply. The instruction does not modify any other
-        // state; `options(nostack, nomem)` is correct.
-        // Audit: UNSAFE-2026-0021.
-        unsafe {
-            asm!(
-                "msr cntv_cval_el0, {}",
-                in(reg) target_ticks,
-                options(nostack, nomem),
-            );
-        }
-
-        // Step 2: Write `CNTV_CTL_EL0 = 0b01` (ENABLE = 1, IMASK = 0,
-        // ISTATUS bit ignored on write). This arms the timer; when
-        // CNTVCT_EL0 reaches CNTV_CVAL_EL0 the timer raises PPI 27.
-        // SAFETY: same EL1 / non-VHE preconditions as the CVAL write
-        // above. Audit: UNSAFE-2026-0021.
-        unsafe {
-            asm!(
-                "msr cntv_ctl_el0, {}",
-                in(reg) 1u64,
-                options(nostack, nomem),
-            );
-        }
-
-        // Step 3: Enable the timer's IRQ line at the GIC. Idempotent
-        // if already enabled.
-        // SAFETY: `GIC` is initialised in `kernel_entry` before any
-        // task runs (and therefore before any `arm_deadline` caller
-        // exists). Audit: UNSAFE-2026-0019 (GIC MMIO surface).
-        unsafe {
-            let gic = (*GIC.0.get()).assume_init_ref();
+        self.with_timer_gic(|gic| {
+            // SAFETY: The validated owner is at EL1 in the board's
+            // non-VHE regime. Only privileged assembly can program the
+            // comparator and enable the local source. Synchronize both
+            // writes before enabling PPI 27 in this owner's GIC bank.
+            // Audit: UNSAFE-2026-0021.
+            unsafe {
+                asm!("msr cntv_cval_el0, {}", "isb", "msr cntv_ctl_el0, {}", "isb",
+                    in(reg) target_ticks, in(reg) 1u64, options(nostack));
+            }
             gic.enable(TIMER_IRQ);
-        }
+        });
     }
 
     fn cancel_deadline(&self) {
-        // Step 1: Mask + disable the timer at the source. Writing
-        // `CNTV_CTL_EL0 = 0b10` clears ENABLE and sets IMASK, so any
-        // already-pending delivery is also masked at the timer level.
-        // SAFETY: same EL1 / non-VHE preconditions as `arm_deadline`'s
-        // CTL write. Audit: UNSAFE-2026-0021.
-        unsafe {
-            asm!(
-                "msr cntv_ctl_el0, {}",
-                in(reg) 2u64,
-                options(nostack, nomem),
-            );
-        }
-
-        // Step 2: Disable the timer's IRQ line at the GIC.
-        // Idempotent if already disabled.
-        // SAFETY: see `arm_deadline`'s GIC interaction.
-        // Audit: UNSAFE-2026-0019.
-        unsafe {
-            let gic = (*GIC.0.get()).assume_init_ref();
+        self.with_timer_gic(|gic| {
+            // SAFETY: The validated EL1 owner masks and disables the
+            // local source before disabling its banked PPI. This
+            // source write requires assembly. Audit: UNSAFE-2026-0021.
+            unsafe { asm!("msr cntv_ctl_el0, {}", "isb", in(reg) 2u64, options(nostack)) };
             gic.disable(TIMER_IRQ);
-        }
+        });
     }
 
     fn resolution_ns(&self) -> u64 {
         self.resolution_ns
     }
+}
+
+impl QemuVirtCpu {
+    fn with_timer_gic(&self, update: impl FnOnce(&crate::gic::QemuVirtGic)) {
+        let local_update = |here: &crate::primary::Local| {
+            tyrne_hal::IrqGuard::with(self, || {
+                if !core::ptr::eq(self, crate::CPU.get(here)) {
+                    park();
+                }
+                let gic = GIC.get(here);
+                update(gic);
+            });
+        };
+        #[cfg(any(feature = "irq-check", feature = "preempt"))]
+        if affinity() != 0 {
+            local_update(&crate::primary::Local::admitted());
+            return;
+        }
+        local_update(&crate::primary::require_primary());
+    }
+}
+
+/// Establish the counter policy before any EL0 return in either profile.
+pub(crate) fn restrict_counters() -> bool {
+    let (timer, features): (u64, u64);
+    // SAFETY: Masked EL1 on the current CPU only. Clear and read back the
+    // banked controls before handing off. No portable register accessor
+    // can establish this policy. Audit: UNSAFE-2026-0041.
+    unsafe {
+        asm!("msr cntkctl_el1,xzr", "isb", "mrs {},cntkctl_el1", "mrs {},id_aa64dfr0_el1",
+            out(reg) timer, out(reg) features, options(nostack));
+    }
+    if timer != 0 {
+        return false;
+    }
+    match (features >> 8) & 15 {
+        0 => true,
+        1 => {
+            let pmu: u64;
+            // SAFETY: PMUv3 was detected on this masked EL1 CPU. Only
+            // privileged assembly can deny EL0 access and verify it.
+            // Audit: UNSAFE-2026-0041.
+            unsafe {
+                asm!("msr pmuserenr_el0,xzr","isb","mrs {},pmuserenr_el0",
+                out(reg) pmu,options(nostack));
+            }
+            pmu == 0
+        }
+        _ => false,
+    }
+}
+
+/// Fail-stop entry must not admit an interrupt during diagnostics.
+pub(crate) fn mask_fatal() {
+    // SAFETY: Called in EL1 on a non-returning path. Only privileged
+    // assembly can mask all classes before output. Audit: UNSAFE-2026-0007.
+    unsafe { asm!("msr daifset, #0xf", options(nostack)) };
 }

@@ -1,125 +1,5 @@
-//! Rust handlers called by the aarch64 vector trampolines in
-//! `src/vectors.s`.
-//!
-//! Two entry points:
-//!
-//! - [`irq_entry`] — called from the IRQ trampoline at vector
-//!   offset `+0x280` (Current EL with `SP_ELx`). Acknowledges the
-//!   pending IRQ at the GIC, dispatches recognised IRQs to their
-//!   handlers, signals end-of-interrupt, and returns to the
-//!   trampoline which `eret`s back to the interrupted code.
-//! - [`panic_entry`] — called from any of the unhandled-class
-//!   trampolines (sync, FIQ, `SError` on any mode; IRQ on a
-//!   non-`curr_el_spx` mode). Does not return — diverges into
-//!   [`panic!`].
-//!
-//! See [`docs/architecture/exceptions.md`] §"Dispatch flow" for the
-//! design. UNSAFE-2026-0020 covers the vector-table install + the
-//! trampolines; the Rust functions here run with the GIC's CPU
-//! interface in "active" state for the duration of `irq_entry`.
-//!
-//! [`docs/architecture/exceptions.md`]: https://github.com/HodeTech/Tyrne/blob/main/docs/architecture/exceptions.md
-
-use core::arch::asm;
-use core::fmt;
-use core::sync::atomic::{compiler_fence, Ordering};
-
-use tyrne_hal::IrqController;
-
-use crate::gic::QemuVirtGic;
-use crate::GIC;
-
-/// PPI 27 — the EL1 virtual generic-timer interrupt on QEMU virt's
-/// `GICv2`. Mirrors the constant in `cpu.rs::arm_deadline`; kept here
-/// because the IRQ-dispatch table is the natural home for
-/// recogniser constants.
-const TIMER_IRQ_ID: u32 = 27;
-
-/// Saved-register frame populated by the IRQ trampoline before it
-/// branches into [`irq_entry`].
-///
-/// `#[repr(C)]` is mandatory — the field order and offsets must match
-/// the asm `stp` sequence in `src/vectors.s` byte-for-byte. The frame
-/// is 192 bytes total; SP alignment is preserved.
-///
-/// `Debug` is **hand-written** (not derived) so it can redact the
-/// deliberately-uninitialised `_reserved` slot — see that field's note.
-#[repr(C)]
-pub struct TrapFrame {
-    /// `x0` and `x1` saved at frame offset 0x00.
-    pub x0_x1: [u64; 2],
-    /// `x2` and `x3` at offset 0x10.
-    pub x2_x3: [u64; 2],
-    /// `x4` and `x5` at offset 0x20.
-    pub x4_x5: [u64; 2],
-    /// `x6` and `x7` at offset 0x30.
-    pub x6_x7: [u64; 2],
-    /// `x8` and `x9` at offset 0x40.
-    pub x8_x9: [u64; 2],
-    /// `x10` and `x11` at offset 0x50.
-    pub x10_x11: [u64; 2],
-    /// `x12` and `x13` at offset 0x60.
-    pub x12_x13: [u64; 2],
-    /// `x14` and `x15` at offset 0x70.
-    pub x14_x15: [u64; 2],
-    /// `x16` and `x17` at offset 0x80.
-    pub x16_x17: [u64; 2],
-    /// `x18` and `x30` (lr) at offset 0x90.
-    pub x18_lr: [u64; 2],
-    /// `ELR_EL1` (return address) and `SPSR_EL1` (saved PSTATE) at offset 0xA0.
-    pub elr_spsr: [u64; 2],
-    /// Padding — keeps the frame at 192 bytes total (16-byte SP-aligned).
-    ///
-    /// The trampoline reserves 192 bytes and writes offsets `0x00..0xB0`.
-    /// The final 16 bytes at `0xB0` remain uninitialized. `irq_entry`
-    /// receives a raw pointer and leaves it unused. A future full-frame
-    /// reference requires initializing the reserved array or representing
-    /// it with `MaybeUninit` before forming the reference.
-    /// The `Debug` implementation omits this field because it has no
-    /// diagnostic value. Its formatting applies only after a valid Rust
-    /// frame reference has been established.
-    pub _reserved: [u64; 2],
-}
-
-impl fmt::Debug for TrapFrame {
-    /// Formats saved registers and redacts the reserved field (C7-010).
-    /// Formatting requires a valid `&TrapFrame`. The raw assembly frame
-    /// cannot be borrowed for this purpose until the reserved field's
-    /// representation or initialization satisfies Rust validity.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TrapFrame")
-            .field("x0_x1", &self.x0_x1)
-            .field("x2_x3", &self.x2_x3)
-            .field("x4_x5", &self.x4_x5)
-            .field("x6_x7", &self.x6_x7)
-            .field("x8_x9", &self.x8_x9)
-            .field("x10_x11", &self.x10_x11)
-            .field("x12_x13", &self.x12_x13)
-            .field("x14_x15", &self.x14_x15)
-            .field("x16_x17", &self.x16_x17)
-            .field("x18_lr", &self.x18_lr)
-            .field("elr_spsr", &self.elr_spsr)
-            .field("_reserved", &"<uninitialised; redacted>")
-            .finish()
-    }
-}
-
-// The layout table in vectors.s supplies these offsets. The trampoline
-// preserves 16-byte stack alignment when it reserves the frame.
-const _: () = assert!(core::mem::size_of::<TrapFrame>() == 192);
-const _: () = assert!(16_usize.is_multiple_of(core::mem::align_of::<TrapFrame>()));
-const _: () = assert!(core::mem::offset_of!(TrapFrame, x0_x1) == 0x00);
-const _: () = assert!(core::mem::offset_of!(TrapFrame, x2_x3) == 0x10);
-const _: () = assert!(core::mem::offset_of!(TrapFrame, x4_x5) == 0x20);
-const _: () = assert!(core::mem::offset_of!(TrapFrame, x6_x7) == 0x30);
-const _: () = assert!(core::mem::offset_of!(TrapFrame, x8_x9) == 0x40);
-const _: () = assert!(core::mem::offset_of!(TrapFrame, x10_x11) == 0x50);
-const _: () = assert!(core::mem::offset_of!(TrapFrame, x12_x13) == 0x60);
-const _: () = assert!(core::mem::offset_of!(TrapFrame, x14_x15) == 0x70);
-const _: () = assert!(core::mem::offset_of!(TrapFrame, x16_x17) == 0x80);
-const _: () = assert!(core::mem::offset_of!(TrapFrame, x18_lr) == 0x90);
-const _: () = assert!(core::mem::offset_of!(TrapFrame, elr_spsr) == 0xA0);
-const _: () = assert!(core::mem::offset_of!(TrapFrame, _reserved) == 0xB0);
+//! Fatal compatibility-vector handlers. The cooperative image runs
+//! masked. ADR-0052 IRQ qualification installs separate complete vectors.
 
 /// Class encoding passed by the unhandled-trampoline to [`panic_entry`].
 ///
@@ -131,8 +11,7 @@ const _: () = assert!(core::mem::offset_of!(TrapFrame, _reserved) == 0xB0);
 enum PanicClass {
     /// Sync/FIQ/SError on any mode — generic "unhandled exception".
     Generic = 0,
-    /// IRQ on `curr_el_sp0` or any lower-EL mode (i.e. not
-    /// `curr_el_spx`). EL1 uses `SPSel = 1` and the v1 EL0 frame masks
+    /// IRQ on a masked compatibility path. EL1 uses `SPSel = 1` and the v1 EL0 frame masks
     /// IRQ delivery. These unhandled paths enter the kernel panic handler.
     UnhandledIrqMode = 1,
 }
@@ -153,139 +32,9 @@ impl PanicClass {
     fn as_str(&self) -> &'static str {
         match self {
             Self::Generic => "unhandled-class exception",
-            Self::UnhandledIrqMode => "IRQ taken from unsupported mode (not curr_el_spx)",
+            Self::UnhandledIrqMode => "IRQ taken in masked compatibility mode",
         }
     }
-}
-
-/// IRQ-dispatch entry point.
-///
-/// Called by the asm trampoline at vector offset `+0x280` after the
-/// caller-saved register frame is on the stack. The raw pointer is the
-/// trampoline's `sp` at the time of `bl irq_entry`. The handler leaves
-/// that pointer unused and returns normally. Assembly then restores
-/// the initialized register slots and executes `eret`.
-///
-/// # Safety
-///
-/// The trampoline supplies aligned stack storage and initializes the
-/// register slots that it restores. The reserved field is unwritten.
-/// The handler forms no borrow from `_frame`. Borrowing the full frame
-/// in a future implementation requires the reserved-field validity above.
-///
-/// **Why `unsafe` is required:** the function is `extern "C"` so the
-/// trampoline can `bl` it; the AAPCS64 contract is upheld by the
-/// trampoline's stack-frame discipline. **Invariants upheld:** the
-/// function does not modify the frame above `sp` after return; it
-/// touches `GIC` only via the `IrqController` trait; it does not
-/// take any momentary `&mut Scheduler<C>` because v1's only IRQ
-/// (the future timer) does not need scheduler-state mutation.
-/// **Rejected alternatives:** routing all IRQs through a Rust
-/// `extern "C" fn(usize)` with a numeric class would lose typed
-/// dispatch; the typed `IrqController::acknowledge` return value
-/// is the safer default.
-///
-/// Audit: UNSAFE-2026-0020.
-// The trampoline at `vectors.s+0x280` passes the frame address in `x0`
-// for its calling convention. `_frame` remains unused in v1.
-// Preemption or register-aware diagnostics can use the saved register
-// slots after checking their types and initialization. A whole-frame
-// borrow also requires the reserved-field representation or initial
-// stores described above. The scheduler-wake audit remains under
-// UNSAFE-2026-0014.
-#[unsafe(no_mangle)]
-#[allow(
-    clippy::panic,
-    reason = "deliberate fatal abort after EOI for an unhandled IRQ; not a recoverable syscall error"
-)]
-pub unsafe extern "C" fn irq_entry(_frame: *mut TrapFrame) {
-    // SAFETY: producing a stable `&QemuVirtGic` from the static
-    // `MaybeUninit<QemuVirtGic>` in `GIC` requires `unsafe` because Rust
-    // cannot statically prove the cell is initialised in IRQ context.
-    // Invariants relied on: (a) `kernel_entry` writes the
-    // `MaybeUninit` cell *before* unmasking `DAIF.I`, so an IRQ cannot
-    // arrive while it is uninit; (b) `GIC` is never moved or
-    // reinitialised after that point — the `StaticCell` wrapper in
-    // `main.rs` is set-once; (c) no kernel path takes a `&mut
-    // QemuVirtGic` aliasing this `&` for the lifetime of the ISR, so
-    // `assume_init_ref` produces a reference that is valid and
-    // exclusive-of-`&mut` for the duration of `irq_entry`. Rejected
-    // alternatives: a `Mutex<QemuVirtGic>` would block the ISR on a
-    // contention path that v1 cannot tolerate (single-CPU, IRQ taken
-    // with `DAIF.I` masked, no sleep primitive); a `RefCell` is
-    // `!Sync` and unusable from a static; an `Option<QemuVirtGic>`
-    // wrapped in a `OnceCell`-style guard would still need `unsafe`
-    // for the static-mut access pattern Tyrne uses (heap-free, no
-    // global allocator), giving identical safety surface for more
-    // boilerplate. Audit: UNSAFE-2026-0020.
-    let gic: &QemuVirtGic = unsafe { (*GIC.0.get()).assume_init_ref() };
-
-    // Acknowledge the top-pending IRQ. The GIC marks it active and
-    // returns its ID; spurious returns yield `None`.
-    let Some(irq) = gic.acknowledge() else {
-        // Spurious — nothing to dispatch and nothing to EOI per the
-        // GICv2 architecture spec (acknowledging a spurious read does
-        // not require a paired EOI write). Defence-in-depth: the
-        // `compiler_fence` is structurally redundant on this branch
-        // (no following memory access reorders ahead of the early
-        // return), but kept as a guard against a future refactor that
-        // adds shared-state writes between the spurious-detect and
-        // the return — drop only when that risk is closed by an ADR.
-        compiler_fence(Ordering::SeqCst);
-        return;
-    };
-
-    // Dispatch on IRQ ID.
-    if irq.0 == TIMER_IRQ_ID {
-        // EL1 virtual generic timer (PPI 27).
-        //
-        // Mask the timer at the source so the same deadline does not
-        // re-fire before the next `arm_deadline` re-arm. We write
-        // `CNTV_CTL_EL0 = 0b10` (ENABLE = 0, IMASK = 1).
-        //
-        // SAFETY: writing a system register via `msr` is `unsafe`
-        // because the compiler cannot reason about its side effects on
-        // CPU state. Invariants relied on: (a) `CNTV_CTL_EL0` is the
-        // architected EL1 virtual timer control register and is
-        // accessible unconditionally at EL1 in the non-VHE
-        // configuration Tyrne runs in (per ADR-0024 + UNSAFE-2026-0017
-        // — the EL drop runs to completion before any IRQ is unmasked,
-        // so we are guaranteed to be at EL1 here); (b) the literal
-        // `2u64` is `IMASK = 1, ENABLE = 0`, which is the architected
-        // "mask the source" encoding for the timer; (c) the write
-        // touches no memory and clobbers no general-purpose register
-        // outside the AAPCS64 caller-saved set, so `options(nostack,
-        // nomem)` is correct. Rejected alternatives: a typed crate
-        // wrapper such as `cortex_a`'s `CNTV_CTL_EL0::set` would still
-        // expand to the same `msr` and would still require `unsafe` at
-        // the call site (system-register writes are intrinsically
-        // unsafe under any wrapper); pulling in another HAL crate for
-        // a single ISR-hot register write costs build-graph footprint
-        // for no safety gain. Audit: UNSAFE-2026-0021.
-        unsafe {
-            asm!(
-                "msr cntv_ctl_el0, {}",
-                in(reg) 2u64,
-                options(nostack, nomem),
-            );
-        }
-        // Signal end-of-interrupt to the GIC. v1 has no scheduler-
-        // side wake-on-deadline path yet (the timer is wired but no
-        // caller arms it in the cooperative IPC demo); future tasks
-        // that need preemption / `time_sleep_until` will add a
-        // `sched::on_timer_irq` hook here.
-        gic.end_of_interrupt(irq);
-        return;
-    }
-
-    // Any other IRQ — v1's GIC enables only the timer line, so this
-    // path is structurally unreachable. If we reach it, kernel state
-    // has been corrupted upstream; surface loudly. Acknowledge before
-    // panicking so the GIC line stays consistent if a future panic-
-    // handler attempts recovery (none currently does).
-    let unhandled = irq.0;
-    gic.end_of_interrupt(irq);
-    panic!("irq_entry: unhandled IRQ {unhandled}");
 }
 
 /// Panic entry point for unhandled exception classes.
@@ -297,7 +46,7 @@ pub unsafe extern "C" fn irq_entry(_frame: *mut TrapFrame) {
 ///
 /// # Safety
 ///
-/// Same `extern "C"` ABI as [`irq_entry`]. `class` is a small integer
+/// Called only from the compatibility vectors. `class` is a small integer
 /// constant set by the trampoline; `esr` is the raw `ESR_EL1` value.
 /// The function is `-> !` so the trampoline's post-`bl` code never
 /// runs (the `wfe; b 1b` halt loop in the trampoline is defensive
@@ -320,6 +69,7 @@ pub unsafe extern "C" fn irq_entry(_frame: *mut TrapFrame) {
     reason = "deliberate fatal abort for an unhandled exception class; existing BSP fault policy"
 )]
 pub unsafe extern "C" fn panic_entry(class: u64, esr: u64) -> ! {
+    crate::cpu::mask_fatal();
     let class_str = PanicClass::from_u64(class).as_str();
     panic!("tyrne: {class_str}; ESR_EL1 = {esr:#018x}; class id = {class}",);
 }

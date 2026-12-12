@@ -4,23 +4,25 @@ This folder describes **how Tyrne is designed and implemented**. Decisions expla
 
 ## Status
 
-Nine indexed chapters are Accepted. Two planned chapters cover drivers and service composition. [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md) checked all nine existing chapters against the integrated B.2 candidate and updated their freshness markers. Phase B.2 remains active, with Phase C behind its exit gate. See [current focus](../roadmap/current.md).
+Nine indexed chapters are Accepted. Two planned chapters cover drivers and service composition. [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md) checked all nine existing chapters against the integrated B.2 candidate and updated their freshness markers. Phase B.2 closed on 2026-12-12. Phase C is active. See [current focus](../roadmap/current.md).
 
 ## Index
+
+The nine chapters were rechecked together for [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md) on source `ff81d4f5bcef4ec37104597507031d8abfa8c1ef`. The [integration evidence](../analysis/reports/2026-12-12-phase-c-verification.md) and [corrective review](../analysis/reports/2026-12-12-pr51-second-review.md) record the checks and their scope. Phase C still requires maintainer integration.
 
 The last column records **document editing**, while the middle column records **implementation described**. Previous edit commits were verified at T-045's source baseline and retained in its evidence metadata; the refresh owner is recorded separately below. Covering T-024 or T-028 does not imply those tasks edited the loader chapter.
 
 | Document | Implementation coverage recorded | Status / document edit provenance |
 |----------|----------------------------------|-----------------------------------|
-| [`overview.md`](overview.md) | B.2 candidate: explicit console feature, public ABI and current-task failure boundary. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
-| [`security-model.md`](security-model.md) | B.2 candidate: console authority, normal USER backing, current trust and exit limits. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
-| [`hal.md`](hal.md) | B.2 candidate: typed addresses, unsafe MMU/provider guarantees and EL0 entry. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
-| [`boot.md`](boot.md) | B.2 candidate: matched userland pipeline, typed boot layout, bounded console and retained root. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
-| [`scheduler.md`](scheduler.md) | B.2 candidate: FIFO, atomic registration failure, EL0 stack validation and no live slot reuse. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
-| [`ipc.md`](ipc.md) | B.2 candidate: generation-checked state, leaf transfer, drain before reuse and bare primitives. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
-| [`exceptions.md`](exceptions.md) | B.2 candidate: offset-checked frames, synchronous FP/SIMD preservation and explicit timer/idle evidence limits. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
-| [`memory-management.md`](memory-management.md) | B.2 candidate: root-bound flush, conservative recovery, initialized backing and Phase C boundaries. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
-| [`task-loader.md`](task-loader.md) | B.2 candidate: trusted image backing, typed addresses, per-task context and four smoke variants. | Accepted. T-075 candidate verification, with the executable source identified in the chapter. |
+| [`overview.md`](overview.md) | QEMU mode selection, boot compatibility and actual task execution. | Accepted. T-085 integration refresh on 2026-12-12. |
+| [`security-model.md`](security-model.md) | Fixed workload authority, publication, failure, memory lifetime and deployment gates. | Accepted. T-085 integration refresh on 2026-12-12. |
+| [`hal.md`](hal.md) | Ownership and token scope, local IRQ acknowledgement and directed notification. | Accepted. T-085 integration refresh on 2026-12-12. |
+| [`boot.md`](boot.md) | Guarded entry, PSCI, stack partitions, admission and sealed run handoff. | Accepted. T-085 integration refresh on 2026-12-12. |
+| [`scheduler.md`](scheduler.md) | Cooperative control, pinned rotation, verified identity and idle wake. | Accepted. T-085 integration refresh on 2026-12-12. |
+| [`ipc.md`](ipc.md) | Ordered transfer, wait ownership, receiver retirement and remote notification. | Accepted. T-085 integration refresh on 2026-12-12. |
+| [`exceptions.md`](exceptions.md) | Returning and asynchronous frame layouts, local timer, SGI and stop paths. | Accepted. T-085 integration refresh on 2026-12-12. |
+| [`memory-management.md`](memory-management.md) | Empty-root switch, software drain, hardware completion and isolated reuse. | Accepted. T-085 integration refresh on 2026-12-12. |
+| [`task-loader.md`](task-loader.md) | Pre-admission ownership, image and stack permissions, rollback and quarantine. | Accepted. T-085 integration refresh on 2026-12-12. |
 | `drivers.md` | Planned userspace driver model, grants and IRQ interface. | Planned; no file or edit provenance. |
 | `userspace.md` | Planned init, system services and service composition. | Planned; no file or edit provenance. |
 

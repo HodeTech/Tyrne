@@ -647,10 +647,22 @@ def check_live(corpus):
     except (OSError, ValueError, RuntimeError) as error:
         corpus.issue(path, fields["Active phase"][1], "live-state", str(error))
         return
-    track = re.match(r"([A-Z](?:\.[0-9]+)*-[0-9]+)(?=$|[ ,.;])", inline_text(fields["Selected track"][0]))
-    if not track:
-        corpus.issue(path, fields["Selected track"][1], "live-state", "Unsupported selected track identity")
+    # Track B.2-1 is a bridge subdivision. Regular milestones are named C1, C2, ...
+    raw_selection = inline_text(fields["Selected track"][0]).strip()
+    token = r"[A-Z](?:(?:\.[0-9]+)*-)?[0-9]+"
+    track = re.match(r"(" + token + r")(?=[,.;]?(?:[ \t]|$))", raw_selection)
+    if not track or re.search(r"\b" + token + r"\b", raw_selection[track.end():]):
+        corpus.issue(path, fields["Selected track"][1], "live-state", "Expected one track or milestone")
         return
+    identity = track[1]
+    bridge = "-" in identity
+    owner = identity.split("-")[0].replace(".", "") if bridge else identity[0]
+    if Path(phase).stem != "phase-" + owner.lower():
+        corpus.issue(path, fields["Selected track"][1], "live-state", "Selection belongs to another phase")
+        return
+    # Permit an explanation after a dash or in parentheses, as in old task records.
+    selection = re.compile(re.escape(("Track " if bridge else "") + identity)
+                           + r"(?:[ \t]+(?:—[ \t]+.+|\(.+\)))?")
     phase_folder = "docs/analysis/tasks/" + Path(phase).stem
     records = {}
     selected = set()
@@ -668,8 +680,10 @@ def check_live(corpus):
             continue
         records[task] = (match[1], state)
         milestone = inline_text(metadata.get("milestone", ("", 1))[0])
-        if re.match(r"Track " + re.escape(track[1]) + r"(?=$|[ (;])", milestone):
+        if selection.fullmatch(milestone.strip()):
             selected.add(task)
+    if not selected:
+        corpus.issue(path, fields["Selected track"][1], "live-state", "Selection has no matching tasks")
     counts = Counter()
     for line, cells in inventory_rows(corpus, document, ("Task", "Status"), "live-state"):
         links = cell_links(document, cells["Task"])

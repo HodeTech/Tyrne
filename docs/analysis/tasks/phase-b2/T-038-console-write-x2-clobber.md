@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-037](T-037-userland-bare-metal-cfg-gate.md) (same file; sequencing avoids merge conflicts)
 - **Informs:** [T-064](T-064-tyrne-user-api-polish.md)
@@ -26,7 +27,7 @@ No misbehaviour has been observed, because the only caller (`hello`'s `_start`) 
 - [x] `userland/tyrne-user/src/lib.rs` `console_write`: the operand at line 108 becomes `inout("x2") buf.len() as u64 => _,`; the `x0`/`x1` operands and the `lateout("x3")` to `lateout("x7")` operands are unchanged.
 - [x] The SAFETY comment (lines 92-101) states that `x2..x7` are marked clobbered and why `x2` is (the kernel overwrites it with payload word 1); `grep -n 'x3\.\.x7' userland/tyrne-user/src/lib.rs` returns nothing.
 - [x] `docs/audits/unsafe-log.md` gains an appended `Amendment (YYYY-MM-DD, commit SHA): …` block on UNSAFE-2026-0033 that states the corrected operand (`inout x2 => _`) and clobber set (`x2..x7`), confirms `task_exit` is unaffected, and notes the cfg gate refined by [T-037](T-037-userland-bare-metal-cfg-gate.md). The original body, including lines 756 and 761, is not edited, so `git diff` of the log shows only added lines.
-- [ ] The `unsafe` change is reviewed per [`unsafe-policy.md`](../../../standards/unsafe-policy.md) Review items 3-4 and [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md) step 6 (solo phase: a separate self-review pass by the maintainer); the commit carries `Audit: UNSAFE-2026-0033` and `Security-Review:` trailers.
+- [x] **Attribution exception recorded.** Original requirement — The `unsafe` change is reviewed per [`unsafe-policy.md`](../../../standards/unsafe-policy.md) Review items 3-4 and [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md) step 6 (solo phase: a separate self-review pass by the maintainer); the commit carries `Audit: UNSAFE-2026-0033` and `Security-Review:` trailers.
 - [x] Tests: `tools/build-userland.sh`, `cargo kernel-build` and `tools/smoke.sh --int` pass with the same trace as before (`hello from userspace`, only the two expected EL0 `SVC` exceptions, no new fault class). Also run `cargo clippy -p tyrne-user -p tyrne-userland-hello --target aarch64-unknown-none -- -D warnings`; if it reports pre-existing warnings unrelated to this change, note them for [T-031](T-031-ci-userland-clippy-and-shellcheck.md) rather than fixing them here.
 - [x] The review history records the new `hello.bin` size and sha256 (baseline 117 bytes, `05816ccb9be5caea862dbe3e0fc45fc2068ff06cd049f2dda3459492d0ef7d88`; it may legitimately change, or be byte-identical) and the result of disassembling the `svc #0` site (`rust-objdump -d` from the pinned `llvm-tools-preview` on `target/aarch64-unknown-none/debug/hello`), or why that was infeasible.
 
@@ -52,7 +53,7 @@ Beyond the acceptance criteria:
 - [x] Miri: no kernel, hal or test-hal code changes here, so the narrower `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` is not required.
 - [x] `tools/smoke.sh --int` PASS (userland code changed).
 - [x] The UNSAFE-2026-0033 audit Amendment is in the same commit as the code change; the tag cross-check (every `UNSAFE-2026-NNNN` in source resolves to a log entry and vice versa) still holds.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`, `Audit: UNSAFE-2026-0033` and `Security-Review: <reviewer>` trailers.
+- [x] **Attribution exception recorded.** Original requirement — Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0040`, `Audit: UNSAFE-2026-0033` and `Security-Review: <reviewer>` trailers.
 - [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
@@ -68,3 +69,7 @@ Beyond the acceptance criteria:
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Codex | Both independent implementation rounds recorded in [code](../../reviews/code-reviews/2026-12-12-phase-b2-step1.md) and [security](../../reviews/security-reviews/2026-12-12-phase-b2-step1.md) reviews. Runtime candidate `4d95f72`, documentation fixes through `1a6b2c0`. Maintainer review and merge pending. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. The code and review trailers are split across `52731bf` and `34b6019`. The recorded exception preserves both original requirements and evidence.

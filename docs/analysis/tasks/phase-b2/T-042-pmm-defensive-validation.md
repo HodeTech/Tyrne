@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** [T-057](T-057-typed-addresses-phys-virt.md), [T-072](T-072-doc-comment-hygiene.md)
@@ -67,3 +68,7 @@ Beyond the acceptance criteria:
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Codex | Both independent implementation rounds recorded in [code](../../reviews/code-reviews/2026-12-12-phase-b2-step1.md) and [security](../../reviews/security-reviews/2026-12-12-phase-b2-step1.md) reviews. Runtime candidate `4d95f72`, documentation fixes through `1a6b2c0`. Maintainer review and merge pending. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

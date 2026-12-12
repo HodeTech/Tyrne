@@ -21,6 +21,16 @@ tyrne-kernel = { path = "../kernel" }
 debug-console = ["tyrne-kernel/debug-console"]
 # CI-only regression for the actual EL1 mapper and its supported geometry.
 mmu-range-test = []
+# Isolated register and local virtual timer qualification, without scheduling.
+irq-check = []
+# Pinned preemptive run mode (ADR-0052).
+preempt = []
+# Pinned request/reply, directed SGIs and direct terminal stop (ADR-0053).
+remote-ipc = ["preempt"]
+# Shared data-leaf edits and reuse before the full C4 workload (ADR-0054).
+memory-check = ["remote-ipc"]
+# Opt-in negative guest control. Corrupt the token only inside the peer stub.
+smp-bad-token = []
 # Off by default. Turns the BSP into a MEASUREMENT BUILD (T-029): instead of the
 # cooperative IPC demo + the first EL0 task, the kernel runs the context-switch
 # and IPC micro-benches (src/perf_bench.rs), prints the per-op ns, and parks.

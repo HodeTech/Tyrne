@@ -18,6 +18,7 @@ if [[ "${QEMU_TEST_GREETING:-0}" == 1 ]]; then
     printf '%s\n' 'hello from userspace'
 fi
 printf '%s\n' 'tyrne: userspace task exited' 'tyrne: all tasks complete'
+if [[ " $* " == *" -smp 1 "* && " $* " == *" -monitor none "* && " $* " != *" -qmp "* ]]; then exec sleep 4; fi
 STUB
 chmod +x "$PROBE_DIR/bin/qemu-system-aarch64"
 export PATH="$PROBE_DIR/bin:$PATH"
@@ -52,13 +53,28 @@ check_run() {
 check_smp() {
     local expected="$1"
     shift
-    check_run 0 "$@"
+    local rc=0
+    # A stub has no QMP greeting. Require the real observer to fail closed
+    # while we independently inspect its argv.
+    if [[ "$expected" != 1 && " $* " == *" tools/smoke.sh "* ]]; then rc=1; fi
+    if [[ "$expected" == 1 && " $* " == *" tools/smoke.sh "* ]]; then
+        check_run "$rc" "$@" --timeout 1
+        grep -Fxq -- -no-reboot "$QEMU_TEST_ARGS"
+    else
+        check_run "$rc" "$@"
+        if [[ "$rc" == 1 ]]; then
+            grep -Eq 'early emulator exit|Expecting value|QMP greeting' "$PROBE_DIR/output"
+        fi
+    fi
     local actual
     actual="$(awk '$0 == "-smp" { getline; print; exit }' "$QEMU_TEST_ARGS")"
     [[ "$actual" == "$expected" ]] || {
         printf 'FAIL: expected -smp %s, got %s\n' "$expected" "$actual" >&2
         exit 1
     }
+    grep -Fxq -- -no-reboot "$QEMU_TEST_ARGS"
+    grep -Fxq 'virt,gic-version=2,virtualization=off,secure=off' "$QEMU_TEST_ARGS"
+    grep -Fxq 'tcg' "$QEMU_TEST_ARGS"
     # The explicit path contains spaces and must remain one argv element.
     [[ "$(tail -n 1 "$QEMU_TEST_ARGS")" == "$ELF" ]]
 }
@@ -70,7 +86,7 @@ for script in tools/run-qemu.sh tools/smoke.sh; do
     check_smp 2 env QEMU_SMP=invalid "$script" --smp 2 "$ELF"
     check_smp 4 "$script" "$ELF" --smp 4
     check_smp 2 "$script" --smp 3 --smp 2 "$ELF"
-    for invalid in 0 abc -1 1.5 '' '2 3' '2;exit'; do
+    for invalid in 0 5 10 01 abc -1 1.5 '' '2 3' '2;exit'; do
         check_run 2 "$script" --smp "$invalid" "$ELF"
         check_run 2 env QEMU_SMP="$invalid" "$script" "$ELF"
     done
@@ -83,12 +99,18 @@ for script in tools/run-qemu.sh tools/smoke.sh; do
     grep -q 'QEMU_SMP' "$PROBE_DIR/output"
 done
 
+check_run 2 tools/smoke.sh --expect-sha256 bogus "$ELF"
+check_run 1 tools/smoke.sh --expect-sha256 "$(printf '%064d' 0)" "$ELF"
+grep -Fq 'FAIL: ELF SHA-256 mismatch' "$PROBE_DIR/output"
+[[ ! -f "$QEMU_TEST_ARGS" ]]
 check_run 2 tools/smoke.sh --timeout
 grep -q -- '--timeout requires a value' "$PROBE_DIR/output"
 for invalid in 0 abc -1 1.5 '' --int; do
     check_run 2 tools/smoke.sh --timeout "$invalid" "$ELF"
     grep -q -- '--timeout' "$PROBE_DIR/output"
 done
+check_smp 2 tools/smoke.sh --smp 2 --int "$ELF"
+grep -Fxq int,unimp "$QEMU_TEST_ARGS"
 check_smp 1 tools/smoke.sh --timeout 1 --int "$ELF"
 check_smp 1 env QEMU_TEST_GREETING=1 tools/smoke.sh --release --debug-console "$ELF"
 check_smp 1 tools/run-qemu.sh --release --int-log "$ELF"

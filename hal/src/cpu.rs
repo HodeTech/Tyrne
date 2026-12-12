@@ -25,8 +25,8 @@ pub type CoreId = u32;
 /// is defined as the **IRQs-enabled (unmasked)** state, and every [`Cpu`]
 /// implementor must honour `restore_irq_state(IrqState(0))` as "enable
 /// interrupts." This is the natural aarch64 encoding (a zero `DAIF` mask
-/// leaves IRQs unmasked); the scheduler relies on it when dispatching a
-/// freshly-created task that must begin with interrupts enabled. Test
+/// leaves IRQs unmasked); ADR-0055 keeps fresh cooperative tasks
+/// masked. The run image selects the saved IRQ state separately. Test
 /// doubles (`tyrne_test_hal::FakeCpu`) follow the same polarity, so a
 /// shared fake cannot invert production interrupt semantics.
 #[derive(Copy, Clone)]
@@ -91,7 +91,7 @@ pub trait Cpu: Send + Sync {
 /// RAII guard that masks interrupts for its lifetime and restores the
 /// previous mask state on drop.
 ///
-/// Construct with [`IrqGuard::new`] to enter a critical section. The
+/// Use [`IrqGuard::with`] to enter a critical section. The
 /// guard captures the interrupt state at entry, so nested guards compose
 /// correctly — dropping an inner guard leaves the outer section's mask
 /// in place rather than fully re-enabling interrupts.
@@ -107,27 +107,43 @@ pub trait Cpu: Send + Sync {
 /// ```ignore
 /// use tyrne_hal::IrqGuard;
 ///
-/// let _g = IrqGuard::new(cpu);
-/// // critical section: interrupts are masked here
-/// // `_g` drops at end of scope; interrupts restored to previous state
+/// IrqGuard::with(cpu, || {
+///     // interrupts masked here
+/// });
 /// ```
-pub struct IrqGuard<'a, C: Cpu> {
+///
+/// The guard must end before a context switch. It can neither move to
+/// another thread nor be shared across threads.
+///
+/// ```compile_fail
+/// fn require_send<T: Send>() {}
+/// require_send::<tyrne_hal::IrqGuard<'static, dyn tyrne_hal::Cpu>>();
+/// ```
+/// ```compile_fail
+/// fn require_sync<T: Sync>() {}
+/// require_sync::<tyrne_hal::IrqGuard<'static, dyn tyrne_hal::Cpu>>();
+/// ```
+pub struct IrqGuard<'a, C: Cpu + ?Sized> {
     cpu: &'a C,
     prev: IrqState,
+    local: core::marker::PhantomData<*mut ()>,
 }
 
-impl<'a, C: Cpu> IrqGuard<'a, C> {
-    /// Enter a critical section by masking interrupts on the current core.
-    ///
-    /// The interrupt state at the moment of construction is remembered and
-    /// restored when the returned guard is dropped.
-    pub fn new(cpu: &'a C) -> Self {
-        let prev = cpu.disable_irqs();
-        Self { cpu, prev }
+impl<'a, C: Cpu + ?Sized> IrqGuard<'a, C> {
+    /// Run a non-switching operation with local interrupts masked.
+    /// Keeping the guard private to this scope forces reverse-order
+    /// restoration, including early returns and host unwinding.
+    pub fn with<R>(cpu: &'a C, operation: impl FnOnce() -> R) -> R {
+        let _guard = Self {
+            cpu,
+            prev: cpu.disable_irqs(),
+            local: core::marker::PhantomData,
+        };
+        operation()
     }
 }
 
-impl<C: Cpu> Drop for IrqGuard<'_, C> {
+impl<C: Cpu + ?Sized> Drop for IrqGuard<'_, C> {
     fn drop(&mut self) {
         self.cpu.restore_irq_state(self.prev);
     }

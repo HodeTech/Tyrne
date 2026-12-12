@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-034](T-034-ci-qemu-smoke-job.md), [T-037](T-037-userland-bare-metal-cfg-gate.md), [T-065](T-065-debug-console-feature-flag.md), [T-066](T-066-bsp-syscall-context-extraction.md)
 - **Informs:** [T-075](T-075-phase-b2-closure.md)
@@ -58,3 +59,11 @@ The original opening item asked for out-of-window memory, supervisor-only page a
 - All four ordinary QEMU guests built from `10ca6cf` delivered two EL0-origin SVCs and reached task exit followed by completion. The two console-enabled guests printed one exact greeting before exit. The two default-off guests printed zero greetings. The independent interrupt traces showed only the two SVC exceptions in each guest.
 - The embedded artifacts match T-065. Debug retained 117 bytes and SHA-256 `05816ccb9be5caea862dbe3e0fc45fc2068ff06cd049f2dda3459492d0ef7d88`. Release retained 69 bytes and SHA-256 `b2fad7cb8f0f9269a712c0eceba9d12d1e54e1e157022583d56e5393add61a0c`.
 - The host checks cover rejection shapes. The ordinary guests cover the real trap, ordinary mapped read and exit. The synthetic traces exercise parser diagnostics independently.
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. At B.2 closure the combined EL0 rejection obligation remained open under the approved first-exposure rule. See the subsequent T-082 discharge below. [T-082](../phase-c/T-082-enable-preemptive-scheduling.md) plans its discharge before expansion, or an earlier exposing task must take it.
+
+## 2026-12-12 — Phase C guest evidence
+
+[T-082](../phase-c/T-082-enable-preemptive-scheduling.md) discharged the combined exposure gate in four private cooperative guests. The [review and evidence](../../reviews/code-reviews/2026-12-12-phase-c-preempt.md) distinguish live typed responses, preserved transfer and output, feature-disabled decode, host checks and parser controls. The approved B.2 disposition above remains historical.

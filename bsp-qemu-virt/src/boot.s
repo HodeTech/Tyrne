@@ -46,9 +46,19 @@ _start:
     /* (1) K3-12: mask DAIF immediately at reset. */
     msr     daifset, #0xf
 
+    /* Only affinity zero may use the primary stack or clear shared BSS.
+     * Ignore non-affinity fields including the uniprocessor bit.
+     * Audit: UNSAFE-2026-0017. */
+    mrs     x1, mpidr_el1
+    ubfx    x2, x1, #32, #8
+    cbnz    x2, halt_unsupported_el
+    tst     x1, #0xffffff
+    b.ne    halt_unsupported_el
+
     /* (2a) Read CurrentEL into x0; mask to bits[3:2] (the EL field). */
     mrs     x0, CurrentEL
     and     x0, x0, #(3 << 2)
+    lsr     x3, x0, #2            // preserve original EL for conduit policy
 
     /* (2b) Dispatch on the EL field. */
     cmp     x0, #(2 << 2)
@@ -98,10 +108,8 @@ el2_to_el1:
     eret
 
 post_eret:
-    /* Now at EL1 regardless of where boot started. From this point
-     * down, every instruction matches the pre-T-013 boot path. */
-
-    /* (3) Set the stack pointer. */
+    /* (3) Select SP_EL1 on both direct EL1 and EL2-drop entry. */
+    msr     spsel, #1
     adrp    x0, __stack_top
     add     x0, x0, :lo12:__stack_top
     mov     sp, x0
@@ -128,6 +136,7 @@ post_eret:
 
 1:
     /* (6) Hand control to Rust. */
+    mov     x0, x3
     bl      kernel_entry
 
 2:

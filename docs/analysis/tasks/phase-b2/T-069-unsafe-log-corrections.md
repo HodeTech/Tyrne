@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** [T-076](T-076-v1-boot-audit-and-irq-comments.md)
@@ -75,3 +76,7 @@ Beyond the acceptance criteria (documentation-only task):
 | 2026-12-12 | Independent code and security reviewers | [Both code rounds](../../reviews/code-reviews/2026-12-12-phase-b2-step10.md) and [both security rounds](../../reviews/security-reviews/2026-12-12-phase-b2-step10.md) complete. Committed corrections verified through `cb2a1f3`. |
 
 Future reclamation must clear every live scheduler reference before slot reuse, including a blocked handle still discoverable in the scheduler's `task_handles` array. This is part of the no-live-reference premise recorded in both amendments.
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

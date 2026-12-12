@@ -1220,6 +1220,48 @@ mod tests {
     }
 
     #[test]
+    fn creation_excludes_competing_commit_and_rejects_invalid_parent() {
+        use crate::sync::{Busy, IrqLock};
+        use tyrne_test_hal::FakeCpu;
+        let (_b, table, as_cap, _mmu, _arena, _pmm) = fixture(16);
+        let lock = IrqLock::new((table, TaskArena::default()));
+        let cpu = FakeCpu::new();
+        let image = loaded_image_with(as_cap);
+        std::thread::scope(|scope| {
+            lock.test_transaction(&cpu, |(table, tasks)| {
+                scope
+                    .spawn(|| {
+                        let peer = FakeCpu::with_core_id(1);
+                        assert_eq!(
+                            lock.try_with(&peer, |(t, a)| {
+                                task_create_from_image(&image, t, a, 2, CapRights::empty())
+                            }),
+                            Err(Busy)
+                        );
+                        assert!(peer.irqs_enabled());
+                    })
+                    .join()
+                    .unwrap();
+                let cap =
+                    task_create_from_image(&image, table, tasks, 1, CapRights::empty()).unwrap();
+                let CapObject::Task(h) = table.lookup(cap).unwrap().object() else {
+                    panic!("wrong type")
+                };
+                assert_eq!(tasks.get(h.slot()).unwrap().id(), 1);
+                let wrong = loaded_image_with(cap);
+                assert_eq!(
+                    task_create_from_image(&wrong, table, tasks, 3, CapRights::empty()),
+                    Err(TaskCreateError::InvalidAddressSpaceCap(CapError::WrongKind))
+                );
+                assert_eq!(tasks.values().count(), 1);
+                assert_eq!(table.lookup(cap).unwrap().object(), CapObject::Task(h));
+                assert!(table.lookup(as_cap).is_ok());
+            })
+            .unwrap();
+        });
+    }
+
+    #[test]
     fn task_create_from_image_rolls_back_task_on_cap_table_exhausted() {
         // When the cap table is full, step-3 insert_root fails AFTER step-2
         // created the task object; the task must be rolled back (no leak).
@@ -2119,13 +2161,15 @@ mod tests {
     // ── Rollback: §Simulation row 6 / 7 failure paths ─────────────────────────
 
     /// `Mmu` decorator that fails the (1 + n)-th `map` call with
-    /// `MmuError::AlreadyMapped`. Delegates everything else to
+    /// `MmuError::AlreadyMapped`. Optionally retain a protected leaf
+    /// during rollback. Delegate all successful operations to
     /// `FakeMmu`. Used to drive mid-loop `cap_map` failures
     /// deterministically.
     struct FailingMapMmu {
         inner: FakeMmu,
         map_count: Mutex<usize>,
         fail_at: usize,
+        protected: Option<VirtAddr>,
     }
 
     impl FailingMapMmu {
@@ -2134,13 +2178,15 @@ mod tests {
                 inner: FakeMmu::new(),
                 map_count: Mutex::new(0),
                 fail_at,
+                protected: None,
             }
         }
     }
 
     /// Reports the selected failure before forwarding a leaf change.
-    // SAFETY: failed map returns before mutation. The inner fake supplies
-    // the successful map, unmap, translation and invalidation semantics.
+    // SAFETY: Both injected errors precede any mutation. The inner fake
+    // supplies successful operations. Directly removing the protected
+    // leaf would defeat the retention test. Audit: UNSAFE-2026-0025.
     unsafe impl Mmu for FailingMapMmu {
         type AddressSpace = <FakeMmu as Mmu>::AddressSpace;
 
@@ -2192,6 +2238,9 @@ mod tests {
             as_: &mut Self::AddressSpace,
             va: VirtAddr,
         ) -> Result<(MapperFlush, PhysFrame), MmuError> {
+            if self.protected == Some(va) {
+                return Err(MmuError::ProtectedTable);
+            }
             self.inner.unmap(as_, va)
         }
 
@@ -2250,6 +2299,50 @@ mod tests {
         let pmm = unsafe { pmm_over_backing(ptr, frames) };
 
         (backing, table, parent_cap_handle, mmu, arena, pmm)
+    }
+
+    #[test]
+    fn failed_rollback_quarantines_still_mapped_leaf_and_withdraws_cap() {
+        let (_b, mut table, parent, mut mmu, mut arena, mut pmm) = fixture_with_failing_mmu(16, 2);
+        let base = VirtAddr(0x0080_0000);
+        mmu.protected = Some(base);
+        let free = pmm.stats().free_frames;
+        let result = load_image(
+            &[0xa5; 3 * PAGE_SIZE],
+            &mut pmm,
+            &mmu,
+            &mut table,
+            &mut arena,
+            parent,
+            CapRights::empty(),
+            base,
+            1,
+        );
+        assert!(matches!(
+            result,
+            Err(LoadError::MapFailed(AddressSpaceError::MmuMapError(
+                MmuError::AlreadyMapped
+            )))
+        ));
+        let failed = crate::mm::AddressSpaceHandle::from_slot(arena.id_at(1).unwrap());
+        assert!(!table.references_object(CapObject::AddressSpace(failed)));
+        assert!(table.lookup(parent).is_ok());
+        let retained = crate::mm::get_address_space(&arena, failed).unwrap();
+        let root = retained.root_frame(&mmu);
+        let (leaf, _) = mmu.translate(retained.inner(), base).unwrap();
+        assert_ne!(root, leaf);
+        assert_eq!(
+            mmu.translate(retained.inner(), VirtAddr(base.0 + PAGE_SIZE)),
+            Err(MmuError::NotMapped)
+        );
+        // The fake consumes no intermediates. Exhaust the remaining pool
+        // to check physical identity as well as the free counter.
+        assert_eq!(pmm.stats().free_frames, free - 2);
+        for _ in 0..free - 2 {
+            let frame = pmm.alloc_frame().unwrap();
+            assert!(frame != root && frame != leaf);
+        }
+        assert!(pmm.alloc_frame().is_none());
     }
 
     #[test]

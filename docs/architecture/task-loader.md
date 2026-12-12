@@ -2,7 +2,7 @@
 
 The task loader turns a trusted embedded raw-flat image into userspace mappings and a `LoadedImage` descriptor. The landed boot path then creates a Task capability, registers its execution context and schedules the first real EL0 `hello`. This chapter explains that composition, its validation and partial rollback, and the limits that must be addressed before general untrusted loading.
 
-> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source ff81d4f5bcef4ec37104597507031d8abfa8c1ef; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 
@@ -23,7 +23,7 @@ The live path has four separate responsibilities:
 | `add_user_task` | [`kernel/src/sched/mod.rs`](../../kernel/src/sched/mod.rs), T-023 | Registers an EL0 context using loaded PC/SP, a per-task EL1 stack and caller-table binding. |
 | BSP scheduling and exception glue | [`bsp-qemu-virt/src/main.rs`](../../bsp-qemu-virt/src/main.rs), T-028 | Activates the task's TTBR0, enters EL0 and handles its SVC/exit path. |
 
-The `Task` object's lack of a register file does not prevent execution: the scheduler owns that context separately. `load_image` alone neither creates a Task object nor schedules it; `task_create_from_image` alone does not initialize execution context. The shared high-half kernel root remains in TTBR1 while the task's low root is installed in TTBR0, per [ADR-0033](../decisions/0033-kernel-high-half-migration.md) and [ADR-0028](../decisions/0028-address-space-data-structure.md). [ADR-0037](../decisions/0037-el0-entry-context.md) governs entry, and [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md) governs USER-checked buffer translation; [ADR-0030](../decisions/0030-syscall-abi.md) / [ADR-0031](../decisions/0031-initial-syscall-set.md) govern syscalls.
+The `Task` object's lack of a register file does not prevent execution: the scheduler owns that context separately. `load_image` alone neither creates a Task object nor schedules it; `task_create_from_image` alone does not initialize execution context. The shared high-half kernel root remains in TTBR1 while the task's low root is installed in TTBR0, per [ADR-0033](../decisions/0033-kernel-high-half-migration.md) and [ADR-0028](../decisions/0028-address-space-data-structure.md). [ADR-0037](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption) governs entry, and [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md) governs USER-checked buffer translation; [ADR-0030](../decisions/0030-syscall-abi.md) / [ADR-0031](../decisions/0031-initial-syscall-set.md) govern syscalls.
 
 ## Design
 
@@ -39,7 +39,7 @@ flowchart TB
     D --> E["Allocate, copy and map image pages"]
     E --> F["Allocate and map stack pages"]
     F --> G["Return LoadedImage"]
-    E -->|failure| R["Remove committed leaves and AS cap"]
+    E -->|failure| R["Attempt leaf removal and drop AS cap"]
     F -->|failure| R
 ```
 
@@ -62,13 +62,19 @@ The overlap check uses `kernel_va_to_phys(VirtAddr(image.as_ptr() as usize))` be
 
 ## Rollback contract
 
-An image/stack allocation or map failure removes committed stack pages first, then image pages, each in reverse installation order. `cap_unmap` returns the leaf frame for `pmm.free_frame`. A just-allocated frame whose map failed is freed by the forward path before rollback. Cleanup errors do not replace the original error.
+An image/stack allocation or map failure attempts to remove committed stack pages first, then image pages, each in reverse installation order. `cap_unmap` returns the leaf frame for `pmm.free_frame`. A just-allocated frame whose map failed is freed by the forward path before rollback. Cleanup errors do not replace the original error.
 
 The new AS capability is dropped using `cap_drop`, not `cap_revoke`: it is a leaf in the derivation tree; dropping is rights-agnostic, whereas revocation requires `REVOKE` and retains the source cap. See [T-019's explicit rollback contract](../analysis/tasks/phase-b/T-019-task-loader.md#rollback-contract-explicit).
 
 ### v1 baseline leaks
 
 Rollback does **not** reclaim the root L0 frame, intermediate L1/L2/L3 frames or the AS arena slot. Dropping the cap is not destruction of the AS. The trusted BSP boot path fails stop on a loader error and does not retry indefinitely. Complete reclamation must precede a general retrying/untrusted loader; a date or milestone alone does not close this debt. Current `task_exit` likewise stops scheduling without full Task/AS/capability reclamation. See [SECURITY.md](../../SECURITY.md) and the [Phase E memory/lifecycle work](../roadmap/phases/phase-e.md).
+
+### Sealed execution and failed cleanup
+
+CPU 0 holds exclusive boot ownership of the table and AS arena. One bounded PMM transaction covers preflight through cleanup. No scheduling or peer wait crosses that borrow. Trusted run images use the same loader for executable pages before release. No later task can request a load.
+
+The [guest checks](../../tools/test-core-bindings.py) distinguish successful leaf rollback from an unmap error after the image page was installed. Both withdraw the new cap and fail before admission. Failed unmap additionally retains the mapped page. A host and Miri fixture exhausts the remaining pool and checks that neither the root nor the mapped leaf is reissued. The separately managed [C5 trees](memory-management.md#shared-translation-completion) have a complete inventory and their own retirement contract.
 
 ## Mapping flags
 
@@ -83,15 +89,15 @@ Raw flat carries no section metadata, so the loader cannot give `.rodata` and `.
 
 [`userland/hello/src/main.rs`](../../userland/hello/src/main.rs) is a freestanding Rust program whose `_start` begins at offset zero, linked at `0x0080_0000` by [`hello.ld`](../../userland/hello/hello.ld). It attempts `console_write` and calls `task_exit(0)`. It ignores the console status. With `debug-console` enabled the BSP seeds its capability. The default feature-disabled build rejects syscall 5 and the task still exits. Its panic handler exits with code 101.
 
-[ADR-0039](../decisions/0039-userland-build-pipeline.md)'s pipeline is `cargo build` for `aarch64-unknown-none` → pinned `rust-objcopy` → ignored `userland/hello/hello.bin` → BSP `include_bytes!`. [`tools/build-userland.sh`](../../tools/build-userland.sh) must run before building the BSP; [`tools/smoke.sh`](../../tools/smoke.sh) does this automatically for the matching profile when no explicit ELF is supplied. Debug and release share the `.bin` output path, so build/run those profiles sequentially.
+[ADR-0039](../decisions/0039-userland-build-pipeline.md)'s pipeline builds for `aarch64-unknown-none`, then converts with pinned `rust-objcopy` and publishes the ignored `userland/hello/hello.<profile>.bin` by atomic rename. The linker appends a read-only profile tag after the program. The BSP checks the bounds and tag before copying validated bytes to its private build output for `include_bytes!`. The offset-zero entry stays fixed. `hello.bin` is the most recent conversion for inspection. Dedicated run configurations embed their own programs. [Build script](../../tools/build-userland.sh) and [smoke script](../../tools/smoke.sh)
 
-**Image history:** the original 8-byte `mov w0, #42; ret` sample exercised loading. The October [T-045 runtime report](../analysis/reports/2026-10-13-t045-architecture-verification.md) records the earlier debug and release digests. After T-038 repaired the register constraint, [T-065](../analysis/tasks/phase-b2/T-065-debug-console-feature-flag.md) verifies the current 117-byte debug and 69-byte release images by their reviewed hashes.
+**Image history.** The original 8-byte `mov w0, #42; ret` sample exercised loading. The October runtime report records the earlier debug and release digests. After T-038 repaired the register constraint, T-065 verified 117-byte debug and 69-byte release images before the profile tag was added. [T-045 runtime report](../analysis/reports/2026-10-13-t045-architecture-verification.md) and [T-065 evidence](../analysis/tasks/phase-b2/T-065-debug-console-feature-flag.md)
 
 ## Userspace VA layout
 
 The BSP image base and the userspace link address are both `0x0080_0000` (8 MiB). This is a page-aligned choice within the 48-bit low range, not a formula derived from the kernel PA base and not evidence of an enforced null-page guard. Image and stack are contiguous: `stack_base = image_base + image_pages * PAGE_SIZE`; `stack_top_va = stack_base + stack_pages * PAGE_SIZE` is one past the mapped stack. The initial SP uses that top so a downward-growing stack enters the mapped range.
 
-For either current image (less than one 4 KiB page) and the BSP's one-page stack, the layout is:
+For the ordinary debug and release hello images (less than one 4 KiB page) and the BSP's one-page stack, the layout is:
 
 | Boundary | VA |
 |----------|----|
@@ -107,7 +113,7 @@ The loader's production byte-copy loop contains one `unsafe` block. Its entry is
 
 ## Test surface
 
-At the source baseline, [`task_loader.rs`](../../kernel/src/obj/task_loader.rs) contains **42 `#[test]` functions**. They cover argument/cap/range/budget/overlap preflight, rights narrowing, loaded metadata, mapping flags and zero tails, intermediate-table arithmetic, mid-loop rollback and five Task-creation cases (successful mint, wrong kind, stale AS, full cap table with Task rollback, full Task arena). This is a source inventory, not a fresh host-test result.
+At the source baseline, [`task_loader.rs`](../../kernel/src/obj/task_loader.rs) contains **44 `#[test]` functions**. They cover argument/cap/range/budget/overlap preflight, rights narrowing, loaded metadata, mapping flags and zero tails, intermediate-table arithmetic, mid-loop rollback and five Task-creation cases (successful mint, wrong kind, stale AS, full cap table with Task rollback, full Task arena). This is a source inventory, not a fresh host-test result.
 
 Mid-loop tests use `FailingMapMmu` and the test-only `Pmm::force_alloc_failure_after` to reach paths that normal single-core budget preflight makes unlikely. Extra block-mapping and intermediate-allocation failure cases pin the page-table boundary. Fresh debug/release QEMU runs in the report exercise the composed boot-to-EL0 path; they do not replace the unit tests or prove resource reclamation.
 
@@ -117,7 +123,7 @@ Mid-loop tests use `FailingMapMmu` and the test-only `Pmm::force_alloc_failure_a
 - The one-past VA end may equal `1 << 48`; an overflowing span is rejected.
 - Image leaf pages are USER/read/execute; stack leaf pages are USER/read/write and non-executable.
 - Source image PA cannot overlap PMM-allocatable frames at the copy site.
-- Partial loader rollback removes committed leaves and the AS cap; root/intermediate/arena reclamation is explicitly outside that contract.
+- Partial rollback withdraws the AS cap. Only successfully removed and invalidated leaves can return to the allocator. Failed removal retains the leaf alongside the root, intermediate tables and arena slot.
 - Task creation and scheduler registration are distinct from loading; cap-table exhaustion during Task creation deallocates the newly created Task slot.
 
 ## Trade-offs

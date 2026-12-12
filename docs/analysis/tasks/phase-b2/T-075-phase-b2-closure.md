@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** B.2 closure
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** every Phase B.2 task except the two optional polish tasks — [T-030](T-030-ci-release-profile-gate.md) to [T-035](T-035-ci-hygiene-tail.md), [T-037](T-037-userland-bare-metal-cfg-gate.md) to [T-055](T-055-adr-append-only-corrections.md), [T-057](T-057-typed-addresses-phys-virt.md) to [T-074](T-074-phase-c-readiness-sweep.md), [T-076](T-076-v1-boot-audit-and-irq-comments.md), and every task numbered T-077 or later opened in `docs/analysis/tasks/phase-b2/` (an open-ended clause for IDs that do not exist yet, which mechanical checks such as T-056's must exempt; for example items pulled forward by T-074, which adds each one to this list when it opens it); [T-036](T-036-ci-arm64-host-check-job.md) and [T-056](T-056-docs-consistency-automation.md) are optional and, if still open, become recorded carry-forwards
 - **Informs:** [T-077](../phase-c/T-077-decide-secondary-start-contract.md) and Phase C (opens when this task is `Done`)
@@ -36,10 +37,12 @@ The [verification packet](../../reports/2026-12-12-phase-b2-verification.md) bin
 
 ### Integration and closure
 
-- [ ] Record the actual publication PR and its hosted gate results. After maintainer merge, attribute this delivery's plan items to that PR and verify first merged-main CI. Reconfirm the ordinary serial trace and fault counts on the verified merged source.
-- [ ] Roadmap pointers are restored: `current.md` names Phase C as the active phase and B.2 as the last closed phase; `phases/README.md`, `phase-b2.md` (status Closed), `phase-c.md` (status banner updated to the verified opening state, retaining the source-bound handoff), `README.md` and `CLAUDE.md` status sentences are updated; ADR-0040 gets an append-only closing revision note; unfinished polish tasks are listed as carry-forwards.
-- [ ] Every task in `docs/analysis/tasks/phase-b2/` — including any opened after 2026-10-11 — is `Done` or recorded as a carry-forward; comparing `ls docs/analysis/tasks/phase-b2/T-*.md` with the index and with this task's Dependencies shows no open task outside that set.
-- [ ] Retain the confirmed merge evidence and record explicit completion authorization before marking the phase `Done`.
+The [merged-source report](../../reports/2026-12-12-pr50-merged-source.md) records the actual PR 50 merge, independent approval audit, raw trace and verified hosted results.
+
+- [x] Record the actual publication PR and its hosted gate results. After maintainer merge, attribute this delivery's plan items to that PR and verify first merged-main CI. Reconfirm the ordinary serial trace and fault counts on the verified merged source.
+- [x] Roadmap pointers are restored: `current.md` names Phase C as the active phase and B.2 as the last closed phase; `phases/README.md`, `phase-b2.md` (status Closed), `phase-c.md` (status banner updated to the verified opening state, retaining the source-bound handoff), `README.md` and `CLAUDE.md` status sentences are updated; ADR-0040 gets an append-only closing revision note; unfinished polish tasks are listed as carry-forwards.
+- [x] Every task in `docs/analysis/tasks/phase-b2/` — including any opened after 2026-10-11 — is `Done` or recorded as a carry-forward; comparing `ls docs/analysis/tasks/phase-b2/T-*.md` with the index and with this task's Dependencies shows no open task outside that set.
+- [x] Retain the confirmed merge evidence and record explicit completion authorization before marking the phase `Done`.
 
 ## Out of scope
 
@@ -54,7 +57,7 @@ Under ADR-0045, prepare the integrated candidate once every dependency has reach
 
 - [x] Pre-merge criteria checked and the 141 report rows match the track totals.
 - [x] T-075 is `In Review` and [`current.md`](../../../roadmap/current.md) identifies the reviewed candidate.
-- [ ] Complete the integration criteria and record the maintainer's authorization of `Done`. The eventual merge follows [`commit-style.md`](../../../standards/commit-style.md).
+- [x] Complete the integration criteria and record the maintainer's authorization of `Done`. Record the historical exception to the [linear merge rule](../../../standards/commit-style.md#merging-strategy). The expected squash did not occur.
 
 ## Design notes
 
@@ -83,3 +86,7 @@ Use `400dec0`, immediately before the B.2 kickoff, and the final reviewed execut
 ### Phase C handoff clarification — 2026-12-12
 
 The maintainer-requested preflight creates [nine Draft planning contracts](../phase-c/README.md), not a C implementation opening. After this task's actual merge, first-main evidence and explicit completion authorization, T-077 refreshes the one-core baseline on that verified source and obtains the C1 design decision. Ordinary dependency completion then applies to C; ADR-0045's B.2-only exception is not inherited. Preserve any authorized T-067 exposure-bound disposition and its remaining real-EL0 verification obligation in the handoff. This clarification changes no checked criterion, evidence result or B.2 task status.
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. The actual two-parent merge has no squash trailers. Preserve that one-time departure from the intended merge form and the constituent review commits.

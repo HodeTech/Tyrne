@@ -6,7 +6,7 @@
 //! management and the kernel side of the syscall boundary. Its hardware
 //! operations go through [`tyrne_hal`]. The BSP handles asynchronous
 //! interrupts and trap entry. The cooperative kernel can mask interrupts
-//! through the HAL, as the scheduler does with [`tyrne_hal::IrqGuard`].
+//! through the HAL, as scoped critical sections do with [`tyrne_hal::IrqGuard`].
 //! See [ADR-0006][adr-0006] and [architectural principle P6][p6].
 //!
 //! Host-side unit tests wire in [`tyrne_test_hal`] as a `[dev-dependency]`.
@@ -62,4 +62,5 @@ pub mod ipc;
 pub mod mm;
 pub mod obj;
 pub mod sched;
+pub mod sync;
 pub mod syscall;

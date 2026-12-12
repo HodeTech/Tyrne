@@ -24,6 +24,20 @@ The ADR-0040 approval follow-up in this index is explicitly an independent appro
 
 | Date | Scope | File |
 |------|-------|------|
+| 2026-12-12 | Phase C integration, both independent rounds | [2026-12-12-phase-c-integration.md](2026-12-12-phase-c-integration.md) |
+| 2026-12-12 | Phase C memory, both independent rounds | [2026-12-12-phase-c-memory.md](2026-12-12-phase-c-memory.md) |
+| 2026-12-12 | Phase C memory design, both independent rounds | [2026-12-12-phase-c-memory-design.md](2026-12-12-phase-c-memory-design.md) |
+| 2026-12-12 | Phase C remote, both independent rounds | [2026-12-12-phase-c-remote.md](2026-12-12-phase-c-remote.md) |
+| 2026-12-12 | Phase C wake design, both independent rounds | [2026-12-12-phase-c-wake-design.md](2026-12-12-phase-c-wake-design.md) |
+| 2026-12-12 | Phase C preempt, both independent rounds | [2026-12-12-phase-c-preempt.md](2026-12-12-phase-c-preempt.md) |
+| 2026-12-12 | Phase C irq, both independent rounds | [2026-12-12-phase-c-irq.md](2026-12-12-phase-c-irq.md) |
+| 2026-12-12 | Phase C scheduler design, both independent rounds | [2026-12-12-phase-c-scheduler-design.md](2026-12-12-phase-c-scheduler-design.md) |
+| 2026-12-12 | Phase C local, both independent rounds | [2026-12-12-phase-c-local.md](2026-12-12-phase-c-local.md) |
+| 2026-12-12 | Phase C local design, both independent rounds | [2026-12-12-phase-c-local-design.md](2026-12-12-phase-c-local-design.md) |
+| 2026-12-12 | Phase C startup, both independent rounds | [2026-12-12-phase-c-startup.md](2026-12-12-phase-c-startup.md) |
+| 2026-12-12 | Phase C ownership, both independent rounds | [2026-12-12-phase-c-ownership.md](2026-12-12-phase-c-ownership.md) |
+| 2026-12-12 | Phase C start design, both independent rounds | [2026-12-12-phase-c-start-design.md](2026-12-12-phase-c-start-design.md) |
+| 2026-12-12 | Phase C preparation and live milestone checker, both rounds | [2026-12-12-phase-c-preparation.md](2026-12-12-phase-c-preparation.md) |
 | 2026-10-16 | PR49 footprint prevention; both fresh complementary rounds; one Low and one Medium fixed/verified, zero unresolved; final publication/hosted/clone gates separate | [2026-10-16-pr49-evidence-prevention.md](2026-10-16-pr49-evidence-prevention.md) |
 | 2026-10-16 | PR49 immutable archive/local history/citations; both fresh complementary rounds; one Low fixed/verified, zero unresolved; prevention/remote/hosted gates pending | [2026-10-16-pr49-evidence-migration.md](2026-10-16-pr49-evidence-migration.md) |
 | 2026-10-16 | PR49 governance/recovery; both fresh complementary rounds; one Medium fixed/verified, zero unresolved findings; migration/hosted gates pending | [2026-10-16-pr49-evidence-governance.md](2026-10-16-pr49-evidence-governance.md) |

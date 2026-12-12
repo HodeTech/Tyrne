@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-058](T-058-capability-table-on-arena.md)
 - **Informs:** none
@@ -76,3 +77,7 @@ Beyond the acceptance criteria:
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step6.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step6.md) | Both rounds approved through `19028f8`. The five sites preserve kind and rights precedence and IPC liveness. Debug optimized call shapes and existing host assertions were checked. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

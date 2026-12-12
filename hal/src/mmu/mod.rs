@@ -345,6 +345,12 @@ crate::u32_flag_operations!(MappingFlags);
 #[non_exhaustive]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum MmuError {
+    /// The requested access falls outside the driver's table or backing authority.
+    ///
+    /// Examples include edits to a frozen tree, walking an isolated root
+    /// without a current lease, aliasing reserved tables and changing a
+    /// shared leaf or path outside the permitted inventory.
+    ProtectedTable,
     /// The target virtual address is already mapped in this address space.
     AlreadyMapped,
     /// The target virtual address is not mapped in this address space.
@@ -399,10 +405,10 @@ pub unsafe trait FrameProvider {
     fn alloc_frame(&mut self) -> Option<PhysFrame>;
 }
 
-/// Pending local TLB invalidation returned by [`Mmu::map`] and [`Mmu::unmap`].
+/// Pending TLB invalidation with at least local scope returned by [`Mmu::map`] and [`Mmu::unmap`].
 ///
 /// The token carries the changed VA and the root frame of the live target
-/// address space, or requires full local invalidation. Use [`Self::flush`]
+/// address space, or requires full invalidation by the issuing driver. Use [`Self::flush`]
 /// with the minting MMU and that target before releasing or reusing its
 /// root. Root equality identifies a live
 /// translation context within one MMU instance. The check relies on the caller
@@ -410,7 +416,9 @@ pub unsafe trait FrameProvider {
 ///
 /// The kernel uses ASID 0 for all roots in v1. The root check guards the
 /// software association, and the hardware invalidation operates on the
-/// current core in the shared ASID. See [ADR-0009][adr-0009].
+/// current core in the shared ASID at minimum. A shared mapping requires
+/// the minting driver to cover every potential user, including for a
+/// full sweep after ignored tokens. See [ADR-0009][adr-0009].
 ///
 /// `#[must_use]` catches accidental unused results. Explicit deferral via
 /// [`Self::ignore`] requires a subsequent full invalidation.
@@ -437,7 +445,7 @@ impl MapperFlush {
         }
     }
 
-    /// Mint a token that must be discharged by a full local invalidation.
+    /// Mint a token that must be discharged by a full invalidation with the minting driver.
     pub const fn requiring_full_invalidation(va: VirtAddr) -> Self {
         Self {
             va,
@@ -451,7 +459,7 @@ impl MapperFlush {
         self.va
     }
 
-    /// Invalidate the recorded VA on the current core if the target matches.
+    /// Invalidate the recorded VA in the issuing driver’s scope if the target matches.
     ///
     /// # Errors
     ///
@@ -482,11 +490,11 @@ impl MapperFlush {
 
 /// Memory management unit operations.
 ///
-/// See [`docs/architecture/hal.md`] and [ADR-0009] for the v1 scope. In
-/// particular: single page size (4 KiB), single-core TLB invalidation,
-/// basic map / unmap / activate. Huge pages, per-page flag updates,
-/// multi-core shootdown, translation-walk queries, and richer memory
-/// typing are all future work.
+/// See [`docs/architecture/hal.md`] and [ADR-0009] for the 4 KiB
+/// mapping and local completion contract. A driver may strengthen
+/// completion for a bounded shared domain, as in ADR-0054.
+/// Implementations specify validation order where more than one error
+/// can apply. Protected operations fail before any unauthorized walk.
 ///
 /// `Mmu` uses an associated `AddressSpace` type because BSPs have genuinely
 /// different in-memory representations (`VMSAv8` vs. future `Sv39`). Kernel
@@ -508,8 +516,19 @@ impl MapperFlush {
 /// and a failed map leaves the old leaf and caller's ownership intact.
 /// Unmap success removes the matching leaf and returns its actual frame.
 /// Each returned token identifies the changed VA and the live target root,
-/// or requires a full local invalidation. Invalidation must complete for the
-/// documented local scope before return.
+/// or requires a full invalidation. Invalidation must complete for the
+/// documented scope before return. A domain which permits shared
+/// live edits must additionally exclude conflicting software accesses
+/// through the last dereference, drain translations on all participants
+/// and synchronize completion before reopening or reclaiming storage.
+/// Root identity and a local flush alone cannot establish this.
+///
+/// `Send + Sync` permits sharing the driver. It does not grant edit
+/// authority. Copies of a root identity can refer to the same storage.
+/// Serialize changes to each tree, including through every such alias.
+/// Exclude software readers during edits and retain the tree across
+/// activation and the full walk. An implementation must enforce these
+/// requirements internally or through its construction invariants.
 ///
 /// Numeric frame values describe mappings. Callers that dereference a frame
 /// separately prove the backing and access are valid. Host fakes may model
@@ -533,7 +552,9 @@ pub unsafe trait Mmu: Send + Sync {
     ///
     /// `root` must be a [`PAGE_SIZE`]-sized physical frame that is
     /// exclusively owned by the caller for the lifetime of the resulting
-    /// address space, and zero-initialized. For a software implementation
+    /// address space, and zero-initialized. Retirement must end all access,
+    /// including activation, walks and stale copies, before backing reuse.
+    /// For a software implementation
     /// that explicitly supports opaque roots and never accesses them as
     /// memory, the caller may use a distinct synthetic root identity.
     unsafe fn create_address_space(&self, root: PhysFrame) -> Self::AddressSpace;
@@ -591,6 +612,9 @@ pub unsafe trait Mmu: Send + Sync {
     ///
     /// # Errors
     ///
+    /// - [`MmuError::ProtectedTable`] if the driver cannot edit the tree, the
+    ///   request aliases a reserved table or the edit would extend a fixed
+    ///   table inventory.
     /// - [`MmuError::AlreadyMapped`] if `va` already has a mapping. Note
     ///   that a `va` falling inside an existing large block (e.g. a 2 MiB
     ///   block at L1/L2 from the bootstrap mapping) also returns
@@ -600,19 +624,17 @@ pub unsafe trait Mmu: Send + Sync {
     ///   block case as `BlockMapped`; the asymmetry is deliberate.)
     /// - [`MmuError::MisalignedAddress`] if `va` is not
     ///   [`PAGE_SIZE`]-aligned.
-    /// - [`MmuError::AddressOutOfRange`] if `va` or `pa` exceeds the
-    ///   address width configured by the implementation.
+    /// - [`MmuError::AddressOutOfRange`] if `va` or `pa` exceeds a limit
+    ///   configured by the implementation for the requested mapping.
     /// - [`MmuError::OutOfFrames`] if an intermediate table needed a frame
     ///   and `frames` returned `None`. Per (3) above, intermediate
     ///   frames already pulled from `frames` may have been installed
     ///   into `as_` and are not returned to the caller; `pa` itself
     ///   (the leaf frame) is unchanged per (2).
     /// - [`MmuError::InvalidFlags`] if `flags` requests an unrepresentable
-    ///   combination. In v1 the only such case is any mapping with **both
-    ///   [`MappingFlags::DEVICE`] and [`MappingFlags::EXECUTE`]** set,
-    ///   because MMIO is never executable (ADR-0027 §Decision outcome (b);
-    ///   `flags_to_descriptor_bits` forces `PXN = UXN = 1` for DEVICE).
-    ///   Both shipped implementors reject exactly this combination.
+    ///   combination. Both shipped implementations reject [`MappingFlags::DEVICE`]
+    ///   with either [`MappingFlags::EXECUTE`] or [`MappingFlags::USER`].
+    ///   MMIO is privileged and never executable (ADR-0027).
     fn map(
         &self,
         as_: &mut Self::AddressSpace,
@@ -631,6 +653,8 @@ pub unsafe trait Mmu: Send + Sync {
     ///
     /// # Errors
     ///
+    /// - [`MmuError::ProtectedTable`] if the driver cannot edit the tree or
+    ///   the current backing differs from the permitted frame.
     /// - [`MmuError::NotMapped`] if `va` has no mapping.
     /// - [`MmuError::MisalignedAddress`] if `va` is not
     ///   [`PAGE_SIZE`]-aligned.
@@ -666,6 +690,8 @@ pub unsafe trait Mmu: Send + Sync {
     ///
     /// # Errors
     ///
+    /// - [`MmuError::ProtectedTable`] if an isolated tree requires read
+    ///   authority that the driver does not hold.
     /// - [`MmuError::NotMapped`] if no valid leaf descriptor covers `va`.
     /// - [`MmuError::AddressOutOfRange`] if `va` exceeds the
     ///   virtual address range of the implementation.
@@ -683,10 +709,10 @@ pub unsafe trait Mmu: Send + Sync {
         va: VirtAddr,
     ) -> Result<(PhysFrame, MappingFlags), MmuError>;
 
-    /// Invalidate any TLB entry covering `va` on the current core.
+    /// Invalidate any TLB entry covering `va` on at least the current core.
     fn invalidate_tlb_address(&self, va: VirtAddr);
 
-    /// Invalidate every TLB entry on the current core.
+    /// Invalidate every TLB entry in scope, including the current core.
     fn invalidate_tlb_all(&self);
 }
 

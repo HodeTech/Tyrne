@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2 readiness (exit-gating: [T-075](T-075-phase-b2-closure.md) depends on it; consumes Polish items)
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-033](T-033-qemu-tooling-smp-and-timeout.md), [T-034](T-034-ci-qemu-smoke-job.md), [T-047](T-047-roadmap-state-and-phase-index-sync.md), [T-054](T-054-adr-ledger-renumbering-cascade.md)
 - **Informs:** [T-075](T-075-phase-b2-closure.md), [T-077](../phase-c/T-077-decide-secondary-start-contract.md)
@@ -104,3 +105,7 @@ tyrne: all tasks complete
 The maintainer requested a detailed preflight while B.2 closure remains in review. The [review](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) records thirteen planning findings and their dispositions. The [Phase C index](../phase-c/README.md) now scopes nine Draft contracts, T-077–T-085, covering the existing C1–C5 milestones. Every one of the 59 current readiness rows retains its origin and gains a concrete owner; the 46 original review anchors and 29 polish suggestions remain historical source material with dated current-action overrides. Neither those Drafts nor this follow-up opens a milestone or changes T-074's status.
 
 T-077 owns the exact merged-source baseline refresh after T-075's verified, authorized closure. The original measurements above remain attributed to `eea7369`; no runtime result is rerun or replaced by this documentation review. The first C design must inherit T-067's actual authorized B.2 evidence disposition, rather than treating host tests or a synthetic parser control as combined real-EL0 rejection evidence.
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

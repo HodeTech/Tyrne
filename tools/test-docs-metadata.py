@@ -559,6 +559,60 @@ class MetadataTests(unittest.TestCase):
         self.write("docs/audits/unsafe-log.md", "# Unsafe log\n\n" + "\n".join(
             "### " + key + " — Fixture\n\n- **Status:** " + state + ".\n" for key, state in entries.items()))
 
+    def test_unsafe_private_guest_proof_is_audited(self):
+        self.audit_fixture()
+        self.write("tools/private-proof.rs", "// Audit: UNSAFE-2026-0999\n")
+        self.rejects("unsafe", "unsafe-ref", "tools/private-proof.rs")
+
+    def test_unsafe_entry_contract_is_checked_at_each_declaration(self):
+        entries = {f"UNSAFE-2026-{suffix}": "Active" for suffix in ("0029", "0036", "0041", "0042", "0044")}
+        self.audit_fixture("".join(f"// Audit: {tag}\n" for tag in entries), entries)
+        self.write("Cargo.toml", '[workspace]\nmembers = ["kernel", "bsp-qemu-virt"]\n')
+        self.write("bsp-qemu-virt/Cargo.toml", '[package]\nname = "fixture-bsp"\n')
+        sites = (
+            ("tools/el0-boundary-proof.rs", "tyrne_private_el1_svc", "0029"),
+            ("bsp-qemu-virt/src/run.rs", "tyrne_timer_entry", "0042"),
+            ("bsp-qemu-virt/src/run.rs", "publish", "0041"),
+            ("bsp-qemu-virt/src/run.rs", "tyrne_run_enter", "0042"),
+            ("bsp-qemu-virt/src/run.rs", "setup", "0041"),
+            ("bsp-qemu-virt/src/run.rs", "tyrne_run_ready", "0042"),
+            ("bsp-qemu-virt/src/preempt.rs", "tyrne_svc_entry", "0044"),
+            ("bsp-qemu-virt/src/preempt.rs", "tyrne_idle_check", "0044"),
+            ("bsp-qemu-virt/src/qualification.rs", "tyrne_irq_report", "0042"),
+            ("bsp-qemu-virt/src/qualification.rs", "tyrne_irq_finish", "0042"),
+            ("bsp-qemu-virt/src/startup.rs", "tyrne_peer_main", "0036"),
+        )
+        fixtures = {}
+        for path, name, suffix in sites:
+            call = (f"fn exercise() {{\n    // SAFETY: fixture caller invariant.\n"
+                    f"    // Audit: UNSAFE-2026-{suffix}.\n    unsafe {{ {name}() }}\n}}\n"
+                    if suffix == "0029" else "")
+            declaration = (f"/// # Safety\n/// Fixture caller contract.\n"
+                           f"// SAFETY: the fixture establishes the invariant.\n"
+                           f"// Audit: UNSAFE-2026-{suffix}.\n"
+                           f"#[unsafe(no_mangle)]\nunsafe extern \"C\" fn {name}() {{}}\n")
+            fixtures.setdefault(path, {})[name] = (call, declaration)
+        for path, symbols in fixtures.items():
+            self.write(path, "".join(a + b for a, b in symbols.values()))
+        self.clean("unsafe")
+        for path, name, _ in sites:
+            call, declaration = fixtures[path][name]
+            others = "".join(a + b for key, (a, b) in fixtures[path].items() if key != name)
+            for missing in ("/// # Safety", "// SAFETY:", "// Audit:"):
+                with self.subTest(path=path, entry=name, missing=missing):
+                    bad = "".join(line for line in declaration.splitlines(keepends=True)
+                                  if not line.startswith(missing))
+                    self.write(path, others + call + bad)
+                    self.rejects("unsafe", "unsafe-contract", path)
+            if call:
+                for missing in ("// SAFETY:", "// Audit:"):
+                    with self.subTest(path=path, call=missing):
+                        bad = "".join(line for line in call.splitlines(keepends=True)
+                                      if not line.lstrip().startswith(missing))
+                        self.write(path, others + bad + declaration)
+                        self.rejects("unsafe", "unsafe-contract", path)
+            self.write(path, others + call + declaration)
+
     def test_unsafe_active_reference_and_original_physical_line(self):
         self.audit_fixture("// Audit: UNSAFE-2026-0001\r\n\r\n// Historical UNSAFE-2026-0099\r")
         report = self.rejects("unsafe", "unsafe-ref", "kernel/src/lib.rs")
@@ -864,7 +918,7 @@ class MetadataTests(unittest.TestCase):
         self.write("kernel/src/extra.rs", "// Audit: UNSAFE-2026-0001\n")
         result = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("check-docs.py")),
                                  "--root", str(self.root), "--checks", "unsafe", "--json"],
-                                capture_output=True, timeout=10)
+                                capture_output=True, timeout=60)
         self.assertEqual(0, result.returncode, result.stderr.decode())
 
     def live(self, active=True):
@@ -885,6 +939,34 @@ class MetadataTests(unittest.TestCase):
     def test_live_selected_membership_active_pointer_and_phase_census(self):
         self.live()
         self.clean("live")
+
+    def test_live_milestone_selection_is_exact_and_phase_bound(self):
+        source = self.live()
+        current = source.read_text().replace("X-1", "X1")
+        source.write_text(current, encoding="utf-8")
+        for task in (self.root / "docs/analysis/tasks/phase-x").glob("T-*.md"):
+            task.write_text(task.read_text().replace("Track X-1", "X1"), encoding="utf-8")
+        self.clean("live")
+        for selection in ("X", "Y1", "X-1", "X11", "X1oops", "X1.2", "X1.X2", "X1;X2", "X1,X2",
+                          "X1, X2", "X1; X2", "X1 / X2", "X1 - X2"):
+            with self.subTest(selection=selection):
+                source.write_text(current.replace("X1,", selection + ","), encoding="utf-8")
+                self.rejects("live", "live-state")
+        source.write_text(current, encoding="utf-8")
+        task = self.root / "docs/analysis/tasks/phase-x/T-081-work.md"
+        original = task.read_text()
+        for suffix in (";X2", "(X2", "0", ".2", " X2", " / X2"):
+            with self.subTest(suffix=suffix):
+                task.write_text(original.replace("** X1\n", "** X1" + suffix + "\n"), encoding="utf-8")
+                self.rejects("live", "live-state")
+        task.write_text(original.replace("** X1\n", "** X1 (fixture)\n"), encoding="utf-8")
+        self.clean("live")
+
+    def test_live_unknown_selection_cannot_pass_with_an_empty_table(self):
+        source = self.live(active=False)
+        source.write_text(source.read_text().replace("X-1", "X-2").split("| Task |")[0]
+                          + "| Task | Status |\n|---|---|\n<!-- current-state:end -->\n", encoding="utf-8")
+        self.rejects("live", "live-state")
 
     def test_live_no_active_pointer_is_valid_only_without_selected_progress(self):
         source = self.live(active=False)
@@ -1064,7 +1146,7 @@ class MetadataTests(unittest.TestCase):
                    'assert len(c.report.findings) == 384000; '
                    'assert all(x.code == "unsafe-scope" for x in c.report.findings)')
         result = subprocess.run([sys.executable, "-B", "-c", command, str(self.root)],
-                                cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=10)
+                                cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=45)
         self.assertEqual(0, result.returncode, result.stderr.decode())
 
     def cli(self, *args):

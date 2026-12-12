@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** none
@@ -72,3 +73,7 @@ Beyond the acceptance criteria:
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Delegated design decision | ADR-0047 accepts the unsafe trait with a safe method, unsafe PMM construction and reclamation, and release-mode stack rejection before context or queue changes. |
 | 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step7.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step7.md) | Both rounds approve through `89fdd4b`, with audit recording through `1f026c0`. ADR-0047 enforces provider and MMU obligations, real backing and safe reclaim. Stack rejection and capacity checks precede initialization. QEMU normal smoke covers the supported boot path, and host fixtures cover simulated rollback. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

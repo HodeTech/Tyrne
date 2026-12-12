@@ -24,7 +24,7 @@ rustflags = [
 # the serial multiplexed onto the terminal. See docs/guides/run-under-qemu.md.
 # This static runner stays at one core. The guide documents --smp / QEMU_SMP
 # for the shell helpers and CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUNNER for Cargo.
-runner = "qemu-system-aarch64 -M virt -cpu cortex-a72 -m 128M -smp 1 -nographic -serial mon:stdio -kernel"
+runner = "qemu-system-aarch64 -accel tcg -M virt,gic-version=2,virtualization=off,secure=off -no-reboot -cpu cortex-a72 -m 128M -smp 1 -nographic -serial mon:stdio -kernel"
 
 # Convenience aliases.
 [alias]

@@ -11,18 +11,18 @@
 //!   `stp` sequence byte-for-byte. Compile-time checks pin size, alignment and offsets.
 //! - [`syscall_entry`] — reads the syscall number + arguments from the saved
 //!   frame, builds a [`SyscallContext`] from the BSP statics, calls
-//!   [`tyrne_kernel::syscall::dispatch`], and applies the returned
+//!   [`tyrne_kernel::syscall::dispatch()`], and applies the returned
 //!   [`SyscallEffect`] by writing the status + payload back into the frame.
 //!
 //! ## The `0x200` / `0x400` split
 //!
-//! The shared trampoline handles current-EL sync entries at
-//! `VBAR_EL1 + 0x200` and lower-EL `AArch64` sync entries at `+0x400`.
-//! The ordinary userspace task takes the lower-EL path into this dispatcher.
+//! Only lower-EL `AArch64` sync at `+0x400` can dispatch SVC #0.
+//! Current-EL sync at `+0x200` is terminal under ADR-0055.
 //!
 //! The scheduler supplies the running task's capability table, access window
-//! and resolved live address space. If any part is missing, dispatch uses
-//! the empty [fallback table][crate::FAILCLOSED_TABLE] and empty window.
+//! and resolved live address space. An invalid execution
+//! identity or root stops before dispatch. Only a verified task lacking
+//! authority uses the empty [fallback table][crate::FAILCLOSED_TABLE].
 //! The task-control operations return `NoCurrentTask` in that case.
 //!
 //! Audit: UNSAFE-2026-0029 (the trap-frame asm + this entry's frame
@@ -41,10 +41,9 @@ use tyrne_kernel::syscall::{
 /// `#[repr(C)]` is **mandatory**: the field order and byte offsets must match
 /// the asm `stp` sequence in `vectors.s` exactly. The frame is 272 bytes total
 /// (`x0`–`x29` as 15 pairs, then `x30`/`SP_EL0`, then `ELR_EL1`/`SPSR_EL1`),
-/// 16-byte SP-aligned. Unlike the IRQ [`TrapFrame`][crate::exceptions::TrapFrame]
-/// (which saves only the AAPCS64 caller-saved set), the syscall frame saves the
-/// **full** general-purpose register file plus `SP_EL0`. The trampoline
-/// preserves FP/SIMD in a separate assembly-owned spill under ADR-0048.
+/// 16-byte SP-aligned. The cooperative trampoline preserves FP/SIMD in
+/// a separate 528-byte spill (ADR-0048). The independent asynchronous
+/// run vectors use a complete 832-byte frame (ADR-0052).
 ///
 /// Fields are private: the only reader/writer is [`syscall_entry`] in this
 /// module, and keeping the raw register snapshot un-`pub` avoids exposing
@@ -99,10 +98,113 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 // (T-026) the user-access window is **per task**, sourced from the scheduler's
 // current task (`current_user_window()`), not a fixed extent — see `syscall_entry`.
 
+// A private, payload-free postmortem word. Only the cooperative primary
+// can store here and the rejecting path never returns to dispatch.
+// SAFETY: The unique TYRNE_SVC_REJECTION export names stable atomic storage.
+// Assembly or the stopped guest observer needs its exact unmangled
+// address, unavailable through a Rust API. Audit: UNSAFE-2026-0029.
+#[unsafe(no_mangle)]
+static TYRNE_SVC_REJECTION: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[repr(u32)]
+enum Rejection {
+    Execution = 1,
+    Registration,
+    Root,
+    Table,
+    Resumption,
+}
+
+fn reject(reason: Rejection) -> ! {
+    TYRNE_SVC_REJECTION.store(reason as u32, core::sync::atomic::Ordering::Release);
+    crate::startup::reject()
+}
+
+type Execution = (
+    tyrne_kernel::obj::TaskHandle,
+    tyrne_kernel::mm::AddressSpaceHandle,
+    usize,
+);
+
+/// Complete all kernel borrows before applying a scheduling directive.
+fn dispatch_current(
+    args: SyscallArgs,
+    here: &crate::primary::Access,
+) -> (SyscallEffect, Execution) {
+    #[cfg(feature = "perf-bench")]
+    let bench_is_bound;
+
+    // Keep all registration and backing owners pinned through dispatch.
+    // Recorded table addresses are identities only (ADR-0051). Never
+    // dereference one. All guards end before any context handoff.
+    let expected;
+    let effect = {
+        let sched = crate::SCHED.borrow(here);
+        let tasks = crate::TASK_ARENA.borrow(here);
+        let arena = crate::AS_ARENA.borrow(here);
+        let Some((task, handle)) = sched.execution(&tasks) else {
+            reject(Rejection::Execution)
+        };
+        let Some(space) = tyrne_kernel::mm::get_address_space(&arena, handle) else {
+            reject(Rejection::Registration)
+        };
+        let space = space.inner();
+        let root = space.root().as_usize();
+        if handle == tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE
+            || !crate::mmu::installed(root)
+        {
+            reject(Rejection::Root);
+        }
+        expected = (task, handle, root);
+        let selected = select_task_bindings(
+            sched.current_user_table(),
+            sched.current_user_window(),
+            Some(space),
+        );
+        #[cfg(feature = "perf-bench")]
+        {
+            bench_is_bound = selected.is_some();
+        }
+        let mut fallback;
+        let mut table;
+        let caller = if let Some((identity, window, space)) = selected {
+            table = crate::USER_TASK_TABLE
+                .claim(here, identity)
+                .unwrap_or_else(|| reject(Rejection::Table));
+            // SAFETY: The live Task and root match the registration. Its
+            // private loaded leaves are disjoint from kernel storage and
+            // retained under the global edit seal. The checked table and
+            // arena borrows last through dispatch. Safe Rust cannot prove
+            // ownership of a user VA. Audit: UNSAFE-2026-0030.
+            unsafe { SyscallCaller::bound(&mut table, window, space) }
+        } else {
+            fallback = crate::FAILCLOSED_TABLE.borrow_mut(here);
+            SyscallCaller::fail_closed(&mut fallback, crate::BOOTSTRAP_AS.get(here))
+        };
+        let mut ctx = SyscallContext {
+            ep_arena: &mut crate::EP_ARENA.borrow_mut(here),
+            queues: &mut crate::IPC_QUEUES.borrow_mut(here),
+            caller,
+            console: crate::CONSOLE.get(here),
+            mmu: crate::MMU.get(here),
+        };
+        dispatch(&mut ctx, args)
+    };
+
+    // T-029 Phase 2 (perf-bench measurement build only): time consecutive EL0
+    // syscall round-trips kernel-side and, after N, force `Terminate` to end the
+    // bench EL0 task (handing off to the ctx/IPC benches). Feature-gated, so
+    // production `syscall_entry` is byte-identical. See `perf_bench`.
+    #[cfg(feature = "perf-bench")]
+    let effect = crate::perf_bench::el0_roundtrip_tick(effect, bench_is_bound, here);
+
+    (effect, expected)
+}
+
 /// Rust entry for the `SVC` sync trampoline (`vectors.s`).
 ///
 /// Reads the syscall number (`x8`) and arguments (`x0`–`x5`) from the saved
-/// `frame`, dispatches through [`tyrne_kernel::syscall::dispatch`], and applies
+/// `frame`, dispatches through [`tyrne_kernel::syscall::dispatch()`], and applies
 /// the resulting [`SyscallEffect`] by writing the status (`x0`) and payload
 /// (`x1`–`x7`) back into the frame. Returns to the trampoline, which restores
 /// the (now result-bearing) frame and `ERET`s.
@@ -116,11 +218,11 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 /// **Why `unsafe` is required.** The function reads and writes the saved
 /// register frame through a raw `*mut SyscallTrapFrame` (the asm calling
 /// convention passes a pointer, not a `&mut`), and it materialises momentary
-/// references to the write-once BSP statics via `assume_init_{mut,ref}`.
+/// references to the write-once BSP statics through checked accessors.
 /// **Invariants upheld.** (1) The statics it reaches (`SCHED` / `EP_ARENA` /
 /// `IPC_QUEUES` / `CONSOLE` / `MMU` / `AS_ARENA` / `FAILCLOSED_TABLE` /
 /// `BOOTSTRAP_AS`) are initialized before any task dispatch in both ordinary
-/// and benchmark boot. (2) v1 is single-core and the
+/// and benchmark boot. (2) only CPU 0 can dispatch and the
 /// `SVC` handler runs with interrupts masked (exception entry masks `DAIF`), so
 /// no peer aliases them mid-call; (3) the momentary `&mut`s are scoped to the
 /// single `dispatch` call and do not cross a context switch — the data-plane
@@ -128,24 +230,34 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 /// any switch, honouring the [ADR-0021] discipline; (4) the frame writes touch
 /// only `x0`–`x7`, leaving the trampoline's restore of `x8`–`x30` + `SP_EL0` +
 /// `ELR_EL1` + `SPSR_EL1` intact; (5) **gate #3 (M4):** with a current EL0 task,
-/// `caller_table` is `&mut *current_user_table()` — a momentary `&mut` to the
-/// task's own capability table (a BSP static recorded by `add_user_task` via the
-/// [ADR-0021] raw-pointer bridge), lexically contained to this one `dispatch`
-/// call and never crossing a switch; with no current task, missing task window,
-/// capability table, or stale / absent task address-space handle, it is the empty `FAILCLOSED_TABLE`
-/// (every lookup → `InvalidHandle`) and `task_as` the never-dereferenced
-/// bootstrap-AS placeholder behind an empty window, so an incomplete running-task
-/// context names no capability and copies no byte (UNSAFE-2026-0014 Amendment).
+/// the identity must match the owner of a checked table borrow. The
+/// empty fallback is confined to a verified root without authority.
+/// Retired, unresolved or mismatched contexts stop before dispatch or
+/// return. All registration and table guards drop before a switch.
 /// **Rejected alternatives.** Passing a `&mut
 /// SyscallTrapFrame` from the asm is impossible (asm has no Rust references);
 /// holding the BSP statics behind a lock would deadlock the interrupts-masked
-/// handler with no soundness gain under single-core cooperative semantics.
+/// handler with no soundness gain under primary-only cooperative scheduling.
 ///
 /// Audit: UNSAFE-2026-0029 (trap-frame asm + frame access) + UNSAFE-2026-0010
-/// (`StaticCell` pattern) + UNSAFE-2026-0014 (momentary `&mut` to kernel state,
-/// incl. the gate-#3 cap-table-pointer deref).
+/// (`primary slot` pattern) + UNSAFE-2026-0014 (momentary `&mut` to kernel state,
+/// including checked table access).
+// SAFETY: The sole lower-EL vector passes the current cooperative task's
+// saved frame. No safe call can supply this stack ownership or suspend
+// the register context across a switch. Audit: UNSAFE-2026-0029.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
+    let here = crate::primary::require_primary();
+    // The trampoline reserves the register frame first. Its FP spill lies
+    // below it. Only one cooperative EL0 stack exists, retained through exit.
+    let top = crate::USER_TASK_STACK.0.get().addr() + core::mem::size_of::<crate::TaskStack>();
+    if frame
+        .addr()
+        .checked_add(core::mem::size_of::<SyscallTrapFrame>())
+        != Some(top)
+    {
+        reject(Rejection::Execution);
+    }
     // SAFETY: `frame` is valid per the trampoline contract above; read the
     // syscall number (x8) and argument words (x0..x5) out of the saved frame.
     // Audit: UNSAFE-2026-0029.
@@ -159,63 +271,7 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
         }
     };
 
-    #[cfg(feature = "perf-bench")]
-    let bench_is_bound;
-
-    // SAFETY: build the dispatch context from the **running EL0 task's**
-    // bindings, sourced from the scheduler (gate #3 / T-026), or the FAIL-CLOSED
-    // default when the running-task syscall context is incomplete. `SCHED` /
-    // `EP_ARENA` / `IPC_QUEUES` / `CONSOLE` / `MMU` / `AS_ARENA` /
-    // `FAILCLOSED_TABLE` / `BOOTSTRAP_AS` are published before task dispatch
-    // in both ordinary and benchmark boot. Single-core plus masked interrupts
-    // prevent aliasing. The references drop after `dispatch` and never cross
-    // a switch. The `&mut *table_ptr` is the gate-#3 cap-table dereference
-    // (M4 — UNSAFE-2026-0014 Amendment; see this fn's `# Safety`). The
-    // running task's live user leaves were installed over dedicated PMM
-    // allocations, disjoint from kernel buffers. Fixed mappings and masked
-    // interrupts keep this proof valid through dispatch. Audit:
-    // UNSAFE-2026-0010 + UNSAFE-2026-0014 + UNSAFE-2026-0029 + UNSAFE-2026-0030.
-    let effect = unsafe {
-        let sched = (*crate::SCHED.0.get()).assume_init_ref();
-        let current_table = sched.current_user_table();
-        let current_as = sched.current_address_space_handle();
-        let current_window = sched.current_user_window();
-
-        let arena = (*crate::AS_ARENA.0.get()).assume_init_ref();
-        let space = current_as
-            .and_then(|handle| tyrne_kernel::mm::get_address_space(arena, handle))
-            .map(tyrne_kernel::mm::AddressSpace::inner);
-        let selected = select_task_bindings(current_table, current_window, space);
-        #[cfg(feature = "perf-bench")]
-        {
-            bench_is_bound = selected.is_some();
-        }
-        let caller = match selected {
-            Some((table_ptr, window, space)) => {
-                SyscallCaller::bound(&mut *table_ptr, window, space)
-            }
-            None => SyscallCaller::fail_closed(
-                (*crate::FAILCLOSED_TABLE.0.get()).assume_init_mut(),
-                (*crate::BOOTSTRAP_AS.0.get()).assume_init_ref(),
-            ),
-        };
-        let mut ctx = SyscallContext {
-            ep_arena: (*crate::EP_ARENA.0.get()).assume_init_mut(),
-            queues: (*crate::IPC_QUEUES.0.get()).assume_init_mut(),
-            caller,
-            console: (*crate::CONSOLE.0.get()).assume_init_ref(),
-            mmu: (*crate::MMU.0.get()).assume_init_ref(),
-        };
-        dispatch(&mut ctx, args)
-    };
-
-    // T-029 Phase 2 (perf-bench measurement build only): time consecutive EL0
-    // syscall round-trips kernel-side and, after N, force `Terminate` to end the
-    // bench EL0 task (handing off to the ctx/IPC benches). Feature-gated, so
-    // production `syscall_entry` is byte-identical. See `perf_bench`.
-    #[cfg(feature = "perf-bench")]
-    let effect = crate::perf_bench::el0_roundtrip_tick(effect, bench_is_bound);
-
+    let (effect, expected) = dispatch_current(args, &here);
     match effect {
         SyscallEffect::Resume(r) => {
             // SAFETY: write the status (x0) + payload (x1..x7) back into the
@@ -241,31 +297,35 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
             // v1" — ADR-0031). Reached only with a current task (the dispatcher
             // returns `Resume(NoCurrentTask)` when none — handled above).
             // NOTE: `hello` does not call task_yield, so this BSP path is wired
-            // but exercised only by a future userspace task; `yield_now`'s logic
+            // and exercised by the private yield fixture. `yield_now`'s logic
             // is host-tested, and `enter_el0` is one-shot so later resumes take
             // this cooperative path (UNSAFE-2026-0032).
             //
             // SAFETY: `SCHED` + `CPU` are published before `start()`; the SVC
-            // handler runs single-core with IRQs masked (exception entry), so no
+            // handler runs on CPU 0 with IRQs masked (exception entry), so no
             // peer aliases them. `yield_now` honours the [ADR-0021] no-`&mut`-
             // across-switch discipline and resumes this frame on re-dispatch.
             // Audit: UNSAFE-2026-0008 + UNSAFE-2026-0014 + UNSAFE-2026-0029.
             unsafe {
-                let cpu = (*crate::CPU.0.get()).assume_init_ref();
+                let cpu = crate::CPU.get(&here);
                 let res = tyrne_kernel::sched::yield_now(
-                    crate::SCHED.as_mut_ptr(),
+                    crate::SCHED.as_mut_ptr(&here),
                     cpu,
-                    crate::activate_address_space,
+                    crate::activation(&here),
                 );
                 // `yield_now`'s only `Err` is `NoCurrentTask`, which gate #3
                 // precludes here (this arm is reached only with a current task).
-                // Assert it so a broken invariant surfaces in debug instead of
+                // Stop on an unexpected result or stale resumption instead of
                 // being masked by the `OK_STATUS` below. task_yield "always
                 // succeeds in v1" (ADR-0031), so EL0 still resumes Ok.
-                debug_assert!(
-                    res.is_ok(),
-                    "task_yield: yield_now failed unexpectedly (NoCurrentTask should be precluded by gate #3): {res:?}"
-                );
+                if res.is_err()
+                    || crate::SCHED
+                        .borrow(&here)
+                        .execution(&crate::TASK_ARENA.borrow(&here))
+                        != Some((expected.0, expected.1))
+                {
+                    reject(Rejection::Resumption);
+                }
                 (*frame).x0_x1[0] = tyrne_kernel::syscall::OK_STATUS;
             }
         }
@@ -280,20 +340,24 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
             // The exit code is unused in v1 (the scheduler tracks no exit status).
             //
             // SAFETY: `SCHED` + `CPU` + `CONSOLE` are published before `start()`;
-            // single-core + IRQs masked in the SVC handler; `task_exit_current`
+            // primary-only + IRQs masked in the SVC handler; `task_exit_current`
             // honours the [ADR-0021] discipline and abandons this frame (its
             // throwaway context is never restored). Audit: UNSAFE-2026-0008 +
             // UNSAFE-2026-0014 + UNSAFE-2026-0029.
             unsafe {
-                let console = (*crate::CONSOLE.0.get()).assume_init_ref();
+                let console = crate::CONSOLE.get(&here);
                 console.write_bytes(b"tyrne: userspace task exited\n");
-                let cpu = (*crate::CPU.0.get()).assume_init_ref();
+                let cpu = crate::CPU.get(&here);
                 tyrne_kernel::sched::task_exit_current(
-                    crate::SCHED.as_mut_ptr(),
+                    crate::SCHED.as_mut_ptr(&here),
                     cpu,
-                    crate::activate_address_space,
+                    crate::activation(&here),
                 );
             }
         }
+    }
+    // A yield may have replaced TTBR0 while this SVC was suspended.
+    if !crate::mmu::installed(expected.2) {
+        reject(Rejection::Root);
     }
 }

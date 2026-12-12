@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** [T-073](T-073-console-write-copy-path-performance-decision.md); Phase C Milestone C3 item 6 ([`phase-c.md`](../../../roadmap/phases/phase-c.md), `Cpu::without_interrupts`)
@@ -71,3 +72,7 @@ Beyond the acceptance criteria:
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
 | 2026-12-12 | Implementation and both independent review rounds | The test sink checks all accepted bytes at the ABI boundary. Host fixtures check ready, intermittently full and saturated UART behavior. Debug and release QEMU exercise the ordinary guest boot path. See the [code review](../../reviews/code-reviews/2026-12-12-phase-b2-step2.md) for same-host control results and the [security review](../../reviews/security-reviews/2026-12-12-phase-b2-step2.md) for tested limits. Maintainer review and merge pending. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

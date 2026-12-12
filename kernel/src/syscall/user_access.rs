@@ -128,6 +128,15 @@ impl UserAccessWindow {
     }
 }
 
+// Validate the whole frame before passing it to the infallible HAL
+// direct-map conversion. Host builds use an identity offset.
+fn direct_mapped(pa: usize, offset: usize) -> bool {
+    offset
+        .checked_add(pa)
+        .and_then(|base| base.checked_add(PAGE_SIZE - 1))
+        .is_some()
+}
+
 fn has_copy_permissions(flags: MappingFlags, require_write: bool) -> bool {
     flags.contains(MappingFlags::USER)
         && !flags.contains(MappingFlags::DEVICE)
@@ -167,10 +176,12 @@ pub(crate) fn probe_user_pages<M: Mmu>(
         .ok_or(SyscallError::FaultAddress)?;
     let mut page = VirtAddr(user_ptr.0 & !PAGE_MASK);
     while page < end {
-        let (_frame, flags) = mmu
+        let (frame, flags) = mmu
             .translate(task_as, page)
             .map_err(|_| SyscallError::FaultAddress)?;
-        if !has_copy_permissions(flags, require_write) {
+        if !has_copy_permissions(flags, require_write)
+            || !direct_mapped(frame.as_usize(), tyrne_hal::KERNEL_HIGH_HALF_OFFSET)
+        {
             return Err(SyscallError::FaultAddress);
         }
         // Advance with `saturating_add`, not `checked_add`: a valid (non-
@@ -210,7 +221,9 @@ fn walk_user_pages<M: Mmu>(
         let (frame, flags) = mmu
             .translate(task_as, VirtAddr(page_base))
             .map_err(|_| SyscallError::FaultAddress)?;
-        if !has_copy_permissions(flags, require_write) {
+        if !has_copy_permissions(flags, require_write)
+            || !direct_mapped(frame.as_usize(), tyrne_hal::KERNEL_HIGH_HALF_OFFSET)
+        {
             return Err(SyscallError::FaultAddress);
         }
         per_page(frame, in_page, cur.wrapping_sub(user_ptr.0), run);
@@ -308,8 +321,9 @@ pub(super) unsafe fn copy_from_probed_user<M: Mmu>(
             // — `dst` is a kernel buffer; the source is a userspace page; distinct
             // allocations / address regions, so `core::ptr::copy` (conservative
             // memmove) moves between non-overlapping memory. (4) **No interleaving**
-            // — the masked single-core SVC handler or quiescent benchmark startup
-            // keeps the backing and mapping stable for both passes. Audit:
+            // — the caller retains stable backing for both passes through
+            // this access. Cooperative and pinned syscalls use sealed owner
+            // mappings. The isolated ADR-0054 tree is never their source. Audit:
             // UNSAFE-2026-0030 (per-page translation; supersedes the v1 identity map).
             unsafe {
                 let kptr = phys_frame_kernel_ptr(frame).add(in_page);
@@ -447,6 +461,14 @@ mod tests {
     // ── in-range success ──────────────────────────────────────────────────────
 
     #[test]
+    fn direct_map_rejects_physical_frames_beyond_the_kernel_window() {
+        let offset = usize::MAX - 0xffff_ffff;
+        assert!(super::direct_mapped(0xffff_f000, offset));
+        assert!(!super::direct_mapped(0x1_0000_0000, offset));
+        assert!(super::direct_mapped(0x1_0000_0000, 0));
+    }
+
+    #[test]
     fn copy_from_user_translates_and_copies_a_user_page() {
         let mem = FakeUserMem::new(UVA, 1, MappingFlags::USER | MappingFlags::WRITE);
         let src: Vec<u8> = (0..16u8).collect();
@@ -538,17 +560,8 @@ mod tests {
             (allowed | MappingFlags::DEVICE, false, false),
             (allowed | MappingFlags::DEVICE, true, false),
         ] {
-            let mem = FakeUserMem::with_page_flags(
-                UVA,
-                2,
-                |page| {
-                    if page == 0 {
-                        allowed
-                    } else {
-                        flags
-                    }
-                },
-            );
+            let mut mem = FakeUserMem::new(UVA, 2, allowed);
+            mem.inject_translation_flags(1, flags);
             let mut runs = Vec::new();
             let result = walk_user_pages(
                 mem.mmu(),
@@ -661,13 +674,8 @@ mod tests {
     #[test]
     fn both_copy_directions_reject_device_pages_without_partial_copy() {
         let normal = MappingFlags::USER | MappingFlags::WRITE;
-        let mem = FakeUserMem::with_page_flags(UVA, 2, |page| {
-            if page == 0 {
-                normal
-            } else {
-                normal | MappingFlags::DEVICE
-            }
-        });
+        let mut mem = FakeUserMem::new(UVA, 2, normal);
+        mem.inject_translation_flags(1, normal | MappingFlags::DEVICE);
         let window = whole_window(&mem);
         for offset in [PAGE_SIZE, PAGE_SIZE - 2] {
             let original = [1, 2, 3, 4];

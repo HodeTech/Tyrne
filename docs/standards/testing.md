@@ -29,7 +29,7 @@ Tyrne uses four layers. A given change almost always adds or updates tests in mo
 
 - Boot the kernel under QEMU `virt` (primary target) and assert it reaches a known checkpoint.
 - **Required:** `tools/smoke.sh` boots the normal debug or release kernel image under QEMU and checks the selected console feature's serial markers within a timeout, rejecting panic and CPU-fault traces. Build matching userland first, then the kernel; use `tools/smoke.sh --debug-console --int` or `tools/smoke.sh --release --int` for the two CI variants. These are normal images, not a compiled Rust `test` configuration.
-- Every variant requires task exit and completion. Smoke requires the greeting with `--debug-console` and rejects it when the feature is disabled. Captured serial and exception output supports diagnosis. Exact SVC counting and adversarial EL0 images are separate scope, not current smoke gates.
+- Every variant requires task exit and completion. Smoke requires the greeting with `--debug-console` and rejects it when the feature is disabled. Captured serial and exception output supports diagnosis. Exact SVC counting and private EL0 rejections run separately from this serial marker check.
 - The current scenario is the boot/EL0 hello/exit round trip. Additional QEMU scenarios must state what behavior they prove; the current smoke does not establish general page-fault containment.
 - Slower — seconds per test. Run as a CI gate but not on every file save.
 
@@ -110,7 +110,7 @@ Enforced in CI today (block merge):
 - Miri (Stacked Borrows) over the host-test suite — must pass.
 - Native ARM workspace check/clippy/test/Miri on `ubuntu-24.04-arm`, excluding only the BSP; host-gated userland remains included. An isolated arch-only hello regression must fail workspace clippy with compiler exit 101 and either the exact duplicate-`panic_impl` diagnostic or `error: unwinding panics are not supported without std`; parallel all-target compilation can report either first. Offline fixtures assert both classes, refuse unrelated/tool errors and verify cleanup. Live required-check registration and full-policy read-back completed on 2026-10-12 after hosted green and both fresh rounds. See [ci.md](../guides/ci.md#why-an-arm64-host-job).
 
-- Debug/release single-core QEMU EL0 smoke (`qemu-smoke`) with matching images, feature-specific markers and panic or CPU-fault rejection. Synthetic trace fixtures and three actual private kernel mutations verify rejection; production/probe traces and provenance are uploaded even on failure. Exact SVC counting and adversarial EL0 images remain separate scope.
+- Debug/release single-core QEMU EL0 smoke (`qemu-smoke`) with matching images, feature-specific markers and panic or CPU-fault rejection. Synthetic trace fixtures and three actual private kernel mutations verify rejection; production/probe traces and provenance are uploaded even on failure. The separate [startup observer](../../tools/check-smp.py) checks two ordinary EL0 SVCs, PSCI events and parked peers on matching 1/2/3/4-core images. The same job separately runs [private EL0 boundary calls](../../tools/test-el0-boundaries.py), [timer qualification](../../tools/test-irq.sh), [preemption controls](../../tools/test-preempt.py), [remote IPC](../../tools/test-remote-ipc.py), [shared memory](../../tools/test-memory.py), binding and peer timer controls and the corresponding stack checks. The [CI guide](../guides/ci.md#guest-smoke-and-diagnostic-artifacts) defines the 20-minute job inventory. A single-core early exit invalidates a smoke result even after all markers. Verify matching ELF digests before boot.
 
 Offline branch-protection safety fixtures validate drift, app bindings, additive-only writes, remote green proof and CI refusal without live API calls or admin credentials.
 
@@ -147,6 +147,10 @@ When a test fails in CI:
 - `cargo-nextest` — optional, for faster test runs; acceptable but not required.
 
 ## References
+
+- [ADR-0052 — Pinned scheduling and the EL0 exposure gate](../decisions/0052-pinned-preemption.md).
+
+- [ADR-0050 — QEMU peer admission and verification](../decisions/0050-qemu-secondary-start.md).
 
 - [ADR-0040 — Phase B.2 consolidation bridge](../decisions/0040-phase-b2-consolidation-bridge.md).
 - [ADR-0042 — Descriptive test names without a mandatory test_ prefix](../decisions/0042-descriptive-test-names.md).

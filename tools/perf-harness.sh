@@ -4,6 +4,7 @@
 # Wraps `tools/run-qemu.sh` in an iteration loop, parses the kernel's
 # `boot-to-end elapsed = <ns> ns` line out of each run's serial output, and
 # prints aggregate statistics (min, p10, p50, p90, p99, max, mean, stddev).
+# This comparison uses one CPU even when QEMU_SMP is set.
 # The harness is the canonical source for boot-to-end timing claims per
 # `docs/standards/infrastructure.md` §"Performance harness"; single-run
 # numbers in PR bodies are deprecated in favour of the bands this script
@@ -15,6 +16,7 @@
 #   tools/perf-harness.sh --timeout=SECONDS                   - per-run timeout
 #   tools/perf-harness.sh --release                           - forwarded to run-qemu
 #   tools/perf-harness.sh --debug-console                     - require exactly one greeting
+#   tools/perf-harness.sh --require-all                       - reject any missing sample (CI)
 #   tools/perf-harness.sh --quiet                             - no per-iter progress
 #   tools/perf-harness.sh --report=CONTEXT                    - also write a report
 #
@@ -51,52 +53,27 @@ export LC_ALL=C
 
 # ─── Cleanup on Ctrl-C / TERM / unexpected exit ───────────────────────────────
 #
-# `run_with_timeout` runs QEMU and a sibling watchdog as background jobs;
-# without an EXIT-trap, Ctrl-C between iterations leaks both processes for
-# up to TIMEOUT_S seconds (the watchdog never gets reaped because `wait` is
-# interrupted before the watchdog cleanup line runs). `cmd_pid` and
-# `watchdog_pid` are tracked in shell globals updated by `run_with_timeout`
-# at every call so the trap can address whichever pair is currently in
-# flight.
-CURRENT_CMD_PID=""
-CURRENT_WATCHDOG_PID=""
 SNAPSHOT_DIR=""
 SNAPSHOT_ELF=""
-# Idempotent by construction: if both globals are empty (i.e., between
-# iterations) the function is a no-op; if either holds a stale PID (process
-# already exited) `kill -KILL` returns ESRCH which `2>/dev/null || true` swallows.
-# Therefore the trap is safe to fire multiple times — EXIT will run after a
-# preceding INT/TERM has already cleaned up the in-flight processes.
+OBSERVER_PID=""
+CANCEL_STATUS=0
 # shellcheck disable=SC2317,SC2329  # 0.9/0.11: invoked indirectly by EXIT, INT and TERM traps
 cleanup_in_flight() {
-    if [[ -n "$CURRENT_CMD_PID" ]]; then
-        kill -KILL "$CURRENT_CMD_PID" 2>/dev/null || true
-    fi
-    if [[ -n "$CURRENT_WATCHDOG_PID" ]]; then
-        kill -KILL "$CURRENT_WATCHDOG_PID" 2>/dev/null || true
+    trap '' INT TERM
+    if [[ -n "$OBSERVER_PID" ]]; then
+        kill -TERM "$OBSERVER_PID" 2>/dev/null || true
+        wait "$OBSERVER_PID" 2>/dev/null || true
     fi
     if [[ -n "$SNAPSHOT_DIR" ]]; then
         if [[ -n "$SNAPSHOT_ELF" ]]; then rm -f "$SNAPSHOT_ELF"; fi
+        rm -f "$SNAPSHOT_DIR/uart"
         rmdir "$SNAPSHOT_DIR"
         SNAPSHOT_DIR=""
     fi
 }
-# Three traps with distinct semantics:
-#   EXIT — runs cleanup on any exit path (normal completion, `exit N`, signal-
-#          handler `exit`, untrapped error). No explicit exit needed; whatever
-#          exit code the script is already on propagates.
-#   INT  — Ctrl-C from terminal. Clean up, then exit 130 (= 128 + SIGINT 2),
-#          matching the Bash convention so callers can detect "user
-#          interrupted" via `$?`. Without an explicit `exit`, the trap returns
-#          and the iteration loop continues — ignoring Ctrl-C entirely, which
-#          is precisely what we do NOT want.
-#   TERM — kill / SIGTERM from a parent process or job system. Same shape as
-#          INT but exit 143 (= 128 + SIGTERM 15).
-# EXIT fires after INT/TERM's `exit` triggers, finds the globals already
-# cleared (because cleanup_in_flight ran first), and is a no-op.
 trap 'cleanup_in_flight' EXIT
-trap 'cleanup_in_flight; exit 130' INT
-trap 'cleanup_in_flight; exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # ─── Defaults ─────────────────────────────────────────────────────────────────
 
@@ -107,6 +84,7 @@ QUIET=""
 PROFILE_FLAG=""
 PROFILE_LABEL="debug"
 REQUIRE_CONSOLE=""
+REQUIRE_ALL=""
 
 # ─── Argument parsing ─────────────────────────────────────────────────────────
 
@@ -133,6 +111,7 @@ for arg in "$@"; do
         --debug-console)
             REQUIRE_CONSOLE="yes"
             ;;
+        --require-all) REQUIRE_ALL=yes ;;
         --quiet)
             QUIET="yes"
             ;;
@@ -232,55 +211,6 @@ if [[ -n "$REPORT_CONTEXT" ]]; then
     fi
 fi
 
-# ─── Portable per-run timeout ─────────────────────────────────────────────────
-#
-# macOS does not ship the GNU `timeout` binary by default, and Tyrne supports
-# the system bash 3.2 (see the `INT_LOG_FLAGS` idiom in run-qemu.sh). The
-# helper below uses a background watchdog: launch the command, launch a
-# sibling `sleep + kill` watchdog, wait on the command, then reap the
-# watchdog. The two `kill` retries (TERM then KILL) match GNU timeout's
-# default escalation.
-run_with_timeout() {
-    local timeout_s=$1
-    shift
-    local cmd_pid watchdog_pid status
-
-    "$@" &
-    cmd_pid=$!
-    CURRENT_CMD_PID="$cmd_pid"  # exposed to the EXIT/INT/TERM trap above
-
-    (
-        sleep "$timeout_s"
-        kill -TERM "$cmd_pid" 2>/dev/null || true
-        sleep 1
-        kill -KILL "$cmd_pid" 2>/dev/null || true
-    ) >/dev/null 2>&1 &
-    watchdog_pid=$!
-    CURRENT_WATCHDOG_PID="$watchdog_pid"  # exposed to the EXIT/INT/TERM trap
-
-    # `set -e` would abort here on a non-zero wait; suppress.
-    set +e
-    wait "$cmd_pid" 2>/dev/null
-    status=$?
-    set -e
-
-    # `kill -0` is the standard "is the PID still alive?" probe — sends signal 0
-    # which validates the PID without delivering a kill. Skip the actual TERM/KILL
-    # if the watchdog has already exited (e.g. command finished within timeout
-    # → watchdog's `sleep timeout_s` returned naturally → watchdog exited
-    # with code 0 → kill on a dead PID returns ESRCH which we'd suppress with
-    # `2>/dev/null` anyway, but the explicit guard is more readable).
-    if kill -0 "$watchdog_pid" 2>/dev/null; then
-        kill -KILL "$watchdog_pid" 2>/dev/null || true
-    fi
-    wait "$watchdog_pid" 2>/dev/null || true
-
-    # Clear globals — the trap is now a no-op until the next iteration sets them.
-    CURRENT_CMD_PID=""
-    CURRENT_WATCHDOG_PID=""
-    return "$status"
-}
-
 # ─── Iteration loop ───────────────────────────────────────────────────────────
 
 START_EPOCH=$(date +%s)
@@ -320,31 +250,56 @@ fi
 
 i=1
 while [[ "$i" -le "$ITERATIONS" ]]; do
-    # Capture stdout+stderr of the wrapped run; discard QEMU's exit status
-    # (the watchdog kills it after the demo finishes, so non-zero is the
-    # expected outcome on a *successful* iteration).
-    OUTPUT=""
-    set +e
-    OUTPUT=$(run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG "$SNAPSHOT_ELF" 2>&1)
-    set -e
-
-    # Keep the first timing sample and count exact ordinary-console greetings
-    # in the same run. Reject mixed workloads before aggregating samples.
-    read -r SAMPLE GREETINGS LATE_GREETINGS < <(awk '
+    # The watchdog normally ends the parked guest with TERM. Keep a
+    # process failure from contributing a sample even after valid UART.
+    status=0
+    # Defer cancellation between fork and recording $! so EXIT can reap it.
+    trap 'CANCEL_STATUS=130' INT
+    trap 'CANCEL_STATUS=143' TERM
+    python3 "$SCRIPT_DIR/qemu_deadline.py" "$TIMEOUT_S" "$SNAPSHOT_DIR/uart" \
+        "$RUN_QEMU" $PROFILE_FLAG --smp 1 "$SNAPSHOT_ELF" &
+    OBSERVER_PID=$!
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if (( CANCEL_STATUS )); then exit "$CANCEL_STATUS"; fi
+    wait "$OBSERVER_PID" || status=$?
+    OBSERVER_PID=""
+    read -r SAMPLE GREETINGS LATE_GREETINGS CPUS < <(awk '
         { sub(/\r$/, "") }
+        /panic|[Aa]bort|[Ff]ault|Undefined Instruction/ { bad = 1 }
+        /^tyrne: core / {
+            if ($0 !~ /^tyrne: core 0 ready aff=0x0 (.* )?present=0x1 online=0x1$/ ||
+                cores || greetings || exits || done || sample != "") bad = 1
+            cores++
+        }
         $0 == "hello from userspace" {
-            if (sample == "") greetings++
-            else late++
+            if (sample != "") late++
+            else {
+                if (cores != 1 || exits || done) bad = 1
+                greetings++
+            }
         }
-        sample == "" && /boot-to-end elapsed = [0-9]+ ns/ {
-            sub(/.*boot-to-end elapsed = /, "")
-            sub(/ ns.*/, "")
-            sample = $0
+        $0 == "tyrne: userspace task exited" {
+            if (cores != 1 || exits || done || sample != "") bad = 1
+            exits++
         }
-        END { print (sample == "" ? "-" : sample), greetings + 0, late + 0 }
-    ' <<< "$OUTPUT")
+        $0 == "tyrne: all tasks complete" {
+            if (exits != 1 || done || sample != "") bad = 1
+            done++
+        }
+        /boot-to-end elapsed/ {
+            if ($0 !~ /^tyrne: boot-to-end elapsed = [1-9][0-9]* ns$/ ||
+                done != 1 || sample != "") bad = 1
+            sample = $5
+        }
+        END {
+            if (bad || done != 1 || exits != 1 || cores != 1 || sample == "") sample = "-"
+            print sample, greetings + 0, late + 0, cores + 0
+        }
+    ' "$SNAPSHOT_DIR/uart")
 
-    if [[ "$SAMPLE" != "-" ]]; then
+    if [[ "$SAMPLE" != "-" && "$status" == 0 ]]; then
+        OBSERVED_CPUS=$CPUS
         if [[ "$LATE_GREETINGS" -ne 0 ]]; then
             echo "error: hello greeting followed the timing marker in iteration $i" >&2
             exit 1
@@ -367,7 +322,7 @@ while [[ "$i" -le "$ITERATIONS" ]]; do
     else
         FAIL_COUNT=$((FAIL_COUNT + 1))
         if [[ -z "$QUIET" ]]; then
-            printf '  iter %2d/%d: FAIL (no boot-to-end line within %ss)\n' \
+            printf '  iter %2d/%d: FAIL (no valid boot sample within %ss)\n' \
                 "$i" "$ITERATIONS" "$TIMEOUT_S" >&2
         fi
     fi
@@ -391,6 +346,10 @@ fi
 # than 50 % is required (e.g. n=5 ⇒ HALF=3 ⇒ needs 3/5 = 60 %); this matches
 # the "at least ⌈n/2⌉ valid runs" wording in docs/standards/infrastructure.md.
 HALF=$(( (ITERATIONS + 1) / 2 ))
+if [[ -n "$REQUIRE_ALL" && "$FAIL_COUNT" -ne 0 ]]; then
+    echo "error: expected every sample, got $VALID_COUNT/$ITERATIONS valid" >&2
+    exit 1
+fi
 if [[ "$VALID_COUNT" -lt "$HALF" ]]; then
     echo "error: only $VALID_COUNT/$ITERATIONS iterations produced a boot-to-end sample" >&2
     echo "       (threshold is $HALF; below this we treat the run as environmental rather" >&2
@@ -587,6 +546,7 @@ if [[ -n "$REPORT_CONTEXT" ]]; then
         echo "| Iterations failed | ${FAIL_COUNT} |"
         echo "| Per-run timeout | ${TIMEOUT_S} s |"
         echo "| Build profile | ${PROFILE_LABEL} |"
+        echo "| QEMU CPUs | $OBSERVED_CPUS |"
         echo "| Debug-console workload | ${CONSOLE_WORKLOAD} |"
         echo "| Kernel ELF | \`${ELF_REPORT_PATH}\` |"
         echo "| Kernel ELF SHA-256 | \`${KERNEL_SHA256}\` |"
@@ -608,10 +568,10 @@ if [[ -n "$REPORT_CONTEXT" ]]; then
         echo
         echo "Counter source: the kernel's \`now_ns()\` (\`hal::Timer\`) reads the EL1"
         echo "virtual generic-timer counter and converts to nanoseconds via the"
-        echo "cached \`CNTFRQ_EL0\` resolution. Under QEMU TCG the counter advances"
-        echo "based on emulated instructions rather than wall-clock time, so"
-        echo "variance reflects translation-cache behaviour and host scheduler"
-        echo "jitter, not real hardware performance."
+        echo "cached \`CNTFRQ_EL0\` frequency. The runner does not enable \`-icount\`."
+        echo "QEMU virtual time follows host time while the VM runs. Translation"
+        echo "and host scheduling can affect the samples. These measurements"
+        echo "cannot predict timings on physical hardware."
         echo
         echo "Statistics are computed across the valid samples only. Percentile"
         echo "convention is *nearest-rank* (1-indexed; \`idx = ceil(p/100 * n)\`)."

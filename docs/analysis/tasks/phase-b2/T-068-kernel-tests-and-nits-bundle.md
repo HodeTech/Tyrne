@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** none
@@ -74,3 +75,7 @@ Everything is local: doc and comment edits, ten small tests in the existing whit
 A private archive of `ed3b393` with only the new EL1 test produced the expected failure: `QueueFull` left a context marked initialized. The test passes with both the context and registration untouched at `87b7e4b`. A separate host probe rejected capacity 65,536 at `ed3b393` with E0080. It accepts zero capacity and exercises all 65,536 valid indices, exhaustion and reuse at the new source. All in-tree allocation calls consume the result. Both `start` and `task_exit_current` pass through the shared `start_prelude` pointer check.
 
 All four ordinary QEMU variants passed and matched the earlier serial markers after normalization of addresses and timing. They each recorded two EL0 SVCs. Host debug passed 395 unit tests, release passed 394 and paired debug passed 408. Miri passed 414 paired workspace unit tests and five doctests. Formatting, both host Clippy configurations and BSP Clippy passed.
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

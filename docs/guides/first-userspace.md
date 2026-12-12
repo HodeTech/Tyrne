@@ -2,7 +2,7 @@
 
 Build and observe `userland/hello`, Tyrne's first real EL0 program. It runs in its own address space, attempts a capability-gated console syscall, then exits through the real lower-EL exception vector. This guide explains the current reference BSP's path and its limits.
 
-**Refresh status:** In Review — T-050; both fresh code/security rounds complete, maintainer review pending. **Verified:** 2026-10-13, source `75de2ba90e151bae33e14d2db4a8278837e7775d`; [fresh build/trace evidence](../analysis/reports/2026-10-13-t050-entry-document-verification.md).
+**T-050 completed 2026-10-16.** For current multicore validation see [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md). **Original verification:** 2026-10-13, source `75de2ba90e151bae33e14d2db4a8278837e7775d`; [fresh build/trace evidence](../analysis/reports/2026-10-13-t050-entry-document-verification.md).
 
 ## Goal
 
@@ -11,8 +11,8 @@ Run the debug and release EL0 smoke, distinguish a returning console syscall fro
 ## Prerequisites
 
 - Follow the [QEMU guide prerequisites](run-under-qemu.md#prerequisites): pinned Rust, `aarch64-unknown-none`, `llvm-tools-preview`, and QEMU aarch64.
-- Run commands from the repository root. Bounded smoke needs `timeout` or Perl.
-- Build userland before the BSP, matching profiles. Its `build.rs` requires the generated, ignored `userland/hello/hello.bin` before compilation.
+- Run commands from the repository root. Bounded smoke needs Python 3.
+- Build userland before the BSP, matching profiles. The BSP checks the profile tag in the generated, ignored `userland/hello/hello.<profile>.bin` and embeds the validated bytes.
 
 ## Steps
 
@@ -46,7 +46,7 @@ Run the debug and release EL0 smoke, distinguish a returning console syscall fro
    tools/run-qemu.sh --release
    ```
 
-   Both profiles write the same `hello.bin`; rebuild matching userland before switching the BSP's profile. Plain kernel build/run aliases do not orchestrate userland.
+   The BSP selects `hello.debug.bin` or `hello.release.bin`. Rebuild matching userland after source changes. Plain kernel build/run aliases do not orchestrate userland.
 
 3. **Inspect the printed raw-log path.** Smoke's `--int` enables QEMU `-d int,unimp` (exception and unimplemented-operation logging), not instruction tracing. Inspect the path printed by that run:
 
@@ -119,18 +119,18 @@ At boot, the [reference BSP](../../bsp-qemu-virt/src/main.rs):
 
 1. Loads the raw image and stack into a fresh address space through `load_image`, producing `LoadedImage`.
 2. Creates a task through `task_create_from_image` and initializes its own table. An enabled console feature seeds the `DebugConsole` capability and its `CONSOLE_WRITE` right at the hello handle.
-3. Enqueues it through `add_user_task`, binding the address-space handle, a raw capability-table pointer, the image/stack window and a per-task kernel `SP_EL1` stack. The table must outlive the task, with no live mutable borrow across a context switch; these pointer obligations belong to the trusted registration caller.
+3. Enqueues the sole cooperative EL0 task through `add_user_task`, binding its address-space handle, capability-table pointer, image/stack window and dedicated `SP_EL1` stack. The trusted caller keeps the table and stack valid and ends mutable borrows before switching.
 4. Activates the task's `TTBR0_EL1`, clears `EPD0`, and uses the one-shot `enter_el0` trampoline to ERET with scrubbed EL0-visible registers.
-5. Dispatches console input through the lower-EL synchronous `VBAR_EL1+0x400` vector and the task's own capability table/address-space translation.
+5. Dispatches the console request through the lower-EL synchronous `VBAR_EL1+0x400` vector after checking the frame at the top of the reserved kernel stack. The syscall uses the task's own capability table and address-space translation.
 6. Handles exit with the unsafe module-level free function `tyrne_kernel::sched::task_exit_current`, which selects another task and never returns to the exiting one. It is not a `Scheduler` method or resource destructor.
 
-The exit code is currently ignored. Exit stops scheduling this task but does not free its task slot, address space or capability table, and does not install a terminal task state. These existing lifecycle limits remain tracked by SEC-T024-01 / SEC-T028-01; no new lifecycle decision is implied here.
+The exit code is currently ignored. Exit marks the scheduling registration `Retired` and withdraws its user-access window. The task slot, address space, capability table, stacks and backing remain reserved. SEC-T024-01 and SEC-T028-01 track reclamation and general task lifecycle.
 
 ### Mapping and boundary checks
 
 | Current mechanism | Meaning and limit |
 |-------------------|-------------------|
-| Per-page user-VA translation and `USER` check | Console input is read through the task's mappings; kernel pointers are not accepted as user buffers. Host adversarial tests supplement the successful EL0 path. |
+| Per-page user-VA translation and `USER` check | Console input is read through the task's mappings; kernel pointers are not accepted as user buffers. Host tests and [private EL0 rejection runs](run-under-qemu.md#exercise-pinned-preemption) supplement the successful EL0 path. |
 | EL0 entry scrub and per-task `SP_EL1` | Initializes the user context and the stack used on a lower-EL trap. The smoke exercises entry/return, not every register-leak or stack-exhaustion scenario. |
 | Per-task capability table | Resolves console authority in the calling task's table, with `DebugConsole` kind and `CONSOLE_WRITE` right checks. |
 
@@ -138,11 +138,11 @@ The exit code is currently ignored. Exit stops scheduling this task but does not
 
 `AP` controls data-access permission; `UXN` blocks EL0 instruction fetch; `PXN` blocks privileged instruction fetch. They have different roles. Current high-half RAM uses `AP=00`, `UXN=1`, `PXN=0`: EL0 has no data access or execution there, but the privileged RAM window remains executable. Device mappings use `AP=00` and both execute-never bits set. The user image uses `AP=11`, `UXN=0`, `PXN=1`; its writable stack uses `AP=01` with both execute-never bits set. See the [descriptor encoder](../../hal/src/mmu/vmsav8.rs), [ADR-0033](../decisions/0033-kernel-high-half-migration.md) and [memory architecture](../architecture/memory-management.md).
 
-Separate kernel-image/physmap permissions and full per-section W^X are future work (reserved ADR-0034). The original [EL0 security review](../analysis/reviews/security-reviews/2026-06-01-T-028-el0-userspace-wireup.md) retains its historical Approve verdict; this guide's smoke result is not a new adversarial security certification. Non-SVC EL0 faults currently reach the BSP panic path, so per-task fault containment is not complete.
+Separate kernel-image/physmap permissions and full per-section W^X are future work (reserved ADR-0034). The original [EL0 security review](../analysis/reviews/security-reviews/2026-06-01-T-028-el0-userspace-wireup.md) retains its historical Approve verdict; this guide's smoke result is not a new adversarial security certification. A non-SVC EL0 fault reaches the BSP panic path in the cooperative image and requests a machine-wide stop in the preemption image. Neither mode provides per-task fault containment.
 
 ## Troubleshooting
 
-- **hello.bin missing:** run the matching-profile userland build first; the kernel aliases alone do not generate it.
+- **Missing profile image.** run the matching-profile userland build first; the kernel aliases alone do not generate it.
 - **No release greeting:** expected. Investigate missing exit/completion instead.
 - **QEMU remains running after completion:** Task A spins and never yields; bounded smoke terminates QEMU after its timeout, then judges the captured markers/fault classes. Interactive runs need Ctrl-A x. Idle/timer-IRQ delivery is not exercised by this default path.
 - **Silent fault or unexpected exception:** inspect the exact PID-scoped log path printed by the runner, then use the [BSP boot checklist](../standards/bsp-boot-checklist.md). Do not treat host tests as a substitute for EL0 smoke.
@@ -152,7 +152,7 @@ Separate kernel-image/physmap permissions and full per-section W^X are future wo
 - [ADR-0029 — Raw-flat userspace image](../decisions/0029-initial-userspace-image-format.md)
 - [ADR-0030 — Syscall ABI](../decisions/0030-syscall-abi.md) and [ADR-0031 — Initial syscall set](../decisions/0031-initial-syscall-set.md)
 - [ADR-0033 — Kernel high-half](../decisions/0033-kernel-high-half-migration.md)
-- [ADR-0037 — EL0 entry context](../decisions/0037-el0-entry-context.md)
+- [ADR-0037 — EL0 entry context](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption)
 - [ADR-0039 — Userland build pipeline](../decisions/0039-userland-build-pipeline.md)
 - [Task-loader architecture](../architecture/task-loader.md)
 - [Two-task IPC demo](two-task-demo.md)

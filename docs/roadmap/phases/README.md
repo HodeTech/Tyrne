@@ -10,7 +10,7 @@ The plan is a **sequence**, not a schedule: there are no dates. Later phases are
 |-------|-------|--------------|----------|
 | [A](phase-a.md) | Kernel core on QEMU `virt` | Detailed | Two kernel tasks exchange IPC messages under capability control on QEMU. |
 | [B](phase-b.md) | Real userspace | Detailed | A userspace task runs in its own address space and makes syscalls. |
-| [B.2](phase-b2.md) | Consolidation & hardening (bridge) | Detailed | CI enforces every claimed gate; docs reflect Phase B's closure; the review-surfaced correctness/robustness/quality defects are fixed. **Mandatory gate before Phase C** (and D), per [ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md); Phase B.2 is the active phase. |
+| [B.2](phase-b2.md) | Consolidation & hardening (bridge) | Detailed | CI enforces every claimed gate; docs reflect Phase B's closure; the review-surfaced correctness/robustness/quality defects are fixed. **Mandatory gate before Phase C** (and D), per [ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md); the gate passed on 2026-12-12. |
 | [C](phase-c.md) | Multi-core | Detailed | Preemptive scheduler across two or more cores with working cross-core IPC. |
 | [D](phase-d.md) | Raspberry Pi 4 (first real hardware) | Detailed | `bsp-pi4` boots on a real Pi 4 at feature parity with QEMU virt. |
 | [E](phase-e.md) | Driver model and essential services | Medium | Userspace drivers + log + storage + filesystem + network services composed. |
@@ -20,7 +20,7 @@ The plan is a **sequence**, not a schedule: there are no dates. Later phases are
 | [I](phase-i.md) | Mobile | Light | First prototype boot on phone-class hardware. |
 | [J](phase-j.md) | AI-native userspace layer (opt-in) | Sketch | Optional AI-integrated features running entirely in userspace above the kernel's trust boundary. Per [ADR-0015](../../decisions/0015-ai-integration-stance.md). |
 
-**Where we are (2026-12-12):** Phase B.2 is active and gates C and D. Tracks B.2-1 and B.2-2 are Done. The [pre-merge verification packet](../../analysis/reports/2026-12-12-phase-b2-verification.md) records the remaining tracks and Phase C readiness. [Current focus](../current.md) records the candidate's live review and integration state.
+**Where we are (2026-12-12).** [Phase B.2 closed](../../analysis/reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. [Phase C](phase-c.md) is active. See [current work](../current.md).
 
 ## Dependency sketch
 

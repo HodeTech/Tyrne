@@ -2,7 +2,7 @@
 
 Tyrne's IPC primitives implement depth-one endpoint rendezvous and OR-bit notifications, mediated by [capabilities](../glossary.md). The primitives return immediately; separate EL1 scheduler bridges add receive blocking and selected yields. A message may move one capability through endpoint state into the receiver's table. This chapter explains those distinct contracts and the current transfer, generation and lifecycle limits.
 
-> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source ff81d4f5bcef4ec37104597507031d8abfa8c1ef; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 
@@ -57,7 +57,7 @@ Send and receive have separate preflights:
 2. Receive peeks the pending state and checks receiver-table capacity before consuming a pending cap. A full table returns ReceiverTableFull while preserving the message/cap for retry. `is_full()` checks whether the free-list head is absent (`free_head.is_none()`); it does not reserve a slot.
 3. Receive consumes the pending message/cap and installs the cap as a new root in the receiver table. Rights are preserved and the receiver obtains a fresh local handle. The transfer may move the endpoint capability used to make the send when it includes both SEND and TRANSFER.
 
-Under current exclusive cooperative access, those preflights protect the logical move against the stated rejections. They are not one cross-task atomic operation, a global no-error-mutation claim or an SMP transaction. `Capability` itself is neither Copy nor Clone; explicit authorized `cap_copy` can still create another value referring to the same object. Transfer moves this value once, rather than promising unique object authority throughout the system.
+On the single-owner cooperative path, those preflights protect the logical move against the stated rejections. They are not one cross-task atomic operation, a global no-error-mutation claim or an SMP transaction. `Capability` itself is neither Copy nor Clone; explicit authorized `cap_copy` can still create another value referring to the same object. Transfer moves this value once, rather than promising unique object authority throughout the system.
 
 Received roots do not retain cross-table derivation ancestry. Sender-side revocation does not reach them. [ADR-0023](../decisions/0023-cross-table-capability-revocation-policy.md) records the deferred cross-table decision; keeping a local child does not restore revocation of the new remote root.
 
@@ -99,11 +99,11 @@ sequenceDiagram
 
 `ipc_recv_and_yield` attempts receive, marks current Blocked on Pending, selects another ready task or idle, then collects on resumption. With no usable dispatch candidate it restores scheduler state and cancels the receive registration; it also rejects the blocking idle task selecting itself. A resumed Pending becomes PendingAfterResume.
 
-The actual EL0 dispatcher instead returns the bare primitive outcome in ABI registers. EL0 send/receive do not automatically block or wake a bridge-blocked receiver; service composition requiring that behavior is future work. Yield and exit are separate control effects.
+The cooperative EL0 dispatcher instead returns the bare primitive outcome in ABI registers. EL0 send/receive do not automatically block or wake a bridge-blocked receiver; service composition requiring that behavior is future work. Yield and exit are separate control effects.
 
 ### BSP-side discipline
 
-[`task_a`/`task_b`](../../bsp-qemu-virt/src/main.rs) pass distinct, live scheduler/arena/queue/table pointers acquired through the BSP static-cell helpers. Callers must not create conflicting references or reuse pointers invalidated by intervening exclusive reborrows. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) record the contracts; host tests/Miri exercise portions of the discipline, not assembly execution or a universal aliasing proof. IRQ handling currently does not mutate the scheduler. Preemption/SMP require a new ownership/concurrency argument.
+[`task_a`/`task_b`](../../bsp-qemu-virt/src/main.rs) pass distinct, live scheduler/arena/queue/table pointers acquired through the BSP primary and per-owner storage helpers. Callers must not create conflicting references or reuse pointers invalidated by intervening exclusive reborrows. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) record the contracts; host tests/Miri exercise portions of the discipline, not assembly execution or a universal aliasing proof. IRQs stay masked through the cooperative bridge. The [pinned scheduler](scheduler.md#pinned-preemptive-mode) rotates local eligibility on timer delivery under a separate ownership contract.
 
 The [retained debug/release traces](../analysis/reports/2026-10-13-t045-architecture-verification.md) show the EL1 request/reply demo interleaved with trusted EL0 hello/exit. They do not exercise all error states, optional cap transfer, notify wake-up or future service protocols. No fresh test count or coverage percentage is claimed by this prose refresh.
 
@@ -128,3 +128,36 @@ Multi-waiter wake policy, authenticated badges/reply-recv, notification waits an
 - [Scheduler](scheduler.md), [security model](security-model.md), [overview syscall surface](overview.md#syscall-surface).
 - [IPC source/tests](../../kernel/src/ipc/mod.rs), [capability table](../../kernel/src/cap/table.rs), [syscall dispatcher](../../kernel/src/syscall/dispatch.rs).
 - [T-003](../analysis/tasks/phase-a/T-003-ipc-primitives.md), [T-006](../analysis/tasks/phase-b/T-006-raw-pointer-scheduler-api.md), [T-011](../analysis/tasks/phase-b/T-011-missing-tests-bundle.md), [T-015](../analysis/tasks/phase-b/T-015-endpoint-rollback-cancel-recv.md).
+
+## Pinned receiver lifetime
+
+[PinnedIpc](../../kernel/src/ipc/pinned.rs) binds each granted receive endpoint to one full Task generation and owner CPU until retirement. The exclusive boot grant installs distinct nondelegable SEND and RECV rights. IPC validates the endpoint capability and transfer before checking live ownership and queue capacity. A committed send supplies its exact eventual notification target. The reservation survives a failed transfer, wrong receiver, duplicate registration or full destination table. Only its owner may cancel a pending wait. Repeating a wait before delivery returns QueueFull.
+
+On exit the domain seals all endpoints assigned to that owner. It cancels unfinished waits, retaining SendPending and RecvComplete messages and their capabilities in quarantine. Stale owners cannot collect or reuse those slots. The v1 nonblocking Pending and retry ABI is unchanged. The C3 counting tasks have no endpoint grants. Independent host tests exercise the same primitives under exclusive access. The separate [C4 transport](#pinned-cross-core-delivery) performs shared transactions under the pinned authority and publication protocol.
+
+## Pinned cross-core delivery
+
+The opt-in `remote-ipc` image implements [ADR-0053](../decisions/0053-cross-core-ipc.md) with [two register-only users](../../bsp-qemu-virt/src/ipc_users.s). The client uses slot 0 to send, slot 1 to receive. The server has the converse rights. The first round trip moves a TRANSFER-only Task root out of client slot 2, installs it on the server and returns it to the client's next generation. A second round trip carries no capability. The client first requires InvalidTransferCap for an attempt to move its nondelegable channel. Both programs check the label, all message words, status and capability result. Any disagreement traps.
+
+The [dispatcher](../../kernel/src/syscall/dispatch.rs) resolves caller-local rights before contention and repeats validation on the protected commit path. Each [shared transaction](../../bsp-qemu-virt/src/remote.rs) reserves the calling bank and needed local table before attempting one IRQ-masked domain lock. Busy retries have both a finite iteration count and a counter deadline. Only a successful attempt invokes the operation. There is no nested shared lock, console, switch or remote acknowledgement wait. Send commits any transfer, publishes a checked 64-bit destination version under that same lock and notifies after unlock. The receiver's table is private until its own receive commits. Death during mutation strands the lock and retained values permanently.
+
+```mermaid
+sequenceDiagram
+    participant R as Receiver owner
+    participant D as Locked endpoint domain
+    participant S as Sender owner
+    R->>D: Receive, register exact waiter
+    D-->>R: Pending
+    R->>D: Yield, inspect queues and sample V
+    D-->>R: Unlock, defer if still waiting
+    S->>D: Send, transfer and publish V+1
+    D-->>S: Unlock, return committed target
+    S->>R: Directed SGI after DSB
+    R->>R: Complete IAR, acquire version, wake once
+    R->>D: Retry receive
+    D-->>R: Install transfer and return Received
+```
+
+An earlier delivery prevents deferral. A later publication is visible independently of SGI coalescing. A local sender uses the same version without self-interrupt. The [scheduler](scheduler.md#voluntary-yield-with-pending-ipc) owns the ready transition.
+
+Any task exit seals its receiver assignments under the transaction lock. Incomplete transfer or delivery expectations can disqualify the workload without undoing retirement. A subsequent offer to a sealed endpoint returns StaleHandle and leaves the sender's capability in place. CPU 0 checks the workload only after all tasks have retired. Only complete, successful owners report normal completion.

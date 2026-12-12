@@ -35,6 +35,11 @@ def main():
         artifacts = args.artifact_dir.resolve() if args.artifact_dir else scratch / "results"
         if artifacts.exists():
             parser.error(f"artifact directory already exists: {artifacts}")
+        if args.real:
+            from qemu_source import extract_archive, head_archive
+            tree = scratch / "tree"
+            tree.mkdir()
+            extract_archive(head_archive(REPO), tree)
         artifacts.mkdir(parents=True, exist_ok=False)
         results = {
             "source_sha": subprocess.check_output(
@@ -60,7 +65,8 @@ def main():
             trace_dir = scratch / name
             trace_dir.mkdir()
             env = dict(env, TMPDIR=str(trace_dir))
-            argv = [str(cwd / "tools/smoke.sh"), "--int", "--timeout", "5"]
+            argv = [str(cwd / "tools/smoke.sh"), "--int", "--timeout",
+                    "5" if cwd != REPO else "1", "--expect-sha256", hashlib.sha256(elf.read_bytes()).hexdigest()]
             if profile == "release":
                 argv.append("--release")
             if debug_console:
@@ -98,7 +104,7 @@ def main():
             stub_dir = scratch / "bin"
             stub_dir.mkdir()
             stub = stub_dir / "qemu-system-aarch64"
-            stub.write_text('#!/usr/bin/env bash\nset -euo pipefail\ncat "$SMOKE_FIXTURE"\n')
+            stub.write_text('#!/usr/bin/env bash\nset -euo pipefail\ncat "$SMOKE_FIXTURE"\nif [[ "$SMOKE_PARK" == yes ]]; then exec sleep 5; fi\nexit "${SMOKE_EXIT:-0}"\n')
             stub.chmod(0o755)
             fixture_env = dict(env, PATH=str(stub_dir) + os.pathsep + env["PATH"])
             elf = scratch / "fixture kernel.elf"
@@ -108,7 +114,7 @@ def main():
 
             def synthetic(name, profile, debug_console, lines, expected=1, diagnostic=""):
                 fixture.write_text("\n".join(lines) + "\n")
-                smoke(name, profile, fixture_env, elf, "synthetic trace fixture",
+                smoke(name, profile, dict(fixture_env, SMOKE_PARK="yes"), elf, "synthetic trace fixture",
                       expected, diagnostic, debug_console=debug_console)
 
             for profile in ("debug", "release"):
@@ -136,16 +142,12 @@ def main():
                         synthetic(f"{variant}-greeting", profile, enabled, [GREETING, EXIT, COMPLETE],
                                   diagnostic="FAIL: console-disabled trace contains forbidden userspace greeting")
 
+            fixture.write_text(f"{EXIT}\n{COMPLETE}\n")
+            for status in ("0", "1", "124"):
+                smoke(f"premature-{status}", "debug", dict(fixture_env, SMOKE_PARK="no", SMOKE_EXIT=status),
+                      elf, "synthetic process exit", 1, f"FAIL: premature QEMU exit ({status})")
+
             if args.real:
-                tree = scratch / "tree"
-                tree.mkdir()
-                tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=REPO)
-                for raw in tracked.split(b"\0"):
-                    if raw:
-                        relative = Path(os.fsdecode(raw))
-                        destination = tree / relative
-                        destination.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(REPO / relative, destination)
                 private_env = dict(env, CARGO_TARGET_DIR=str(scratch / "target"),
                                    CARGO_TERM_COLOR="never", TMPDIR=str(scratch))
                 source = tree / "bsp-qemu-virt/src/main.rs"

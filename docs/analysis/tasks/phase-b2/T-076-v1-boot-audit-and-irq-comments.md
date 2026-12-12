@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-12-12
+- **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), under the maintainer's Phase B.2 delegation
 - **Dependencies:** [T-069](T-069-unsafe-log-corrections.md), [T-072](T-072-doc-comment-hygiene.md)
 - **Informs:** [T-074](T-074-phase-c-readiness-sweep.md), [T-075](T-075-phase-b2-closure.md)
@@ -65,3 +66,7 @@ Both archives, `e86aec9` and `eea7369`, built with the same profile and matching
 The four ordinary images passed the readiness baseline smoke. The [unsafe log](../../../audits/unsafe-log.md#unsafe-2026-0010--unsafe-impl-sync-for-staticcellt) records the corrected source extent. The [readiness index](../../../roadmap/phases/phase-c.md#phase-c-readiness-index) places the remaining cross-core sharing and interrupt obligations with their Phase C owners.
 
 Round 1 also reconciled the vector-table prologue and its two live sync slots in `8e58061`. ADR-0037 explains the existing EL0 interrupt mask. The source still routes the only handled IRQ class to the current-EL SPx vector.
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

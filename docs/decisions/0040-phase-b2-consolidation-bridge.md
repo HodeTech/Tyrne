@@ -178,3 +178,9 @@ This dated rider is filed in that same Acceptance commit; the original decision 
 ### 2026-12-12 — EL0 integration evidence carry-forward
 
 The maintainer approved the evidence disposition for [T-067](../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) during the PR #50 follow-up. The 141-item ledger records the opening item as partially verified. Host rejection, ordinary EL0 execution and synthetic trace checks retain their stated scopes. The combined end-to-end rejection evidence remains due before the first production EL0 expansion involving capability authority, user buffers or an untrusted image. T-067 owns that obligation until an implementing task takes it. This clarifies evidence accounting under rules 3 and 5. Option A, the Track B.2-4 exit criteria, and the Phase C/D gate continue to govern closure. [PR #50 disposition](../analysis/reports/2026-12-12-pr50-review-follow-up.md#t-067-approved-evidence-disposition)
+
+### 2026-12-12 — B.2 closure
+
+The maintainer authorized completion after [PR 50 and first-main verification](../analysis/reports/2026-12-12-pr50-merged-source.md) on merged source `ad62fca`.
+All 47 tasks have a recorded completion disposition. The whole-phase prerequisites for C and D are satisfied.
+The T-067 first-exposure obligation above and T-073's production buffer trigger remain in force. No physical hardware validation follows from this closure.

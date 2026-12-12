@@ -4,7 +4,7 @@ Tyrne is a security-oriented operating system project. Even while it is in pre-a
 
 ## Project status and guarantees
 
-Tyrne is **pre-alpha**: no production use is supported and no security guarantees are made for the current tree. Phase B closed on 2026-06-01. The kernel boots on QEMU `virt` aarch64 and runs its first EL0 userspace task. Phase B.2 is the active consolidation bridge; Phase C is next and gated on B.2 completion. See [current focus](docs/roadmap/current.md) for active work and the [security model](docs/architecture/security-model.md) for the architectural threat model; design goals there must be distinguished from the implementation limits below.
+Tyrne is **pre-alpha**: no production use is supported and no security guarantees are made for the current tree. Phase B closed on 2026-06-01. The kernel boots on QEMU `virt` aarch64 and runs its first EL0 userspace task. Phase B.2 closed on 2026-12-12. Phase C is in [local integration review](docs/analysis/reports/2026-12-12-phase-c-verification.md). See [current focus](docs/roadmap/current.md) for active work and the [security model](docs/architecture/security-model.md) for the architectural threat model; design goals there must be distinguished from the implementation limits below.
 
 ## Current EL0 boundary and limits
 
@@ -22,13 +22,13 @@ The default build recognizes calls 1–4. With the feature disabled the dispatch
 
 Kernel APIs for capability management, notifications and address spaces exist, but **none is exposed as an EL0 syscall in v1**. The ABI is not a claim that every kernel service is available to userspace.
 
-The current demonstration has explicit limits:
+## Workload and lifetime limits
 
-- The [QEMU BSP](bsp-qemu-virt/src/main.rs) embeds a trusted `userland/hello` image and loads it through the [task loader](kernel/src/obj/task_loader.rs). This is not a supported arbitrary-untrusted-image loading service.
-- A non-`SVC` EL0 synchronous fault follows the [vector panic path](bsp-qemu-virt/src/vectors.s) and panics the whole kernel. Per-task fault containment and supervisor notification are not implemented; syscall argument validation does not provide that execution-time containment.
-- [`task_exit_current`](kernel/src/sched/mod.rs) stops scheduling the caller but does not reclaim its task slot, address space or capability table. Object destruction and resource reclamation remain future work.
+- The [QEMU BSP](bsp-qemu-virt/src/main.rs) embeds a trusted `userland/hello` image and loads it through the [task loader](kernel/src/obj/task_loader.rs). The preemptive configurations use fixed linked programs. No user can provide an image.
+- On the cooperative path a non-`SVC` EL0 synchronous fault follows the [vector panic path](bsp-qemu-virt/src/vectors.s) and panics the whole kernel. In [pinned execution](bsp-qemu-virt/src/run.rs) the failure path requests a system stop. Neither mode provides per-task supervision.
+- [`task_exit_current`](kernel/src/sched/mod.rs) stops scheduling the caller but does not reclaim its task slot, address space or capability table. Pinned exit also retains these resources. Channel retirement seals receive authority. Shared translation retirement permits reuse only for the isolated [C5 domain](docs/decisions/0054-shared-translation-completion.md).
 
-These limits are also recorded in the [Phase B seam review](docs/analysis/reviews/security-reviews/2026-06-01-phase-b-closure.md). They preclude treating the demonstration as an availability or resource-isolation guarantee for hostile workloads.
+The [Phase C assessment](docs/architecture/security-model.md#c4-authority-and-privileged-mapping-assessment) retains the privileged writable and executable alias, explicit transfer limits and gates on broader exposure. The demonstration provides no availability or resource-isolation guarantee for hostile workloads.
 
 ## Reporting a security issue
 

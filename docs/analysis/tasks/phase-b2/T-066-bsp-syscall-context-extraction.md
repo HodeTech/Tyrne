@@ -2,8 +2,9 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** [T-067](T-067-adversarial-el0-smoke-image.md) (the adversarial image exercises the same trust boundary end to end)
@@ -65,3 +66,7 @@ Follow the `start_prelude` precedent (`kernel/src/sched/mod.rs:850`, extracted f
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Delegated design decision | Use a pure selector plus constructors for bound and fail-closed context. Initialize the fallback table in shared BSP boot so bench uses the same invariant. Host tests cover fallback, and ordinary guests cover the integrated binding. |
 | 2026-12-12 | [Code](../../reviews/code-reviews/2026-12-12-phase-b2-step6.md), [security](../../reviews/security-reviews/2026-12-12-phase-b2-step6.md) | Both rounds approved through `19028f8`. `select_task_bindings` returns a complete typed binding or `None`. Host dispatch checks fallback effects after selection. Ordinary QEMU and the checked benchmark exercise bound dispatch. UNSAFE-2026-0010, 0014 and 0029 amendments are recorded. |
+
+### Completion — 2026-12-12
+
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`.

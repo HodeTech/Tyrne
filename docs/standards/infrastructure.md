@@ -72,6 +72,7 @@ These map directly to jobs that exist in [`.github/workflows/ci.yml`](../../.git
 - Offline documentation consistency and both isolated Python3.9+ stdlib fixture suites (`python3 tools/check-docs.py`, `python3 tools/test-check-docs.py`, `python3 tools/test-docs-metadata.py`) are failing steps in the same `lint-and-host-test` job under Accepted ADR-0043. This adds no required status context or app-binding change; see [supported checks and limits](../guides/ci.md#documentation-consistency).
 - Separate offline stored-repository footprint and real temporary-Git fixtures (`python3 tools/check-repo-footprint.py`, `python3 tools/test-repo-footprint.py`) run as failing steps in that existing lint job under Accepted ADR-0044. Its checkout supplies full history so historical add-then-delete artifacts are checked; no context/app/permission change. See [limits and input contract](../guides/ci.md#repository-footprint).
 - Clippy with `-D warnings`: `host-clippy` (`clippy --all-targets -- -D warnings` over `default-members`) for the host crates; `kernel-clippy` (`clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt -- -D warnings`) for the bare-metal BSP; and `cargo clippy -p tyrne-user -p tyrne-userland-hello --target aarch64-unknown-none -- -D warnings` for the bare-metal userland, after its image build in `kernel-build`. These are distinct target-aware commands; the BSP has no host test target.
+- Validate workflow syntax with actionlint 1.7.12 in the fast lane. Verify the pinned Linux x86-64 archive digest before use.
 - `shellcheck tools/*.sh` at default severity (`lint-and-host-test`), with `shellcheck --version` printed in the log. Suppress only demonstrated false positives with a scoped directive and a reason.
 - Isolated expected-failure lint probes (`tools/test-ci-gates.sh --shell` / `--userland`) assert that the corresponding real commands reject a deliberate regression with the expected diagnostic. Their success confirms rejection, not a failure of the production gate.
 - `cargo test` — host-runnable unit and integration tests over `default-members` (`lint-and-host-test`; re-run on stable by `host-stable-check`).
@@ -82,7 +83,7 @@ These map directly to jobs that exist in [`.github/workflows/ci.yml`](../../.git
 - Miri (Stacked Borrows) over the host-test suite (`miri`) — see §"Miri as a blocking gate" below.
 - Native ARM workspace check/clippy/test/Miri on `ubuntu-24.04-arm` (`arm64-host-check`), excluding only the BSP. Verify the actual ARM machine and Rust host; run the isolated arch-only hello clippy rejection probe after positive clippy. All four commands are mandatory; see [ci.md](../guides/ci.md#why-an-arm64-host-job) for exact commands. Its live required-check registration and full-policy read-back completed on 2026-10-12 after hosted green and both fresh rounds.
 
-- Single-core debug/release QEMU EL0 smoke (`qemu-smoke`, display `QEMU debug + release smoke (nightly)`) after matching userland/kernel builds, with `--int`. Debug requires greeting/exit/completion; release requires exit/completion and forbids greeting. Both reject panic/CPU-fault traces; explicit Bash/pipefail preserves smoke failure through `tee`, with an inherited-shell rejection guard. Synthetic trace fixtures and three isolated real kernel mutations must demonstrate intended rejection. Always-uploaded diagnostic artifacts retain production/probe traces and metadata for 14 days. Live required-check registration was completed on 2026-10-12 after corrected remote green and both fresh rounds, recorded in [T-034](../analysis/tasks/phase-b2/T-034-ci-qemu-smoke-job.md).
+- Debug/release QEMU validation including single-core EL0 smoke (`qemu-smoke`, display `QEMU debug + release smoke (nightly)`) after matching userland/kernel builds, with `--int`. Debug requires greeting/exit/completion; release requires exit/completion and forbids greeting. Both reject panic/CPU-fault traces; explicit Bash/pipefail preserves smoke failure through `tee`, with an inherited-shell rejection guard. Synthetic trace fixtures and three isolated real kernel mutations must demonstrate intended rejection. Always-uploaded diagnostic artifacts retain production/probe traces and metadata for 14 days. The [CI guide](../guides/ci.md#guest-smoke-and-diagnostic-artifacts) lists the additional SMP, admission, binding, timer, preemption, IPC, translation and linked stack checks in the same required job. Live required-check registration was completed on 2026-10-12 after corrected remote green and both fresh rounds, recorded in [T-034](../analysis/tasks/phase-b2/T-034-ci-qemu-smoke-job.md).
 
 ### Planned gates (not yet enforced)
 
@@ -116,7 +117,7 @@ The `miri` job runs the host-test suite under Stacked Borrows on the pinned nigh
 
 - `ubuntu-latest` (x86_64) for the standard toolchain matrix.
 - `ubuntu-24.04-arm` for mandatory native workspace check/clippy/test/Miri, including host-gated userland and excluding only the BSP; the job verifies the native machine/Rust host and has a 15-minute bound.
-- `qemu-system-aarch64` from `qemu-system-arm` on the `ubuntu-latest` smoke runner; the job records its version and has a 10-minute bound. Debug/release use one core, with no SMP claim.
+- `qemu-system-aarch64` from `qemu-system-arm` on the `ubuntu-latest` smoke runner; the job records its version and has a 20-minute bound. Debug and release retain the one-core smoke and qualify 1/2/3/4 CPUs with the linked QMP observer under [ADR-0050](../decisions/0050-qemu-secondary-start.md).
 - Real-hardware jobs (Raspberry Pi lab, when it exists) are self-hosted runners, off the PR hot path, running on release cadence.
 
 ## Performance harness
@@ -135,7 +136,7 @@ tools/perf-harness.sh --report=CONTEXT                          # also emit a ma
                                                                 # docs/analysis/reports/perf-baseline-YYYY-MM-DD-CONTEXT.md
 ```
 
-A run aborts non-zero if fewer than ⌈n/2⌉ of the `n` iterations produced a valid sample (i.e. the valid count must be at least half, rounding up — for odd `n` the threshold rounds up, so e.g. `n=5` requires ≥3 valid runs). Falling below that is treated as environmental (kernel image missing, QEMU not in PATH, host under heavy load) rather than a measurement worth aggregating.
+Weekly CI uses `--require-all` and requires 20 valid samples and zero failures. Local exploratory runs allow partial samples by default. Such a run aborts non-zero if fewer than ⌈n/2⌉ of the `n` iterations produced a valid sample (i.e. the valid count must be at least half, rounding up — for odd `n` the threshold rounds up, so e.g. `n=5` requires ≥3 valid runs). Falling below that is treated as environmental (kernel image missing, QEMU not in PATH, host under heavy load) rather than a measurement worth aggregating.
 
 ### Reporting discipline
 
@@ -146,7 +147,7 @@ A run aborts non-zero if fewer than ⌈n/2⌉ of the `n` iterations produced a v
 
 ### Counter caveat
 
-The harness measures the kernel's `now_ns()` delta. Under QEMU TCG that counter advances based on emulated instructions, so the band reflects translation-cache variance plus host-scheduler jitter rather than wall-clock time on real hardware. The numbers are useful for *relative* regression detection across a tight window of commits on the same host; they are not predictive of boot-time on real ARM silicon. When that question becomes load-bearing the harness gains a `--hardware` mode or the measurement moves to a self-hosted Pi runner — neither is in scope for v1.
+The harness measures the kernel's `now_ns()` delta. The [runner](../../tools/run-qemu.sh) does not request [instruction counting](https://www.qemu.org/docs/master/devel/tcg-icount.html). With the default QEMU virtual clock, time advances with the host clock while the VM runs. Host scheduling and translation can affect the band. The numbers are useful for *relative* regression detection across a tight window of commits on the same host; they are not predictive of boot-time on real ARM silicon. When that question becomes load-bearing the harness gains a `--hardware` mode or the measurement moves to a self-hosted Pi runner — neither is in scope for v1.
 
 ## Supply-chain security
 
@@ -242,6 +243,8 @@ The `supply-chain/` directory does not exist at HEAD — see [add-dependency](..
 - Self-hosted runners running code from untrusted PRs.
 
 ## References
+
+- [ADR-0050 — QEMU peer admission and verification](../decisions/0050-qemu-secondary-start.md).
 
 - [ADR-0044: Review evidence retention and delivery](../decisions/0044-review-evidence-retention.md).
 

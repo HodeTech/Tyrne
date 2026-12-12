@@ -10,6 +10,8 @@ Every use of `unsafe` is covered: `unsafe fn`, `unsafe impl`, `unsafe trait`, `u
 
 Safer alternatives are always preferred. `unsafe` is a last resort, not a convenience.
 
+For examples of this scope at an assembly boundary, see the [Phase C audit](../audits/unsafe-log.md#pr-51-second-corrective-scope-2026-12-12). The [run vectors](../../bsp-qemu-virt/src/run.rs) document the linked `global_asm!` input and its assembly callers. The enclosing block describes each `asm!` operation. The exported `#[unsafe(no_mangle)]` declarations explain the unique symbol and external ABI. A `#[unsafe(naked)]` handoff explains the required stack position and the corresponding `naked_asm!` body. Caller obligations in `# Safety` and the declaration's adjacent justification serve different purposes.
+
 ## Rules
 
 ### 1. Every `unsafe` use is justified in a `// SAFETY:` comment

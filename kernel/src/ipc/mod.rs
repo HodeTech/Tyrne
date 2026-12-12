@@ -47,6 +47,8 @@
 //! [adr-0017]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0017-ipc-primitive-set.md
 //! [adr-0032]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0032-endpoint-rollback-and-cancel-recv.md
 
+pub mod pinned;
+
 use crate::cap::{CapError, CapHandle, CapObject, CapRights, Capability, CapabilityTable};
 use crate::obj::endpoint::{EndpointArena, EndpointHandle};
 use crate::obj::notification::{NotificationArena, NotificationHandle};
@@ -117,7 +119,8 @@ pub enum IpcError {
     /// The capability nominated for transfer is invalid or stale.
     InvalidTransferCap,
     /// The receiver's capability table has no free slot; cap transfer aborted.
-    /// The message itself is not delivered — retry after freeing a slot.
+    /// The message remains pending. Only a caller able to release a slot can
+    /// retry successfully. The v1 EL0 ABI exposes no cap-drop syscall.
     ReceiverTableFull,
     /// The scheduler bridge's resume path observed an `ipc_recv` that still
     /// returned `Pending` after a cooperative context switch. Per
@@ -311,13 +314,30 @@ pub fn ipc_send(
     msg: Message,
     transfer: Option<CapHandle>,
 ) -> Result<SendOutcome, IpcError> {
-    let ep_handle = validate_ep_cap(caller_table, ep_cap, CapRights::SEND)?;
+    send_checked(
+        ep_arena,
+        queues,
+        ep_cap,
+        caller_table,
+        msg,
+        transfer,
+        |_| Ok(()),
+    )
+    .map(|(outcome, ())| outcome)
+}
+
+pub(crate) fn preflight_send(
+    table: &CapabilityTable,
+    ep_cap: CapHandle,
+    transfer: Option<CapHandle>,
+) -> Result<EndpointHandle, IpcError> {
+    let ep_handle = validate_ep_cap(table, ep_cap, CapRights::SEND)?;
 
     // Pre-flight: validate the transfer cap before touching endpoint state.
     // Also enforce the TRANSFER right: the caller must hold this right to
     // include the capability in an IPC message.
     if let Some(xfer) = transfer {
-        let xfer_cap = caller_table
+        let xfer_cap = table
             .lookup(xfer)
             .map_err(|_| IpcError::InvalidTransferCap)?;
         if !xfer_cap.rights().contains(CapRights::TRANSFER) {
@@ -325,10 +345,26 @@ pub fn ipc_send(
         }
     }
 
+    Ok(ep_handle)
+}
+
+fn send_checked<T>(
+    ep_arena: &mut EndpointArena,
+    queues: &mut IpcQueues,
+    ep_cap: CapHandle,
+    caller_table: &mut CapabilityTable,
+    msg: Message,
+    transfer: Option<CapHandle>,
+    live: impl FnOnce(EndpointHandle) -> Result<T, IpcError>,
+) -> Result<(SendOutcome, T), IpcError> {
+    let ep_handle = preflight_send(caller_table, ep_cap, transfer)?;
+
     // Confirm the endpoint handle is still live in the arena.
     ep_arena
         .get(ep_handle.slot())
         .ok_or(IpcError::StaleHandle)?;
+
+    let target = live(ep_handle)?;
 
     // Pre-flight: peek before any cap manipulation. A QueueFull return
     // preserves the live endpoint's state and the caller's capability table.
@@ -350,26 +386,20 @@ pub fn ipc_send(
     match core::mem::replace(state, EndpointState::Idle) {
         EndpointState::RecvWaiting => {
             *state = EndpointState::RecvComplete { msg, cap: owned };
-            Ok(SendOutcome::Delivered)
+            Ok((SendOutcome::Delivered, target))
         }
         EndpointState::Idle => {
             *state = EndpointState::SendPending { msg, cap: owned };
-            Ok(SendOutcome::Enqueued)
+            Ok((SendOutcome::Enqueued, target))
         }
         EndpointState::SendPending { .. } | EndpointState::RecvComplete { .. } => {
             // Excluded by the pre-check above; unreachable in correct code.
             //
-            // Note (C3-009): this unreachability is a *temporal* invariant —
-            // the `peek_state` queue-full check above runs, then this commit
-            // match runs, with nothing mutating the state in between because
-            // v1 is single-threaded cooperative (no interleaving between peek
-            // and commit). It is NOT a structural invariant. If a future
-            // change splits peek and commit across a yield / await / preemption
-            // point (B5+), a second sender could land a SendPending/RecvComplete
-            // in this window and make this branch reachable, panicking in
-            // release. Re-audit when preemption lands (cross-ref ADR-0032
-            // §Context's preemption note); the defensive alternative is to
-            // return `Err(IpcError::QueueFull)` here.
+            // ADR-0032 and ADR-0053: the exclusive borrow covers peek,
+            // capability extraction and commit. Cooperative callers do
+            // not switch in that interval. Pinned callers hold the
+            // masked private borrow or the shared domain lock throughout.
+            // No intervening yield or competing queue writer is permitted.
             unreachable!()
         }
     }
@@ -585,7 +615,7 @@ pub fn ipc_cancel_recv(
 
 // The capability table applies ADR-0030's ordering before this layer maps
 // the result into its IPC error space.
-fn validate_ep_cap(
+pub(crate) fn validate_ep_cap(
     table: &CapabilityTable,
     ep_cap: CapHandle,
     required: CapRights,

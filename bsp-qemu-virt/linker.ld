@@ -29,7 +29,7 @@
  *
  * T-016 (ADR-0027) reserves the four low-identity bootstrap page-table frames;
  * T-022 (ADR-0033) adds the two high-half root frames (__boot_pt_l0_hh /
- * __boot_pt_l1_hh). All six live in `.bss` so the `_start` BSS-zero loop
+ * __boot_pt_l1_hh). These and the empty root live in `.bss` so the `_start` BSS-zero loop
  * pre-zeros them before `mmu_bootstrap` / `build_high_half_tables` run.
  */
 
@@ -48,12 +48,15 @@ SECTIONS {
     . = KBASE;
 
     .text : AT(ADDR(.text) - KERNEL_HH_OFFSET) {
+        __text_start = .;
         KEEP(*(.text.boot))
         /* aarch64 EL1 exception vector table — VBAR_EL1 requires 2 KiB
          * (2048-byte) alignment per ARM ARM §D11.2. */
         . = ALIGN(2048);
         KEEP(*(.text.vectors))
+        KEEP(*(.text.secondary))
         *(.text .text.*)
+        __text_end = .;
     }
 
     .rodata : AT(ADDR(.rodata) - KERNEL_HH_OFFSET) ALIGN(8) {
@@ -103,17 +106,34 @@ SECTIONS {
         . = . + 4096;
         __boot_pt_l1_hh = .;
         . = . + 4096;
+        /* Permanent empty ASID-0 root. Never installed during C1. */
+        __empty_l0 = .;
+        . += 4096;
         __boot_pt_end = .;
         . = ALIGN(8);
         __bss_end = .;
     }
 
-    . = ALIGN(16);
+    /* ADR-0050: one permanent 16 KiB stack for each possible peer. */
+    . = ALIGN(4096);
+    __secondary_stacks = .;
+    . = . + 3 * __peer_stack_bytes;
     __stack_bottom = .;
     . = . + 64K;
     __stack_top = .;
 
+    ASSERT(KERNEL_HH_OFFSET == 0xffffffff00000000 && (__empty_l0 & 4095) == 0 &&
+           __empty_l0 - KERNEL_HH_OFFSET < 0x100000000,
+           "empty L0 must have a low 32-bit physical address")
+    ASSERT(__boot_pt_end <= __secondary_stacks && (__secondary_stacks & 4095) == 0 &&
+        __stack_bottom - __secondary_stacks == 3 * __peer_stack_bytes && (__stack_top & 4095) == 0,
+        "kernel: bootstrap tables and aligned stacks must be disjoint")
     /* Low physical address of `_start`, used as the forced-low ELF entry. */
+    ASSERT((tyrne_secondary & 3) == 0 && tyrne_secondary >= __text_start &&
+        tyrne_secondary < __text_end && (tyrne_park_vectors & 2047) == 0,
+        "kernel: invalid secondary entry or parked vectors")
+    ASSERT(!DEFINED(tyrne_run_vectors) || (tyrne_run_vectors & 2047) == 0,
+        "kernel: run vectors must be 2 KiB aligned")
     _start_phys = _start - KERNEL_HH_OFFSET;
     ASSERT(_start_phys == KERNEL_IMAGE_PHYS_BASE,
         "kernel: physical entry must match the configured image base")
@@ -128,7 +148,7 @@ SECTIONS {
     ASSERT(KERNEL_IMAGE_PHYS_BASE >= PMM_EXTENT_START,
         "kernel: image starts below the PMM RAM window")
     /* The kernel sections must fit in the physical reservation before the stack. */
-    KERNEL_IMAGE_PHYS_LIMIT = __stack_bottom - KERNEL_HH_OFFSET;
+    KERNEL_IMAGE_PHYS_LIMIT = __secondary_stacks - KERNEL_HH_OFFSET;
     BOOT_STACK_PHYS_END = __stack_top - KERNEL_HH_OFFSET;
     ASSERT(KERNEL_IMAGE_PHYS_LIMIT >= KERNEL_IMAGE_PHYS_BASE &&
         BOOT_STACK_PHYS_END >= KERNEL_IMAGE_PHYS_LIMIT,
