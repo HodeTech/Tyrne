@@ -133,5 +133,5 @@ Peer task ownership requires the C2 decision. C1 deliberately leaves the seconda
 
 - [BSP Rust setup and panic handler](../../bsp-qemu-virt/src/main.rs), [reset assembly](../../bsp-qemu-virt/src/boot.s), [linker](../../bsp-qemu-virt/linker.ld).
 - [Memory](memory-management.md), [exceptions](exceptions.md), [HAL](hal.md), [scheduler](scheduler.md), [task loader](task-loader.md).
-- [ADR-0035 PMM](../decisions/0035-physical-memory-manager.md), [ADR-0037 EL0 entry](../decisions/0037-el0-entry-context.md), [ADR-0038 user access](../decisions/0038-mmu-translate-and-user-access.md).
+- [ADR-0035 PMM](../decisions/0035-physical-memory-manager.md), [ADR-0037 EL0 entry](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption), [ADR-0038 user access](../decisions/0038-mmu-translate-and-user-access.md).
 - [Unsafe audit](../audits/unsafe-log.md), [QEMU guide](../guides/run-under-qemu.md).

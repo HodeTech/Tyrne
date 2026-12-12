@@ -131,7 +131,7 @@ A non-yielding task starves cooperative work; IRQ infrastructure does not make s
 
 - [IPC](ipc.md), [exceptions](exceptions.md), [boot](boot.md), [task loader](task-loader.md).
 - [Scheduler source and tests](../../kernel/src/sched/mod.rs), [BSP composition](../../bsp-qemu-virt/src/main.rs), [CPU context implementation](../../bsp-qemu-virt/src/cpu.rs).
-- [ADR-0037](../decisions/0037-el0-entry-context.md), [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md), [ADR-0031](../decisions/0031-initial-syscall-set.md).
+- [ADR-0037](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption), [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md), [ADR-0031](../decisions/0031-initial-syscall-set.md).
 
 ## Revision notes
 

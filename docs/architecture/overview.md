@@ -77,7 +77,7 @@ sequenceDiagram
 
 The BSP publishes the fail-closed empty caller table before starting scheduling and binds the real table/window to the current EL0 task. The EL1 IPC tasks and EL0 task interleave; the diagram does not require both EL1 tasks to finish before EL0 entry. There is no `BootInfo` handoff or userspace init/config parser in this path.
 
-The translation split follows [ADR-0027](../decisions/0027-kernel-virtual-memory-layout.md), [ADR-0033](../decisions/0033-kernel-high-half-migration.md) including its single-offset revision notes, and [ADR-0028](../decisions/0028-address-space-data-structure.md). The trusted loading and task wiring are described in [`task-loader.md`](task-loader.md); [ADR-0037](../decisions/0037-el0-entry-context.md) governs EL0 entry; [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md) defines USER-checked translation for syscall buffers.
+The translation split follows [ADR-0027](../decisions/0027-kernel-virtual-memory-layout.md), [ADR-0033](../decisions/0033-kernel-high-half-migration.md) including its single-offset revision notes, and [ADR-0028](../decisions/0028-address-space-data-structure.md). The trusted loading and task wiring are described in [`task-loader.md`](task-loader.md); [ADR-0037](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption) governs EL0 entry; [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md) defines USER-checked translation for syscall buffers.
 
 ### IPC
 

@@ -61,7 +61,7 @@ These are implemented interfaces, not provisional Phase-A sketches. Their exact 
 
 The QEMU context saves `x19`–`x28`, FP/LR/SP and `d8`–`d15` (lower 64 bits of `v8`–`v15`), as required by the cooperative ABI. This is not full asynchronous FP/SIMD preservation.
 
-The EL0 path is live: [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.md) supplies the context/trampoline, [T-024](../analysis/tasks/phase-b/T-024-task-create-from-image.md) creates the Task, and [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md) registers and runs the [ADR-0039](../decisions/0039-userland-build-pipeline.md) image. Before first ERET, the trampoline installs SP_EL0/ELR_EL1, selects EL0t with DAIF masked and scrubs `x0`–`x30`, `v0`–`v31`, FPCR/FPSR and both EL0 thread-ID registers, per [ADR-0037](../decisions/0037-el0-entry-context.md). This initial scrub does not prove ongoing FP/SIMD trap isolation. The current 4 KiB per-task SP_EL1 stack still needs high-water validation before the richer IRQ work identified in [Phase C](../roadmap/phases/phase-c.md).
+The EL0 path is live: [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.md) supplies the context/trampoline, [T-024](../analysis/tasks/phase-b/T-024-task-create-from-image.md) creates the Task, and [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md) registers and runs the [ADR-0039](../decisions/0039-userland-build-pipeline.md) image. Before first ERET, the trampoline installs SP_EL0/ELR_EL1, selects EL0t with DAIF masked and scrubs `x0`–`x30`, `v0`–`v31`, FPCR/FPSR and both EL0 thread-ID registers, per [ADR-0037](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption). This initial scrub does not prove ongoing FP/SIMD trap isolation. The current 4 KiB per-task SP_EL1 stack still needs high-water validation before the richer IRQ work identified in [Phase C](../roadmap/phases/phase-c.md).
 
 #### `Mmu`
 
@@ -73,7 +73,7 @@ The EL0 path is live: [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.
 
 #### `IrqController`
 
-[`IrqController`](../../hal/src/irq_controller.rs), [ADR-0011](../decisions/0011-irq-controller-trait.md), exposes `enable`, `disable`, `acknowledge() -> Option<IrqNumber>` and `end_of_interrupt`. Routing, priority and trigger configuration are not methods on this trait. BSP initialization configures GICv2 directly.
+[`IrqController`](../../hal/src/irq_controller.rs), [ADR-0011](../decisions/0011-irq-controller-trait.md) (original value type, revised by [ADR-0052](../decisions/0052-pinned-preemption.md)), exposes `enable`, `disable`, `acknowledge() -> Option<IrqNumber>` and `end_of_interrupt`. Routing, priority and trigger configuration are not methods on this trait. BSP initialization configures GICv2 directly.
 
 The current ISR acknowledges, handles the known timer source or panics after EOI for an unexpected nonspurious interrupt. It does not notify a userspace driver. Spurious acknowledge returns None without EOI. The default demo arms no deadline; installed IRQ support is distinct from demonstrated delivery.
 

@@ -152,7 +152,7 @@ Separate kernel-image/physmap permissions and full per-section W^X are future wo
 - [ADR-0029 — Raw-flat userspace image](../decisions/0029-initial-userspace-image-format.md)
 - [ADR-0030 — Syscall ABI](../decisions/0030-syscall-abi.md) and [ADR-0031 — Initial syscall set](../decisions/0031-initial-syscall-set.md)
 - [ADR-0033 — Kernel high-half](../decisions/0033-kernel-high-half-migration.md)
-- [ADR-0037 — EL0 entry context](../decisions/0037-el0-entry-context.md)
+- [ADR-0037 — EL0 entry context](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption)
 - [ADR-0039 — Userland build pipeline](../decisions/0039-userland-build-pipeline.md)
 - [Task-loader architecture](../architecture/task-loader.md)
 - [Two-task IPC demo](two-task-demo.md)

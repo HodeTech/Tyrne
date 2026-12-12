@@ -1,6 +1,6 @@
 # 0052 — Pinned round-robin scheduling and bounded interrupt entry
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik (Phase C technical decision delegated to Codex)
 

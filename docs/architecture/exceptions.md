@@ -6,7 +6,7 @@ The QEMU BSP installs EL1 vectors, handles current-EL timer IRQs and dispatches 
 
 ## Context
 
-[T-012](../analysis/tasks/phase-b/T-012-exception-and-irq-infrastructure.md) implemented vectors/GIC/timer support; [ADR-0011](../decisions/0011-irq-controller-trait.md) and [ADR-0010](../decisions/0010-timer-trait.md) define the traits. [T-021](../analysis/tasks/phase-b/T-021-syscall-dispatch.md), [ADR-0030](../decisions/0030-syscall-abi.md) and [ADR-0031](../decisions/0031-initial-syscall-set.md) added SVC dispatch. [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md) exercised real EL0 entry/exit, replacing the earlier EL1 proxy smoke. A [capability](../glossary.md) check belongs to syscall dispatch; trap entry supplies execution context, not authority by itself.
+[T-012](../analysis/tasks/phase-b/T-012-exception-and-irq-infrastructure.md) implemented vectors/GIC/timer support; [ADR-0011](../decisions/0011-irq-controller-trait.md) (original value type, revised by [ADR-0052](../decisions/0052-pinned-preemption.md)) and [ADR-0010](../decisions/0010-timer-trait.md) define the traits. [T-021](../analysis/tasks/phase-b/T-021-syscall-dispatch.md), [ADR-0030](../decisions/0030-syscall-abi.md) and [ADR-0031](../decisions/0031-initial-syscall-set.md) added SVC dispatch. [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md) exercised real EL0 entry/exit, replacing the earlier EL1 proxy smoke. A [capability](../glossary.md) check belongs to syscall dispatch; trap entry supplies execution context, not authority by itself.
 
 ## Design
 
@@ -137,4 +137,4 @@ Phase C owns atomic caller binding before C2/C3, then asynchronous FP/SIMD prote
 
 - [Boot](boot.md), [memory management](memory-management.md), [HAL](hal.md), [scheduler](scheduler.md), [security model](security-model.md).
 - [Kernel dispatcher and tests](../../kernel/src/syscall/dispatch.rs), [ABI](../../kernel/src/syscall/abi.rs), [unsafe audit](../audits/unsafe-log.md).
-- [ADR-0037](../decisions/0037-el0-entry-context.md), [ADR-0039](../decisions/0039-userland-build-pipeline.md).
+- [ADR-0037](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption), [ADR-0039](../decisions/0039-userland-build-pipeline.md).

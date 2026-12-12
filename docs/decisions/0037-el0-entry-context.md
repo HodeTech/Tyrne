@@ -1,8 +1,10 @@
 # 0037 — EL0 entry context (userspace register file + enter-EL0/`ERET` path)
 
-- **Status:** Accepted
+- **Status:** Superseded by 0052 (preemptive first-entry forecast only)
 - **Date:** 2026-05-31
 - **Deciders:** @cemililik
+
+> **Partially superseded by [ADR-0052](0052-pinned-preemption.md) (2026-12-12).** Cooperative entry stays masked. The preemptive path uses an initialized complete run frame. The original decision below is preserved for the historical record.
 
 ## Context
 

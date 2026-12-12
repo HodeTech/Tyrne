@@ -58,3 +58,4 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Codex | ADR-0052 simulation mapping in row order. 1. Admission and first-entry observations. 2. EL0 and EL1 IRQ, register, stack and spurious controls. 3–5. T-082 rotation, suspension, retirement, idle and stop tests. |
+| 2026-12-12 | Independent design reviewers | [Code](../../reviews/code-reviews/2026-12-12-phase-c-scheduler-design.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-scheduler-design.md) reviewed ADR-0052 in two rounds. Implementation gates remain open. |

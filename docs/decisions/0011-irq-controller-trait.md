@@ -1,10 +1,12 @@
 # 0011 — `IrqController` HAL trait signature (v1)
 
-- **Status:** Accepted
+- **Status:** Superseded by 0052 (acknowledgement and completion value only)
 - **Date:** 2026-04-20
 - **Deciders:** @cemililik
 
 > **Correction applied 2026-10-13, per [ADR-0036](0036-qemu-virt-gicv2-no-iommu-v1.md).** QEMU `virt` uses GICv2 in v1, not GICv3; the version-agnostic trait surface is unaffected. The original body is preserved.
+
+> **Partially superseded by [ADR-0052](0052-pinned-preemption.md) (2026-12-12).** The split object-safe operations remain. A single-use token preserves the full hardware acknowledgement for EOI. The original decision below is preserved for the historical record.
 
 ## Context
 

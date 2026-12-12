@@ -21,9 +21,11 @@ The live pointer to selected work, task states and review triggers. Dated banner
 
 ### Next work and review triggers
 
-Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. C2 passed local milestone review. File and review the C3 interrupt and scheduling decision before enabling the first new IRQ. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
+Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. C2 passed local milestone review. Verify [ADR-0052](../decisions/0052-pinned-preemption.md) interrupt entry and timer delivery before scheduling changes. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
 
 ### Last reviews
+
+C3 [design](../analysis/reviews/code-reviews/2026-12-12-phase-c-scheduler-design.md) and [independent security](../analysis/reviews/security-reviews/2026-12-12-phase-c-scheduler-design.md) reviews cover the interrupt and scheduling contract.
 
 [C2 milestone](../analysis/reviews/business-reviews/2026-12-12-phase-c2.md), [implementation and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-local.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-c-local.md) cover T-080.
 
