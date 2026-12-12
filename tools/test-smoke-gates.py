@@ -56,13 +56,15 @@ def main():
                                       stderr=subprocess.STDOUT, check=False).returncode
 
         def smoke(name, profile, env, elf, kind, expected, diagnostic="", cwd=REPO,
-                  expected_markers=None):
+                  expected_markers=None, debug_console=False):
             trace_dir = scratch / name
             trace_dir.mkdir()
             env = dict(env, TMPDIR=str(trace_dir))
             argv = [str(cwd / "tools/smoke.sh"), "--int", "--timeout", "5"]
             if profile == "release":
                 argv.append("--release")
+            if debug_console:
+                argv.append("--debug-console")
             argv.append(str(elf))
             output = artifacts / (name + ".output.log")
             rc = command(argv, cwd, env, output)
@@ -79,6 +81,7 @@ def main():
                           not any(fault in raw for fault in FAULTS))
             results["cases"].append({
                 "name": name, "kind": kind, "profile": profile, "exit": rc,
+                "debug_console": debug_console,
                 "expected_exit": expected, "diagnostic": diagnostic, "passed": passed,
                 "observed_markers": observed,
             })
@@ -103,23 +106,26 @@ def main():
             fixture = scratch / "fixture.trace"
             fixture_env["SMOKE_FIXTURE"] = str(fixture)
 
-            def synthetic(name, profile, lines, expected=1, diagnostic=""):
+            def synthetic(name, profile, debug_console, lines, expected=1, diagnostic=""):
                 fixture.write_text("\n".join(lines) + "\n")
                 smoke(name, profile, fixture_env, elf, "synthetic trace fixture",
-                      expected, diagnostic)
+                      expected, diagnostic, debug_console=debug_console)
 
             for profile in ("debug", "release"):
-                markers = [GREETING, EXIT, COMPLETE] if profile == "debug" else [EXIT, COMPLETE]
-                synthetic(profile + "-positive", profile, markers, expected=0)
-                for index, marker in enumerate(markers):
-                    synthetic(f"{profile}-missing-{index}", profile,
-                              [m for m in markers if m != marker],
-                              diagnostic=f"FAIL: '{marker}' marker missing")
-                for index, fault in enumerate(FAULTS):
-                    synthetic(f"{profile}-fault-{index}", profile, markers + [fault],
-                              diagnostic="FAIL: a panic / CPU-fault class appeared")
-            synthetic("release-greeting", "release", [GREETING, EXIT, COMPLETE],
-                      diagnostic="FAIL: release trace contains forbidden userspace greeting")
+                for enabled in (False, True):
+                    variant = f"{profile}-console-{'on' if enabled else 'off'}"
+                    markers = [GREETING, EXIT, COMPLETE] if enabled else [EXIT, COMPLETE]
+                    synthetic(f"{variant}-positive", profile, enabled, markers, expected=0)
+                    for index, marker in enumerate(markers):
+                        synthetic(f"{variant}-missing-{index}", profile, enabled,
+                                  [m for m in markers if m != marker],
+                                  diagnostic=f"FAIL: '{marker}' marker missing")
+                    for index, fault in enumerate(FAULTS):
+                        synthetic(f"{variant}-fault-{index}", profile, enabled, markers + [fault],
+                                  diagnostic="FAIL: a panic / CPU-fault class appeared")
+                    if not enabled:
+                        synthetic(f"{variant}-greeting", profile, enabled, [GREETING, EXIT, COMPLETE],
+                                  diagnostic="FAIL: console-disabled trace contains forbidden userspace greeting")
 
             if args.real:
                 tree = scratch / "tree"
@@ -155,16 +161,16 @@ def main():
                      f"FAIL: '{COMPLETE}' marker missing"),
                     ("real-release-greeting", "release", replace_once(original, completion,
                      'console.write_bytes(b"hello from userspace\\ntyrne: all tasks complete\\n");'),
-                     "FAIL: release trace contains forbidden userspace greeting"),
+                     "FAIL: console-disabled trace contains forbidden userspace greeting"),
                 )
                 for name, profile, mutated, diagnostic in variants:
                     source.write_text(mutated)
                     build = [str(tree / "tools/build-userland.sh")]
                     if profile == "release":
                         build.append("--release")
-                    for label, argv in (("userland", build),
-                                        ("kernel", ["cargo", "kernel-build"] +
-                                         (["--release"] if profile == "release" else []))):
+                    enabled = profile == "debug"
+                    kernel_build = ["cargo", "kernel-build-debug" if enabled else "kernel-build-release"]
+                    for label, argv in (("userland", build), ("kernel", kernel_build)):
                         log = artifacts / f"{name}.{label}.log"
                         if command(argv, tree, private_env, log) != 0:
                             raise RuntimeError(f"{name}: private {label} build failed; see {log}")
@@ -175,7 +181,8 @@ def main():
                     elif name == "real-omit-completion":
                         expected_markers[COMPLETE] = False
                     smoke(name, profile, private_env, kernel, "actual private kernel variant",
-                          1, diagnostic, cwd=tree, expected_markers=expected_markers)
+                          1, diagnostic, cwd=tree, expected_markers=expected_markers,
+                          debug_console=enabled)
                 source.write_text(original)
             results["completed"] = True
             print(f"PASS: {len(results['cases'])} smoke gate cases; "

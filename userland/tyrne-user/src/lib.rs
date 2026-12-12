@@ -34,10 +34,9 @@ use core::arch::asm;
 #[cfg(all(target_arch = "aarch64", target_os = "none"))]
 const SYS_TASK_EXIT: u64 = 4;
 
-/// `console_write` syscall number (`x8`), per [ADR-0031][adr-0031]. **Debug-gated**
-/// in the kernel (number `5` decodes to a syscall only in a debug build; a
-/// release kernel returns `BadSyscallNumber` and emits nothing). Restated
-/// userspace-side; the kernel authority is `SyscallNumber::ConsoleWrite as 5`.
+/// `console_write` syscall number (`x8`), per [ADR-0031][adr-0031].
+/// A kernel with the `debug-console` feature disabled returns
+/// `BadSyscallNumber` for this number.
 ///
 /// [adr-0031]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0031-initial-syscall-set.md
 #[cfg(all(target_arch = "aarch64", target_os = "none"))]
@@ -67,8 +66,7 @@ impl CapWord {
 /// for its debug console — the **T-027 ↔ T-028 interface** (per
 /// [ADR-0039][adr-0039]). It is the packed handle of the **root** capability of
 /// a freshly created table: index `0`, generation `0`, so the ABI packing
-/// `(generation << 16) | index` yields `0`. The EL0 wire-up (T-028) **must**
-/// seed the task's `DebugConsole` capability so it resolves to this handle
+/// `(generation << 16) | index` yields `0`. When the kernel enables `debug-console`, it seeds the task's `DebugConsole` capability so it resolves to this handle
 /// (`insert_root` into a fresh table yields index 0 / generation 0). Defined
 /// once here; not duplicated by value across the program and the seeding site.
 ///

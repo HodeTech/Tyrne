@@ -128,12 +128,27 @@ jobs:
         run: tools/test-ci-gates.sh --hal
       - name: cargo host-test
         run: cargo +"$NIGHTLY_PIN" host-test
+      - name: Host debug-console suite
+        run: |
+          cargo +"$NIGHTLY_PIN" clippy --all-targets --features tyrne-kernel/debug-console -- -D warnings
+          cargo +"$NIGHTLY_PIN" host-test --features tyrne-kernel/debug-console
+      - name: Userspace SDK host tests
+        run: |
+          cargo +"$NIGHTLY_PIN" clippy -p tyrne-user --all-targets -- -D warnings
+          cargo +"$NIGHTLY_PIN" test -p tyrne-user
       - name: cargo test --release (host crates)
         run: cargo +"$NIGHTLY_PIN" test --release
-      - name: Release-only syscall gate (both tests must run)
+      - name: Feature-disabled release syscall gate (both tests must run)
         run: tools/check-release-tests.sh
-      - name: Release profile negative regression probe (isolated)
+      - name: Feature-disabled release gate regression probe (isolated)
         run: tools/test-ci-gates.sh --release
+      - name: Release profile with debug-console enabled
+        shell: bash
+        run: |
+          LOG="$RUNNER_TEMP/debug-console-release-tests.log"
+          cargo +"$NIGHTLY_PIN" test --release -p tyrne-kernel --features debug-console | tee "$LOG"
+          grep -Fxq 'test syscall::abi::tests::console_write_is_available_with_debug_console ... ok' "$LOG"
+          grep -Fxq 'test syscall::dispatch::tests::console_write_emits_buffer_and_returns_byte_count ... ok' "$LOG"
       - name: QEMU tooling argument regression checks (stubbed)
         run: tools/test-qemu-tooling.sh
       - name: Smoke gate trace fixtures (synthetic, no guest)
@@ -185,6 +200,8 @@ jobs:
         run: cargo +"$NIGHTLY_PIN" kernel-build
       - name: cargo kernel-clippy
         run: cargo +"$NIGHTLY_PIN" kernel-clippy
+      - name: Debug-console kernel clippy
+        run: cargo +"$NIGHTLY_PIN" clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features debug-console -- -D warnings
       - name: BSP panic-family negative regression probe (isolated)
         run: tools/test-ci-gates.sh --bsp
       - name: Bare-metal userland clippy
@@ -261,12 +278,12 @@ jobs:
             exit 1
           fi
           grep -Fq "FAIL: 'tyrne: userspace task exited' marker missing" "$SMOKE_EVIDENCE/pipeline-probe.output.log"
-      - name: Build matching debug userland and kernel
+      - name: Build matching debug userland and diagnostic kernel
         run: |
           tools/build-userland.sh
-          cargo +"$NIGHTLY_PIN" kernel-build
-      - name: Debug EL0 smoke (actual guest)
-        run: TMPDIR="$SMOKE_EVIDENCE/debug" tools/smoke.sh --int target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/debug.output.log"
+          cargo +"$NIGHTLY_PIN" kernel-build-debug
+      - name: Debug EL0 console smoke (actual guest)
+        run: TMPDIR="$SMOKE_EVIDENCE/debug" tools/smoke.sh --int --debug-console target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/debug.output.log"
       - name: Build matching release userland and kernel
         run: |
           tools/build-userland.sh --release
@@ -334,7 +351,7 @@ jobs:
       - name: Native ARM64 Miri setup
         run: cargo +"$NIGHTLY_PIN" miri setup
       - name: Native workspace Miri (excl. only BSP)
-        run: cargo +"$NIGHTLY_PIN" miri test --workspace --exclude tyrne-bsp-qemu-virt
+        run: cargo +"$NIGHTLY_PIN" miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console
 
   # ─── Host stable check: host crates compile + test on stable ────────────
   # A genuine "the host-buildable crates compile and pass tests on stable
@@ -413,7 +430,7 @@ jobs:
       - name: cargo miri setup
         run: cargo +"$NIGHTLY_PIN" miri setup
       - name: cargo miri test (excl. BSP)
-        run: cargo +"$NIGHTLY_PIN" miri test --workspace --exclude tyrne-bsp-qemu-virt
+        run: cargo +"$NIGHTLY_PIN" miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console
 
   # ─── Coverage: informational ────────────────────────────────────────────
   # Produces an lcov report. Does NOT fail on a coverage drop today
@@ -464,4 +481,4 @@ jobs:
         # build) and the userland crates (tyrne-user / hello) host-compile only
         # as aarch64-gated stubs (ADR-0039) — coverage of never-run stubs is
         # meaningless and would only dilute the metric.
-        run: cargo llvm-cov --workspace --exclude tyrne-bsp-qemu-virt --exclude tyrne-user --exclude tyrne-userland-hello --summary-only
+        run: cargo llvm-cov --workspace --features tyrne-kernel/debug-console --exclude tyrne-bsp-qemu-virt --exclude tyrne-user --exclude tyrne-userland-hello --summary-only

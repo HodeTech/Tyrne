@@ -1431,8 +1431,8 @@ extern "C" fn kernel_main_high() -> ! {
             // `task_create_from_image` bridge (create_task + a root Task cap), then
             // resolve that Task cap back to the `TaskHandle` `add_user_task` needs.
             // The AS + Task caps live in `BOOTSTRAP_AS_TABLE` (kernel-side object
-            // management); the EL0 task's OWN caps (the debug console) are seeded
-            // into `USER_TASK_TABLE` (in the scheduler block below).
+            // management). The scheduler block below publishes the EL0 task's own
+            // table, optionally seeded by the debug-console feature.
             //
             // SAFETY: `BOOTSTRAP_AS_TABLE` was written in the bootstrap-AS block
             // far above; v1 is single-core + the scheduler is not yet started, so
@@ -1495,27 +1495,25 @@ extern "C" fn kernel_main_high() -> ! {
             .insert_root(cap_b)
             .expect("table B: insert_root failed");
 
-        // The EL0 task's OWN capability table (T-028): a single `DebugConsole` cap
-        // at the root slot, so the `hello` program's `console_write` resolves
-        // against its own caps (gate #3). A fresh table's first `insert_root` yields
-        // index 0 / generation 0 — the handle `tyrne_user::HELLO_CONSOLE_CAP` (= 0)
-        // that `hello` passes in `x0`.
-        let mut user_task_table = CapabilityTable::new();
-        let console_cap = user_task_table
-            .insert_root(Capability::new(
-                CapRights::CONSOLE_WRITE,
-                CapObject::DebugConsole,
-            ))
-            .expect("EL0 task: console cap insert_root failed");
-        // The T-027 <-> T-028 interface: `hello` hard-codes HELLO_CONSOLE_CAP = 0, so
-        // the seeded cap MUST resolve to (index 0, generation 0). Guaranteed by the
-        // fresh table, but asserted so a future change to `insert_root`'s allocation
-        // can't drift the contract silently (a mismatch would make the EL0
-        // `console_write` fail closed with InvalidHandle).
-        assert!(
-            console_cap.index() == 0 && console_cap.generation() == 0,
-            "EL0 task: DebugConsole cap must resolve to HELLO_CONSOLE_CAP (index 0, generation 0)"
-        );
+        // Hello has a dedicated table in every build. The diagnostic build
+        // also gives it the least-privilege console capability at the ABI
+        // handle `tyrne_user::HELLO_CONSOLE_CAP`.
+        let user_task_table = CapabilityTable::new();
+        #[cfg(feature = "debug-console")]
+        let user_task_table = {
+            let mut table = user_task_table;
+            let console_cap = table
+                .insert_root(Capability::new(
+                    CapRights::CONSOLE_WRITE,
+                    CapObject::DebugConsole,
+                ))
+                .expect("EL0 task: console cap insert_root failed");
+            assert!(
+                console_cap.index() == 0 && console_cap.generation() == 0,
+                "EL0 task: DebugConsole cap must resolve to HELLO_CONSOLE_CAP (index 0, generation 0)"
+            );
+            table
+        };
 
         // Publish IPC state before the scheduler starts.
         // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0001.

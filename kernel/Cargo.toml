@@ -16,5 +16,9 @@ tyrne-hal = { path = "../hal" }
 [dev-dependencies]
 tyrne-test-hal = { path = "../test-hal" }
 
+[features]
+# Privileged development syscall and its host test coverage.
+debug-console = []
+
 [lints]
 workspace = true

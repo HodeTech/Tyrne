@@ -8,13 +8,14 @@
 # trace to a log file, and reports the boot markers.
 #
 # Usage:
-#   tools/smoke.sh                       — debug build, 20s budget
-#   tools/smoke.sh --release             — release build
+#   tools/smoke.sh                       — debug build with console disabled
+#   tools/smoke.sh --debug-console       — enable and verify the userspace console
+#   tools/smoke.sh --release             — release build with console disabled
 #   tools/smoke.sh --int                 — add -d int,unimp (fault-class check)
 #   tools/smoke.sh --smp N               — positive core count
 #   tools/smoke.sh --timeout 30          — override the wall-clock budget (s)
 #   tools/smoke.sh <path/to/elf>         — explicit ELF
-#   tools/smoke.sh --release <elf>       — explicit ELF, release expectations
+#   tools/smoke.sh --debug-console <elf> — explicit ELF with console enabled
 #
 # Core count precedence: --smp N, then QEMU_SMP, then 1.
 # N > 1 is a tooling affordance; the current kernel has no SMP bring-up.
@@ -23,6 +24,7 @@
 set -euo pipefail
 
 PROFILE="debug"
+DEBUG_CONSOLE=off
 TO=20
 INT_FLAGS=()
 KERNEL=""
@@ -41,6 +43,7 @@ usage_error() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --release) PROFILE="release"; shift ;;
+        --debug-console) DEBUG_CONSOLE=on; shift ;;
         --int) INT_FLAGS=(-d "int,unimp"); shift ;;  # no guest_errors: PL011 noise interleaves the trace
         --timeout)
             [[ $# -ge 2 ]] || usage_error "--timeout requires a value"
@@ -74,12 +77,17 @@ fi
 # build.rs panics otherwise) and then the kernel, making this the one-command
 # integration entry point. An explicit ELF argument is used as-is (no build).
 if [[ -z "$KERNEL" ]]; then
-    REL_FLAG=""
-    [[ "$PROFILE" == "release" ]] && REL_FLAG="--release"
-    # shellcheck disable=SC2086  # word-split the optional --release flag
-    "$(dirname "$0")/build-userland.sh" $REL_FLAG
-    # shellcheck disable=SC2086
-    cargo kernel-build $REL_FLAG
+    USERLAND_BUILD=("$(dirname "$0")/build-userland.sh")
+    KERNEL_BUILD=(cargo kernel-build)
+    if [[ "$PROFILE" == "release" ]]; then
+        USERLAND_BUILD+=(--release)
+        KERNEL_BUILD+=(--release)
+    fi
+    if [[ "$DEBUG_CONSOLE" == "on" ]]; then
+        KERNEL_BUILD+=(--features debug-console)
+    fi
+    "${USERLAND_BUILD[@]}"
+    "${KERNEL_BUILD[@]}"
 fi
 
 [[ -z "$KERNEL" ]] && KERNEL="target/aarch64-unknown-none/${PROFILE}/tyrne-bsp-qemu-virt"
@@ -89,7 +97,7 @@ if [[ ! -f "$KERNEL" ]]; then
 fi
 
 LOG="${TMPDIR:-/tmp}/tyrne-smoke.$$.log"
-echo "smoke: $KERNEL  (budget ${TO}s)  log -> $LOG" >&2
+echo "smoke: $KERNEL ($PROFILE, debug-console=$DEBUG_CONSOLE, budget ${TO}s) log -> $LOG" >&2
 
 # The demo keeps spinning after completion and never exits on its own, so the
 # run must be bounded by a wall-clock timeout. Prefer coreutils `timeout(1)`
@@ -128,18 +136,18 @@ grep -nE "Taking exception|Translation fault|Permission fault|Data Abort|Prefetc
 # ── Gate (usable as a CI / regression check) ──────────────────────────────────
 # The demo keeps spinning after completion and is SIGTERM'd, so a non-zero QEMU
 # exit is expected and ignored above (|| true). Pass/fail is decided by the
-# trace contents, not QEMU's exit code. Debug requires greeting, task exit and
-# completion; release requires exit/completion and forbids the greeting.
-# Explicit ELFs still need --release to select release expectations.
+# trace contents. Every run requires exit and completion. The selected console
+# feature controls whether the userspace greeting must appear. Match the flags
+# to the build when supplying an existing ELF.
 # There must be no panic or CPU fault. `--int` uses `-d int,unimp` (no
 # `guest_errors`), so the pre-existing PL011 "data written to disabled UART"
 # noise does not interleave with the serial markers or the fault grep.
 rc=0
 REQUIRED_MARKERS=('tyrne: userspace task exited' 'tyrne: all tasks complete')
-if [[ "$PROFILE" == "debug" ]]; then
+if [[ "$DEBUG_CONSOLE" == "on" ]]; then
     REQUIRED_MARKERS=('hello from userspace' "${REQUIRED_MARKERS[@]}")
 elif grep -Fq 'hello from userspace' "$LOG"; then
-    echo "FAIL: release trace contains forbidden userspace greeting" >&2
+    echo "FAIL: console-disabled trace contains forbidden userspace greeting" >&2
     rc=1
 fi
 for marker in "${REQUIRED_MARKERS[@]}"; do

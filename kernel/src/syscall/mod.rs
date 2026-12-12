@@ -23,8 +23,7 @@
 //! - [`error`] — [`SyscallError`] + `From<CapError>` / `From<IpcError>` + the
 //!   stable numeric status encoding ([`SyscallError::as_status`]).
 //! - [`abi`] — the register frame types ([`SyscallArgs`] / [`SyscallReturn`] /
-//!   [`SyscallEffect`]), the [`SyscallNumber`] decode (with the release
-//!   debug-gate), and the value↔register packing (`Message`, outcomes,
+//!   [`SyscallEffect`]), the [`SyscallNumber`] decode (including the debug-console feature gate), and the value↔register packing (`Message`, outcomes,
 //!   `Option<CapHandle>` with the null sentinel).
 //! - [`user_access`] — [`UserAccessWindow`] + [`copy_from_user`] /
 //!   [`copy_to_user`]: validated, never-raw-deref access to user memory.

@@ -87,7 +87,7 @@ fi
 
 if [[ ! -f "$KERNEL" ]]; then
     echo "error: kernel image not found at $KERNEL" >&2
-    echo "hint: run 'cargo kernel-build' first (or 'cargo build --release --target aarch64-unknown-none -p tyrne-bsp-qemu-virt' for release)" >&2
+    echo "hint: build with 'cargo kernel-build', 'cargo kernel-build-debug' for the console, or 'cargo kernel-build-release'" >&2
     exit 1
 fi
 

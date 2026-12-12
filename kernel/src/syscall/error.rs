@@ -77,8 +77,8 @@ const IPC_STATUS_BASE: u64 = 0x200;
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum SyscallError {
     /// `x8` named no syscall in the v1 set — number `0` (reserved-invalid), a
-    /// number above the v1 ceiling, or a debug-gated number (`console_write`)
-    /// in a non-debug build. See [ADR-0031][adr-0031].
+    /// number above the v1 ceiling, or number 5 with the `debug-console`
+    /// feature disabled. See [ADR-0031][adr-0031].
     ///
     /// [adr-0031]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0031-initial-syscall-set.md
     BadSyscallNumber,

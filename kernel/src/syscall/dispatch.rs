@@ -139,7 +139,7 @@ pub struct SyscallContext<'a, M: Mmu> {
 /// Decode and execute one syscall, returning the trampoline's next action.
 ///
 /// **Panic-free on every syscall input.** An unrecognised number (including `0`
-/// and the debug-gated `console_write` in release) yields
+/// and number 5 without the `debug-console` feature) yields
 /// [`SyscallError::BadSyscallNumber`]; every capability / pointer failure yields
 /// a typed [`SyscallError`] as a value. No register-supplied value can drive
 /// this function to `panic!` / `unwrap` / `expect`.
@@ -154,8 +154,7 @@ pub struct SyscallContext<'a, M: Mmu> {
 #[must_use]
 pub fn dispatch<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: SyscallArgs) -> SyscallEffect {
     let Some(number) = SyscallNumber::decode(args.number) else {
-        // Number 0 (reserved-invalid), out-of-range, or console_write in a
-        // non-debug build (the release debug-gate): no capability is touched.
+        // Absent numbers are rejected before any capability lookup.
         return SyscallEffect::Resume(SyscallReturn::error(SyscallError::BadSyscallNumber));
     };
     match number {
@@ -229,10 +228,10 @@ fn sys_recv<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) -> SyscallR
     }
 }
 
-/// `console_write` (number `5`, debug-gated): emit a user buffer to the console.
+/// `console_write` (number `5`, feature-gated): emit a user buffer to the console.
 ///
 /// `x0` = debug-console cap handle, `x1` = user VA of the buffer, `x2` = length.
-/// [`SyscallNumber::decode`] only exposes this syscall in debug builds. The cap
+/// [`SyscallNumber::decode`] requires the `debug-console` feature. The cap
 /// must resolve, be [`CapKind::DebugConsole`][crate::cap::CapKind::DebugConsole], and carry
 /// [`CapRights::CONSOLE_WRITE`] (the [P1 / P4][principles] authority check).
 /// After authorization, lengths over [`MAX_CONSOLE_WRITE_LEN`] are rejected
@@ -373,7 +372,7 @@ fn validate_debug_console_cap(
               run_console_write threads the SyscallContext pieces"
 )]
 mod tests {
-    #[cfg(debug_assertions)]
+    #[cfg(feature = "debug-console")]
     use super::CONSOLE_WRITE_CHUNK;
     use super::{
         dispatch, select_task_bindings, FailClosedTable, SyscallCaller, SyscallContext,
@@ -389,16 +388,16 @@ mod tests {
     };
     use crate::syscall::error::SyscallError;
     use crate::syscall::user_access::UserAccessWindow;
-    #[cfg(debug_assertions)]
+    #[cfg(feature = "debug-console")]
     use tyrne_hal::MappingFlags;
-    #[cfg(debug_assertions)]
+    #[cfg(feature = "debug-console")]
     use tyrne_hal::VirtAddr;
     use tyrne_hal::{Mmu, PhysAddr, PhysFrame};
-    #[cfg(debug_assertions)]
+    #[cfg(feature = "debug-console")]
     use tyrne_test_hal::FakeUserMem;
     use tyrne_test_hal::{FakeAddressSpace, FakeConsole, FakeMmu};
 
-    #[cfg(debug_assertions)]
+    #[cfg(feature = "debug-console")]
     const ABI_CONSOLE_LIMIT: usize = 4096;
 
     // ── fixtures ─────────────────────────────────────────────────────────────
@@ -711,7 +710,7 @@ mod tests {
                 ))),
             );
         }
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "debug-console")]
         {
             // Data-plane: console_write fails closed via the empty table (the cap
             // gate rejects before the window / translate is ever consulted).
@@ -1032,7 +1031,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)] // console_write number 5 is debug-gated
+    #[cfg(feature = "debug-console")]
     fn console_write_exactly_one_chunk_emits_all_bytes() {
         // Boundary: len == CONSOLE_WRITE_CHUNK exercises the `offset < len` loop
         // termination exactly — one chunk, then offset == len.
@@ -1059,7 +1058,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)]
+    #[cfg(feature = "debug-console")]
     fn console_write_accepts_its_exact_byte_limit() {
         let (mut table, cap) = table_with_console_cap();
         let console = FakeConsole::new();
@@ -1102,7 +1101,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)]
+    #[cfg(feature = "debug-console")]
     fn console_write_checks_authority_before_rejecting_oversized_requests() {
         let (mut table, cap) = table_with_console_cap();
         let console = FakeConsole::new();
@@ -1150,7 +1149,7 @@ mod tests {
     // ── console_write: capability gate ───────────────────────────────────────
 
     #[test]
-    #[cfg(debug_assertions)] // console_write number 5 is debug-gated; release path tested separately
+    #[cfg(feature = "debug-console")]
     fn console_write_with_no_cap_returns_cap_invalid_handle_no_output() {
         // The cap gate fails first, before any range/translate — so an empty
         // translation surface + a never-read buffer pointer suffice.
@@ -1182,7 +1181,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)] // console_write number 5 is debug-gated; release path tested separately
+    #[cfg(feature = "debug-console")]
     fn console_write_with_wrong_kind_cap_returns_cap_wrong_kind() {
         let mut ep_arena = EndpointArena::default();
         let mut table = CapabilityTable::new();
@@ -1217,7 +1216,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)] // console_write number 5 is debug-gated; release path tested separately
+    #[cfg(feature = "debug-console")]
     fn console_write_checks_kind_before_a_missing_write_right() {
         let mut ep_arena = EndpointArena::default();
         let mut table = CapabilityTable::new();
@@ -1249,7 +1248,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)] // console_write number 5 is debug-gated; release path tested separately
+    #[cfg(feature = "debug-console")]
     fn console_write_without_write_right_returns_insufficient_rights() {
         let mut table = CapabilityTable::new();
         // Debug-console cap WITHOUT the CONSOLE_WRITE right.
@@ -1281,7 +1280,7 @@ mod tests {
     // ── console_write: happy path + fault ────────────────────────────────────
 
     #[test]
-    #[cfg(debug_assertions)] // console_write number 5 is debug-gated; release path tested separately
+    #[cfg(feature = "debug-console")]
     fn console_write_emits_buffer_and_returns_byte_count() {
         let (mut table, cons_cap) = table_with_console_cap();
         let console = FakeConsole::new();
@@ -1309,7 +1308,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)] // console_write number 5 is debug-gated; release path tested separately
+    #[cfg(feature = "debug-console")]
     fn console_write_spanning_multiple_chunks_emits_all_bytes() {
         // Exercise the chunking loop with a buffer larger than one chunk.
         let (mut table, cons_cap) = table_with_console_cap();
@@ -1336,7 +1335,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)] // console_write number 5 is debug-gated; release path tested separately
+    #[cfg(feature = "debug-console")]
     fn console_write_out_of_range_buffer_faults_without_output() {
         // Cap passes, but the buffer pointer falls outside the window → the
         // range first-gate rejects before any translate. (No mapping needed.)
@@ -1369,7 +1368,7 @@ mod tests {
     // ── gate #1: confused-deputy + all-or-nothing (ADR-0038) ─────────────────
 
     #[test]
-    #[cfg(debug_assertions)] // console_write number 5 is debug-gated
+    #[cfg(feature = "debug-console")]
     fn console_write_cap_ok_but_non_user_page_emits_nothing() {
         // THE confused-deputy regression: a holder of a valid debug-console cap
         // points at an in-window page that is mapped but NOT user-accessible
@@ -1403,7 +1402,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)] // console_write number 5 is debug-gated
+    #[cfg(feature = "debug-console")]
     fn console_write_multipage_second_page_unmapped_emits_nothing() {
         // All-or-nothing: page 0 is a valid USER page, the buffer spans into an
         // unmapped page 1. The up-front whole-range probe faults before any
@@ -1437,14 +1436,13 @@ mod tests {
         );
     }
 
-    // ── release debug-gate ───────────────────────────────────────────────────
+    // ── feature-disabled console ───────────────────────────────────────────────────
 
     #[test]
-    #[cfg(not(debug_assertions))]
-    fn console_write_number_is_bad_syscall_in_release_build() {
-        // In a release build the debug-gate drops console_write from the
-        // surface entirely, even for a holder of a valid debug-console cap —
-        // the number fails to decode before any cap / range / translate gate.
+    #[cfg(not(feature = "debug-console"))]
+    fn console_write_number_is_rejected_without_debug_console() {
+        // Feature-disabled dispatch rejects the number before checking even
+        // a valid debug-console capability or looking at the buffer.
         let (mut table, cons_cap) = table_with_console_cap();
         let console = FakeConsole::new();
         let (mmu, task_as) = empty_mmu_as();
