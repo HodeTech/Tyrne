@@ -15,8 +15,7 @@
 //! - UNSAFE-2026-0025 — per-call `Mmu::map` / `Mmu::unmap` page-table entry
 //!   writes; lands with the body of those methods (Stage 4).
 //! - UNSAFE-2026-0028 — `QemuVirtAddressSpace::from_existing_root` wraps the
-//!   already-live, populated bootstrap L0 root without zero-fill (distinct
-//!   from `create_address_space`'s zero-filled-root contract).
+//!   retained bootstrap L0 root and preserves its populated descriptors.
 //!
 //! [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
 //! [UNSAFE-2026-0023]: https://github.com/HodeTech/Tyrne/blob/main/docs/audits/unsafe-log.md
@@ -88,8 +87,8 @@ impl QemuVirtAddressSpace {
         self.root
     }
 
-    /// Construct a `QemuVirtAddressSpace` naming an already-live root
-    /// translation table.
+    /// Construct a `QemuVirtAddressSpace` naming a populated root with
+    /// live backing.
     ///
     /// Companion to [`Mmu::create_address_space`] for the bootstrap
     /// case (per [ADR-0028 §Simulation row 0][adr-0028]). `mmu_bootstrap`
@@ -175,9 +174,8 @@ unsafe impl Mmu for QemuVirtMmu {
     /// contract: `root` must be a [`PAGE_SIZE`]-sized physical frame that
     /// is exclusively owned by the caller for the lifetime of the
     /// resulting address space, zero-initialised and backed by directly
-    /// mapped QEMU RAM. (For the *already-
-    /// live* bootstrap root, use [`QemuVirtAddressSpace::from_existing_root`]
-    /// instead — its contract is the inverse: a populated, non-zero root.)
+    /// mapped QEMU RAM. [`QemuVirtAddressSpace::from_existing_root`]
+    /// preserves the populated bootstrap root and has its own contract.
     unsafe fn create_address_space(&self, root: PhysFrame) -> QemuVirtAddressSpace {
         // SAFETY: this body performs NO unsafe operation — it stores the
         // `PhysFrame` value (an aligned address) without dereferencing it.

@@ -62,10 +62,8 @@ pub const BOOTSTRAP_ADDRESS_SPACE_HANDLE: AddressSpaceHandle =
 /// value (`inner`). The per-AS generation tag lives in the arena slot
 /// per [ADR-0016][adr-0016] (mirrors [`crate::obj::endpoint::Endpoint`] /
 /// [`crate::obj::notification::Notification`] / [`crate::obj::task::Task`]).
-/// Per [ADR-0028 §Decision outcome][adr-0028]'s forward-compat note,
-/// fields like `asid: Option<Asid>` and per-AS reverse-mapping pointers
-/// land here additively when ADR-0033 (high-half migration) opens —
-/// not added today (CLAUDE.md non-negotiable #6, no speculative design).
+/// [ADR-0028 §Decision outcome][adr-0028] reserves space in the design
+/// for future per-address-space metadata such as ASIDs and reverse mappings.
 ///
 /// [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
 /// [adr-0028]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md
@@ -74,17 +72,12 @@ pub struct AddressSpace<M: Mmu> {
 }
 
 impl<M: Mmu> AddressSpace<M> {
-    /// Wrap an already-active [`Mmu::AddressSpace`] value as a
-    /// kernel-object.
+    /// Wrap the BSP's populated bootstrap address space as a kernel object.
     ///
-    /// Per [ADR-0028 §Simulation row 0][adr-0028]. The BSP first
-    /// materialises the inner value via a BSP-side
-    /// `Mmu::wrap_existing_root(root)` companion (does not allocate,
-    /// does not zero-fill, does not modify any page-table state —
-    /// just names the already-live root); this constructor then wraps
-    /// it with kernel-side metadata. **Does not** call
-    /// [`Mmu::create_address_space`] — that would re-zero the live L0
-    /// frame and break the running translation tables.
+    /// In the QEMU BSP, `QemuVirtAddressSpace::from_existing_root` first
+    /// names the populated reserved root after TTBR0 retirement. This
+    /// wrapper stores the BSP value as a kernel object and leaves those
+    /// descriptors intact, as required by [ADR-0028 §Simulation row 0][adr-0028].
     ///
     /// Used exactly once at boot, in BSP wiring (T-018 commit 5), for
     /// the bootstrap AS. All subsequent address spaces are constructed
@@ -106,7 +99,7 @@ impl<M: Mmu> AddressSpace<M> {
     /// identical to [`AddressSpace::wrap_bootstrap`] — both wrap an
     /// `M::AddressSpace` with kernel-side metadata — but the name
     /// documents the caller's intent: `wrap_bootstrap` for the
-    /// already-live bootstrap topology (commit 5 BSP path);
+    /// retained bootstrap topology (BSP boot path);
     /// `from_mmu_address_space` for the post-`Mmu::create_address_space`
     /// path (commit 3 cap-gated wrapper).
     #[must_use]
@@ -775,16 +768,10 @@ mod tests {
         PhysFrame::from_aligned(PhysAddr(addr)).expect("test addr must be page-aligned")
     }
 
-    /// Construct a `FakeAddressSpace` naming `root` via the `FakeMmu`'s
-    /// `create_address_space` (which is the `FakeMmu`'s "wrap existing
-    /// root" surrogate — it doesn't modify the input frame, just
-    /// records it). In production the bootstrap path uses
-    /// `Mmu::wrap_existing_root` instead, but `FakeMmu` doesn't have a
-    /// separate wrap surface — its `create_address_space` is already
-    /// pure (no zero-fill).
+    /// Construct an opaque fake address-space value for wrapping tests.
     fn fake_inner(mmu: &FakeMmu, root: PhysFrame) -> <FakeMmu as Mmu>::AddressSpace {
-        // SAFETY: FakeMmu::create_address_space is pure host-side code
-        // that constructs a HashMap-backed mock; no UB possible.
+        // SAFETY: the aligned frame is an opaque identity in this fake.
+        // FakeMmu neither dereferences it nor installs a hardware root.
         unsafe { mmu.create_address_space(root) }
     }
 
@@ -938,7 +925,7 @@ mod tests {
         let mut arena: AddressSpaceArena<FakeMmu> = AddressSpaceArena::new();
         let mut table = CapabilityTable::new();
 
-        // Bootstrap AS: wrap the already-active inner + alloc arena slot.
+        // Wrap the fake bootstrap address space and allocate its arena slot.
         let bootstrap_inner = fake_inner(&mmu, frame(0x4000_0000));
         let bootstrap_as = AddressSpace::wrap_bootstrap(bootstrap_inner);
         let as_handle = create_address_space(&mut arena, bootstrap_as).unwrap();
