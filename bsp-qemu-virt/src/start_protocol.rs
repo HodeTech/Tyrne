@@ -61,6 +61,28 @@ impl Rendezvous {
         }
     }
 
+    pub(crate) fn entering(&self, id: usize) -> bool {
+        (1..MAX).contains(&id)
+            && id < self.count.load(Ordering::Acquire) as usize
+            && self.phase.load(Ordering::Acquire) == STARTING
+            && self.slots[id].load(Ordering::Acquire) == ENTERING
+    }
+
+    pub(crate) fn masks(&self) -> (u32, u32) {
+        let count = self.count.load(Ordering::Acquire);
+        let present = if (1..=4).contains(&count) {
+            (1 << count) - 1
+        } else {
+            0
+        };
+        let online = if self.phase.load(Ordering::Acquire) == COMPLETE {
+            present
+        } else {
+            0
+        };
+        (present, online)
+    }
+
     /// Only the primary may call this, once, after global initialization.
     /// CPU 0 alone writes count, requests and terminal phase. Lost peer
     /// claims can only set rejected. No unbounded exclusive retry here.

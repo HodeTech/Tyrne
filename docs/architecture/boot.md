@@ -16,7 +16,7 @@ The QEMU virt BSP takes a low physical ELF entry to a shared high-half EL1 kerne
 2. **Assembly initialization.** Set SP, enable FP/SIMD through CPACR_EL1, zero BSS, then branch to Rust `kernel_entry` with MMU off.
 3. **Translation migration.** Emit the early low-address UART marker, install low vectors, enable identity translation, build/activate TTBR1 and rebase PC/SP/VBAR high. `kernel_main_high` disables/nulls TTBR0 and flushes low translations.
 4. **Privileged setup.** Construct persistent high-address console/CPU, capture the boot timestamp, initialize PMM and wrap the bootstrap root as an AddressSpace. Load the real embedded hello image into its own AS. Configure GIC and report timer readiness; no deadline is armed by the default demo.
-5. **EL0 task bring-up.** Resolve loaded AS capability, create Task capability, resolve the Task, create its separate table and seed DebugConsole/CONSOLE_WRITE only with the debug-console feature, then publish that table and the empty fail-closed table before registration/dispatch. Register EL1 B, EL1 A, EL0 hello and separate idle fallback; publish the scheduler, admit the configured CPU set, then unmask DAIF.I.
+5. **EL0 task bring-up.** Resolve loaded AS capability, create Task capability, resolve the Task, create its separate table and seed DebugConsole/CONSOLE_WRITE only with the debug-console feature, then publish that table and the empty fail-closed table before registration/dispatch. Register EL1 B, EL1 A, EL0 hello and separate idle fallback; publish the scheduler, admit the configured CPU set, then keep DAIF masked through first dispatch.
 6. **Dispatch.** Start with B. When hello is selected, activate its TTBR0, restore initial context and ERET to EL0. Hello attempts console output and exits through two SVCs in both profiles. The remaining EL1 exchange completes; Task A prints completion/elapsed and spins. Exit does not reclaim the old Task/AS/table/frames.
 
 ### Bootstrap ownership
@@ -27,7 +27,7 @@ The historical [StaticCell](../glossary.md) has been retired. [Primary and Owned
 
 The [physical stub](../../bsp-qemu-virt/src/secondary.s) has a separate entry and never clears BSS. The original reset EL reaches the high primary continuation in x0. The banked GICv2 interface count must be one through four. Multiprocessor boot requires the EL1 HVC contract in [ADR-0050](../decisions/0050-qemu-secondary-start.md). The BSP checks PSCI version, both required features and the power state of every expected affinity before the first call.
 
-The [coordinator](../../bsp-qemu-virt/src/startup.rs) issues one CPU_ON64 at a time. The low stub validates the token, EL and full affinity, enables translations using both populated roots and branches high. It retires TTBR0, acquires the configured count and claims one slot before installing SP. Each winner initializes only its own bank, records its registers, release-publishes Ready in assembly and parks with DAIF masked. Only CPU 0 logs the records after acquire. It checks stack and code bounds, translation controls, unique GIC targets and powered-on affinity. One CPU bypasses the conduit.
+The [coordinator](../../bsp-qemu-virt/src/startup.rs) issues one CPU_ON64 at a time. The low stub validates the token, EL and full affinity, enables translations using both populated roots and branches high. It retires TTBR0, acquires the configured count and claims one slot before installing SP. Each winner initializes only its own bank, records its registers, release-publishes Ready in assembly and parks with DAIF masked. Only CPU 0 logs the records after acquire. It checks stack and code bounds, translation controls, unique GIC targets and powered-on affinity. The per-CPU scheduler bank addresses must be distinct and present and online masks must match the count. One CPU bypasses the conduit.
 
 A firmware error, duplicate claim during startup, invalid report or expired deadline prevents admission. [The protocol](../../bsp-qemu-virt/src/start_protocol.rs) has a one-second per-peer counter budget plus a poll bound. A late report cannot change a terminal phase. A startup exception takes the stackless park path, which can suppress the diagnostic. The [QMP observer](../../tools/check-smp.py) independently bounds emulator execution and checks actual parked PCs and masks. This qualifies the QEMU TCG board only. No peer dispatches a task in C1.
 
@@ -59,7 +59,7 @@ sequenceDiagram
     B->>B: resolve AS, mint/resolve Task, publish caller table
     B->>B: publish USER_TASK_TABLE and FAILCLOSED_TABLE
     B->>S: register B/A/hello/idle, publish
-    B->>B: admit configured cores, unmask IRQ, start
+    B->>B: admit configured cores and start masked
     S->>U: activate user TTBR0, restore context, ERET
     U->>B: console attempt SVC; exit SVC
     B->>S: terminate current without reclamation
@@ -109,7 +109,7 @@ The EL drop preserves masked DAIF through SPSR. PC-relative link/load uniformity
 
 ### Panic path
 
-A non-primary panic parks with DAIF masked before UART access. The primary panic handler chooses the low/high UART alias based on the current stack regime, reconstructs the console, writes `!! tyrne panic !!` and formatted PanicInfo, then spins. There is no general register dump, backtrace, reset or task-supervisor recovery. Unhandled-exception panic messages carry the class, ESR_EL1 and class id; unexpected-IRQ messages carry the IRQ identifier. The BSP handler emits these fields through formatted PanicInfo; the exception handlers do not pre-print or dump the saved frame. If bad translation also removes the vector/console mapping, diagnostic installation cannot guarantee recoverability.
+A non-primary panic parks with DAIF masked before UART access. The primary panic handler chooses the low/high UART alias based on the current stack regime, reconstructs the console, writes `!! tyrne panic !!` and formatted PanicInfo, then parks in the named masked rejection loop. There is no general register dump, backtrace, reset or task-supervisor recovery. Unhandled-exception panic messages carry the class, ESR_EL1 and class id; unexpected-IRQ messages carry the IRQ identifier. The BSP handler emits these fields through formatted PanicInfo; the exception handlers do not pre-print or dump the saved frame. If bad translation also removes the vector/console mapping, diagnostic installation cannot guarantee recoverability.
 
 ## Invariants
 

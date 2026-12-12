@@ -22,7 +22,7 @@ DISPATCH = "tyrne: starting cooperative scheduler"
 EXIT = "tyrne: userspace task exited"
 COMPLETE = "tyrne: all tasks complete"
 HELLO = "hello from userspace"
-FIELDS = "aff target pc sp stack el daif tcr ttbr0 ttbr1 mair sctlr".split()
+FIELDS = "aff target pc sp stack el daif tcr ttbr0 ttbr1 mair sctlr bank present online".split()
 
 
 def require(ok, why):
@@ -74,6 +74,19 @@ def linked(elf):
     for label in ("tyrne_peer_park", "tyrne_reject_wait"):
         pc = s[label]
         require(ins[pc] == "wfe" and ins[pc + 4].startswith(f"b {pc:#x} "), "invalid WFE park")
+    require(s["__empty_l0"] + 4096 == s["__boot_pt_end"] and s["__empty_l0"] % 4096 == 0
+            and s["__boot_pt_end"] - s["__boot_pt_start"] == 7 * 4096, "unprotected empty root")
+    switches = re.findall(r"^([0-9a-f]+) [tT] \S*3mmu10switch_low\S*$", listing, re.M)
+    require(len(switches) == 1, "expected a single post-bootstrap root writer")
+    writer = int(switches[0], 16)
+    body = subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn",
+                                    f"--start-address={writer}", f"--stop-address={writer + 1024}", elf],
+                                   text=True)
+    ops = [" ".join(op.partition("//")[0].lower().split()) for op in
+           re.findall(r"^[0-9a-f]+:\s+(.+)$", body.split("\n\n", 1)[-1], re.M)]
+    sequence = (r"dsb ish;msr ttbr0_el1, x\d+;isb;tlbi vmalle1;dsb ish;isb;msr ttbr0_el1, x\d+;"
+                r"mrs (x\d+), tcr_el1;and \1, \1, #0xffffffffffffff7f;msr tcr_el1, \1;isb")
+    require(re.search(sequence, ";".join(ops)), "missing empty-root invalidation interval")
     return symbols
 
 
@@ -125,8 +138,8 @@ def traces(log, trace, count, console, symbols, cpus, failure=None):
         for marker in markers:
             require(lines.count(marker) == 1 and lines.index(marker) > previous, f"missing, duplicate or unordered {marker}")
             previous = lines.index(marker)
-        for index, row in enumerate(records):
-            check_row(row, index, count, symbols, cpus[index])
+        banks = {check_row(row, index, count, symbols, cpus[index]) for index, row in enumerate(records)}
+        require(len(banks) == count, "scheduler bank reused across CPUs")
     require(trace.count("...handled as PSCI call") == calls, "firmware call not handled as PSCI")
     require(len(re.findall(re.escape(HVC) + r"\n\.\.\.from EL1 to EL2\n\.\.\.with ESR [^\n]+\n\.\.\.handled as PSCI call", trace)) == calls,
             "unexpected firmware exception origin")
@@ -154,12 +167,17 @@ def check_row(row, index, count, s, cpu):
             and v["el"] == 1 and v["daif"] == 0x3c0 and v["tcr"] == 0x2b5103590
             and v["ttbr0"] == 0 and v["ttbr1"] == s["__boot_pt_l0_hh"] - OFFSET
             and v["mair"] == 0xff00 and v["sctlr"] & 0x1005 == 0x1005, "wrong execution regime")
+    require(s["__bss_start"] <= v["bank"] < s["__boot_pt_start"] and v["bank"] % 8 == 0
+            and v["present"] == v["online"] == (1 << count) - 1, "invalid bank or membership")
     if index:
         check_park(cpu, s["tyrne_peer_park"])
         require(lo <= cpu["SP"] <= hi and cpu["SP"] % 16 == 0, "parked peer left assigned stack")
 
 
-def run(args):
+    return v["bank"]
+
+
+def run(args, verify=traces, stop_on=()):
     def expired(*_):
         raise TimeoutError("independent boot deadline exceeded")
 
@@ -203,7 +221,7 @@ def run(args):
                                                        **{"command-line": "info registers -a"}))
                     expired()
                 text = uart.read_text(errors="replace")
-                if any(marker in text for marker in (FAILED, UNSUPPORTED, "boot-to-end elapsed", "panic")):
+                if any(marker in text for marker in (FAILED, UNSUPPORTED, "boot-to-end elapsed", "panic", *stop_on)):
                     break
                 time.sleep(.01)
             time.sleep(.03)
@@ -216,7 +234,7 @@ def run(args):
             request("quit")
             require(q.wait(timeout=2) == 0, "emulator quit failed")
             require(hashlib.sha256(Path(args.elf).read_bytes()).hexdigest() == digest, "ELF changed during run")
-            traces(uart.read_text(), trace.read_text(), args.smp, args.debug_console, symbols, cpus, args.failure)
+            verify(uart.read_text(), trace.read_text(), args.smp, args.debug_console, symbols, cpus, args.failure)
         finally:
             signal.alarm(0)
             if q.poll() is None:

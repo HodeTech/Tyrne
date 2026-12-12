@@ -1,6 +1,6 @@
 # Scheduler design
 
-Tyrne's scheduler is single-core, cooperative and FIFO. It owns per-slot saved contexts and registration bindings, dispatches EL1 demo tasks and a real EL0 task, and switches through a raw-pointer bridge whose temporary mutable references end before the architectural switch. This chapter describes that current composition, including idle fallback, address-space activation and non-reclaiming task exit.
+Each initialized CPU owns a [pinned bank](../decisions/0051-pinned-core-state.md). CPU 0 alone dispatches the cooperative FIFO. It owns per-slot saved contexts and registration bindings, dispatches EL1 demo tasks and a real EL0 task, and switches through a raw-pointer bridge whose temporary mutable references end before the architectural switch. This chapter describes that current composition, including idle fallback, address-space activation and non-reclaiming task exit.
 
 > **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
@@ -40,11 +40,11 @@ stateDiagram-v2
     Blocked --> Ready: delivered message wakes receiver
 ```
 
-`Idle` is the state sentinel for an unregistered slot. `Ready` includes queued and currently executing tasks. `add_task` checks queue capacity before initializing context, then enqueues and records registration arrays. `QueueFull` leaves context and registration unchanged. The callers of `add_task`, `add_user_task` and `register_idle` must supply a live handle with a slot free of other registrations. The handle's generation and exclusive slot must remain valid for the full scheduler registration, including while a task is blocked. These are caller obligations. The dedicated idle task also occupies a slot even though it stays outside the ready queue.
+`Idle` is the state sentinel for an unregistered slot. `Ready` includes queued and currently executing tasks. `add_task` checks queue capacity before initializing context, then enqueues and records registration arrays. `QueueFull` leaves context and registration unchanged. The callers of `add_task`, `add_user_task` and `register_idle` must supply a live handle with a slot free of other registrations. The handle's generation and exclusive slot must remain valid for the full scheduler registration, including while a task is blocked. The registration paths also reject occupied slots, duplicate EL0 table identities and shared user handles. Exit marks a slot `Retired` and preserves backing. Dispatch checks the full registered handle. The dedicated idle task also occupies a slot even though it stays outside the ready queue.
 
 `add_user_task` additionally takes the AS handle and caller table pointer, initializes EL0 context/window and binds the kernel stack. It is live through [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.md), [T-024](../analysis/tasks/phase-b/T-024-task-create-from-image.md) and [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md), running the image built under [ADR-0039](../decisions/0039-userland-build-pipeline.md). Both profiles check stack geometry before registration. The caller must provide valid stack and context backing and keep the table and backing live for the registration lifetime.
 
-Current-task accessors read the current slot's registered AS/table/window. BSP syscall entry generation-resolves the AS and fails closed on incomplete binding, but it does not independently check Task generation or table-pointer identity. Trusted registration/lifetimes are load-bearing; see [overview](overview.md#syscall-surface).
+[ADR-0051](../decisions/0051-pinned-core-state.md) requires a matching live Task generation, registered AS, arena root and actual translation regime. A mismatch stops before dispatch or user return. The recorded table pointer is an opaque identity. The BSP verifies it against the owning slot and borrows that table for one call. A verified context missing its table or window receives empty authority and `NoCurrentTask` for control calls.
 
 `unblock_receiver_on(ep)` scans the bounded state array and queues the first matching blocked receiver. Depth-one IPC supplies the single-waiter discipline.
 
@@ -58,7 +58,7 @@ Without a ready task or idle, `start` panics as a boot programming error. The re
 
 The scheduler asks `Cpu` to mask/restore IRQ state and `ContextSwitch` to save/restore opaque contexts. QEMU preserves the cooperative ABI's callee-saved GPRs and lower `d8`–`d15`. When a task is selected later, its suspended `context_switch` call returns into that same task. First dispatch instead consumes the seeded EL1 entry or EL0 ERET trampoline.
 
-The scheduler calls an `activate_address_space: impl FnOnce(AddressSpaceHandle)` hook before switching when the selected AS requires it; first dispatch activates its selected root. QEMU installs TTBR0, clears EPD0 and invalidates ASID-0 translations. The EL0 trampoline does not install its own root. See [HAL](hal.md) and [memory management](memory-management.md).
+The scheduler calls an `activate_address_space: impl FnOnce(AddressSpaceHandle)` hook before switching when the selected AS requires it; first dispatch activates its selected root. QEMU crosses an empty-root interval and completes local ASID-0 invalidation before installing a user root. The EL0 trampoline does not install its own root. See [HAL](hal.md) and [memory management](memory-management.md).
 
 ### The raw-pointer bridge
 
@@ -96,6 +96,18 @@ sequenceDiagram
 ```
 
 In actual boot, B is registered before A, followed by EL0 hello and the separate idle fallback. A/B exchange one request/reply around hello's console/exit SVCs. Task B's final yield leaves Task A to print completion/elapsed and spin without yielding. [Fresh retained evidence](../analysis/reports/2026-10-13-t045-architecture-verification.md) confirms that composition, without proving all dispatch/error paths.
+
+## C2 ownership inventory
+
+| Storage or entry | Lifetime and access |
+|---|---|
+| `SCHED`, CPU/timer and GIC | Full affinity plus Entering claim for secondary initialization. One bank each, local witness for access. The banked timer/GIC use the executing CPU. Global distributor changes require CPU 0. |
+| Ordinary and perf stacks, saved context pointers | One lifetime owner per stack. The raw bridge passes stable pointers, with no scheduler reference or guard live across transfer. Only a returning switch restores its saved mask. |
+| Task and AS arenas, management table, bootstrap handle, PMM and MMU | CPU 0 only. Borrow arena and table before the bounded IRQ-masked PMM transaction. End the transaction before diagnostics or handoff. Seal all mappings before dispatch. |
+| Endpoint arena, queues, A/B tables and handles | CPU 0 only. Exclusive transaction or the audited raw bridge. No switch with an outstanding borrow. |
+| EL0 table, fallback and copy storage | Dedicated registered slot or typed empty fallback. Borrow checked against identity. Loader-owned pages retained through the last copy. The private paired perf caller has no task-control authority. |
+| Image bytes, perf phase and timing counters | Immutable image data. Single-CPU perf counters do not participate in peer admission. |
+| Console, boot clock, IRQ, panic and startup | CPU 0 owns output and time origin. Read only the local GIC from ordinary IRQ. Fatal diagnostics run masked. An Entering peer can complete local setup and publish before parking. See [boot](boot.md). |
 
 ## Invariants
 

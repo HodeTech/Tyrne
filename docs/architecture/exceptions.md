@@ -77,7 +77,7 @@ sequenceDiagram
     end
 ```
 
-The BSP gets table/window by current scheduler slot and generation-resolves the AS. Any missing/stale required component selects the empty table/window and disables current-task controls. No Task-generation or table-pointer identity revalidation is performed; trusted registration/lifetimes are the current assumption.
+[ADR-0051](../decisions/0051-pinned-core-state.md) requires a matching live Task generation, registered AS, arena root and actual translation regime. A mismatch stops before dispatch or user return. The recorded table pointer is an opaque identity. The BSP verifies it against the owning slot and borrows that table for one call. A verified context missing its table or window receives empty authority and `NoCurrentTask` for control calls.
 
 The decoder recognizes four default calls and number 5 with the `debug-console` feature. Disabled builds reject number 5 before capability lookup. When enabled, dispatch checks DebugConsole and CONSOLE_WRITE, then enforces the 4,096-byte limit. It validates the full range and normal USER pages before any output. Each 256-byte chunk rechecks its range and each page translation and permissions just before reading. DEVICE pages fault. The returned count covers bytes accepted for best-effort submission. IPC syscalls use bare primitives; blocking EL1 bridges are separate. [T-025](../analysis/tasks/phase-b/T-025-user-access-translation.md), [T-026](../analysis/tasks/phase-b/T-026-current-task-cap-table.md) and [ADR-0038](../decisions/0038-mmu-translate-and-user-access.md) supply the live user-memory/binding boundary.
 
@@ -97,7 +97,7 @@ On IRQ 27, the handler writes CNTV_CTL_EL0=`10`, EOIs and returns. It does not s
 
 ### Idle's `wfi` activation
 
-The installed idle entry loops WFI followed by `yield_now` with the activation callback; it does not explicitly unmask IRQs. First dispatch masks IRQs before abandoning its caller frame, and the cooperative context switch does not restore DAIF. The earlier boot-time DAIF.I clear therefore does not establish unmasked idle entry; see [scheduler](scheduler.md#idle-task-and-structural-non-emptiness). Under [ADR-0026](../decisions/0026-idle-dispatch-fallback.md) it is a **fallback**, never the FIFO head. T-012 replaced the interim spin body with WFI; later fallback fixes prevent it displacing real ready work.
+The installed idle entry loops WFI followed by `yield_now` with the activation callback; it does not explicitly unmask IRQs. First dispatch masks IRQs before abandoning its caller frame, and the cooperative context switch does not restore DAIF. Boot keeps DAIF masked through first dispatch; see [scheduler](scheduler.md#idle-task-and-structural-non-emptiness). Under [ADR-0026](../decisions/0026-idle-dispatch-fallback.md) it is a **fallback**, never the FIFO head. T-012 replaced the interim spin body with WFI; later fallback fixes prevent it displacing real ready work.
 
 Default boot ends in Task A's completion busy-spin, so that path never selects idle or demonstrates WFI wake. Timer/GIC installation is infrastructure; an actual mask-state check and armed-deadline workload are needed before claiming delivery or idle wake. Existing historical B1 completion/Miri results are not newly pending solely because this chapter is refreshed; the explicitly retained IRQ-take audit gap is the remaining separate issue.
 

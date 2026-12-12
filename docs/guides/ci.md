@@ -79,6 +79,7 @@ The CI matrix mirrors what a contributor should run locally before opening a PR:
 | Bare-metal build and Clippy with `--features perf-bench,debug-console` | `kernel-build`, with the matching image in each profile |
 | `tools/smoke.sh --debug-console --int` + `tools/smoke.sh --release --int` (matching images) | `qemu-smoke` |
 | `tools/check-el0-boundary-tests.sh` (named host rejection tests) | `lint-and-host-test` |
+| `python3 tools/test-core-bindings.py` (private debug/release yield, wrong-root and failed load guests) | `qemu-smoke` |
 | `python3 tools/check-smp.py --smp 4 <elf>` (linked/QMP boot, match console flags) and token, EL and count controls | `qemu-smoke` |
 | `python3 tools/test-smp.py` (synthetic parser controls) | `qemu-smoke` |
 | `tools/test-smoke-gates.sh` (synthetic traces) | `lint-and-host-test` and `qemu-smoke` |

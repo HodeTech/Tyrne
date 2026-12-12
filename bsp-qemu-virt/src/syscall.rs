@@ -21,8 +21,9 @@
 //! The ordinary userspace task takes the lower-EL path into this dispatcher.
 //!
 //! The scheduler supplies the running task's capability table, access window
-//! and resolved live address space. If any part is missing, dispatch uses
-//! the empty [fallback table][crate::FAILCLOSED_TABLE] and empty window.
+//! and resolved live address space. An invalid execution
+//! identity or root stops before dispatch. Only a verified task lacking
+//! authority uses the empty [fallback table][crate::FAILCLOSED_TABLE].
 //! The task-control operations return `NoCurrentTask` in that case.
 //!
 //! Audit: UNSAFE-2026-0029 (the trap-frame asm + this entry's frame
@@ -99,6 +100,87 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 // (T-026) the user-access window is **per task**, sourced from the scheduler's
 // current task (`current_user_window()`), not a fixed extent — see `syscall_entry`.
 
+type Execution = (
+    tyrne_kernel::obj::TaskHandle,
+    tyrne_kernel::mm::AddressSpaceHandle,
+    usize,
+);
+
+/// Complete all kernel borrows before applying a scheduling directive.
+fn dispatch_current(
+    args: SyscallArgs,
+    here: &crate::primary::Access,
+) -> (SyscallEffect, Execution) {
+    #[cfg(feature = "perf-bench")]
+    let bench_is_bound;
+
+    // Keep all registration and backing owners pinned through dispatch.
+    // Recorded table addresses are identities only (ADR-0051). Never
+    // dereference one. All guards end before any context handoff.
+    let expected;
+    let effect = {
+        let sched = crate::SCHED.borrow(here);
+        let tasks = crate::TASK_ARENA.borrow(here);
+        let arena = crate::AS_ARENA.borrow(here);
+        let Some((task, handle)) = sched.execution(&tasks) else {
+            crate::cpu::park()
+        };
+        let Some(space) = tyrne_kernel::mm::get_address_space(&arena, handle) else {
+            crate::cpu::park()
+        };
+        let space = space.inner();
+        let root = space.root().as_usize();
+        if handle == tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE
+            || !crate::mmu::installed(root)
+        {
+            crate::startup::reject();
+        }
+        expected = (task, handle, root);
+        let selected = select_task_bindings(
+            sched.current_user_table(),
+            sched.current_user_window(),
+            Some(space),
+        );
+        #[cfg(feature = "perf-bench")]
+        {
+            bench_is_bound = selected.is_some();
+        }
+        let mut fallback;
+        let mut table;
+        let caller = if let Some((identity, window, space)) = selected {
+            table = crate::USER_TASK_TABLE
+                .claim(here, identity)
+                .unwrap_or_else(|| crate::cpu::park());
+            // SAFETY: The live Task and root match the registration. Its
+            // private loaded leaves are disjoint from kernel storage and
+            // retained under the global edit seal. The checked table and
+            // arena borrows last through dispatch. Safe Rust cannot prove
+            // ownership of a user VA. Audit: UNSAFE-2026-0030.
+            unsafe { SyscallCaller::bound(&mut table, window, space) }
+        } else {
+            fallback = crate::FAILCLOSED_TABLE.borrow_mut(here);
+            SyscallCaller::fail_closed(&mut fallback, crate::BOOTSTRAP_AS.get(here))
+        };
+        let mut ctx = SyscallContext {
+            ep_arena: &mut crate::EP_ARENA.borrow_mut(here),
+            queues: &mut crate::IPC_QUEUES.borrow_mut(here),
+            caller,
+            console: crate::CONSOLE.get(here),
+            mmu: crate::MMU.get(here),
+        };
+        dispatch(&mut ctx, args)
+    };
+
+    // T-029 Phase 2 (perf-bench measurement build only): time consecutive EL0
+    // syscall round-trips kernel-side and, after N, force `Terminate` to end the
+    // bench EL0 task (handing off to the ctx/IPC benches). Feature-gated, so
+    // production `syscall_entry` is byte-identical. See `perf_bench`.
+    #[cfg(feature = "perf-bench")]
+    let effect = crate::perf_bench::el0_roundtrip_tick(effect, bench_is_bound, here);
+
+    (effect, expected)
+}
+
 /// Rust entry for the `SVC` sync trampoline (`vectors.s`).
 ///
 /// Reads the syscall number (`x8`) and arguments (`x0`–`x5`) from the saved
@@ -128,14 +210,10 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 /// any switch, honouring the [ADR-0021] discipline; (4) the frame writes touch
 /// only `x0`–`x7`, leaving the trampoline's restore of `x8`–`x30` + `SP_EL0` +
 /// `ELR_EL1` + `SPSR_EL1` intact; (5) **gate #3 (M4):** with a current EL0 task,
-/// `caller_table` is `&mut *current_user_table()` — a momentary `&mut` to the
-/// task's own capability table (a BSP static recorded by `add_user_task` via the
-/// [ADR-0021] raw-pointer bridge), lexically contained to this one `dispatch`
-/// call and never crossing a switch; with no current task, missing task window,
-/// capability table, or stale / absent task address-space handle, it is the empty `FAILCLOSED_TABLE`
-/// (every lookup → `InvalidHandle`) and `task_as` the never-dereferenced
-/// bootstrap-AS placeholder behind an empty window, so an incomplete running-task
-/// context names no capability and copies no byte (UNSAFE-2026-0014 Amendment).
+/// the identity must match the owner of a checked table borrow. The
+/// empty fallback is confined to a verified root without authority.
+/// Retired, unresolved or mismatched contexts stop before dispatch or
+/// return. All registration and table guards drop before a switch.
 /// **Rejected alternatives.** Passing a `&mut
 /// SyscallTrapFrame` from the asm is impossible (asm has no Rust references);
 /// holding the BSP statics behind a lock would deadlock the interrupts-masked
@@ -143,7 +221,7 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 ///
 /// Audit: UNSAFE-2026-0029 (trap-frame asm + frame access) + UNSAFE-2026-0010
 /// (`primary slot` pattern) + UNSAFE-2026-0014 (momentary `&mut` to kernel state,
-/// incl. the gate-#3 cap-table-pointer deref).
+/// including checked table access).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
     let here = crate::primary::require_primary();
@@ -160,61 +238,7 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
         }
     };
 
-    #[cfg(feature = "perf-bench")]
-    let bench_is_bound;
-
-    // SAFETY: build the dispatch context from the **running EL0 task's**
-    // bindings, sourced from the scheduler (gate #3 / T-026), or the FAIL-CLOSED
-    // default when the running-task syscall context is incomplete. `SCHED` /
-    // `EP_ARENA` / `IPC_QUEUES` / `CONSOLE` / `MMU` / `AS_ARENA` /
-    // `FAILCLOSED_TABLE` / `BOOTSTRAP_AS` are published before task dispatch
-    // in both ordinary and benchmark boot. Primary ownership plus masked interrupts
-    // prevent aliasing. The references drop after `dispatch` and never cross
-    // a switch. The `&mut *table_ptr` is the gate-#3 cap-table dereference
-    // (M4 — UNSAFE-2026-0014 Amendment; see this fn's `# Safety`). The
-    // running task's live user leaves were installed over dedicated PMM
-    // allocations, disjoint from kernel buffers. Fixed mappings and masked
-    // interrupts keep this proof valid through dispatch. Audit:
-    // UNSAFE-2026-0010 + UNSAFE-2026-0014 + UNSAFE-2026-0029 + UNSAFE-2026-0030.
-    let effect = unsafe {
-        let sched = &*crate::SCHED.borrow(&here);
-        let current_table = sched.current_user_table();
-        let current_as = sched.current_address_space_handle();
-        let current_window = sched.current_user_window();
-
-        let arena = &*crate::AS_ARENA.borrow(&here);
-        let space = current_as
-            .and_then(|handle| tyrne_kernel::mm::get_address_space(arena, handle))
-            .map(tyrne_kernel::mm::AddressSpace::inner);
-        let selected = select_task_bindings(current_table, current_window, space);
-        #[cfg(feature = "perf-bench")]
-        {
-            bench_is_bound = selected.is_some();
-        }
-        let mut fallback;
-        let caller = if let Some((table_ptr, window, space)) = selected {
-            SyscallCaller::bound(&mut *table_ptr, window, space)
-        } else {
-            fallback = crate::FAILCLOSED_TABLE.borrow_mut(&here);
-            SyscallCaller::fail_closed(&mut fallback, crate::BOOTSTRAP_AS.get(&here))
-        };
-        let mut ctx = SyscallContext {
-            ep_arena: &mut crate::EP_ARENA.borrow_mut(&here),
-            queues: &mut crate::IPC_QUEUES.borrow_mut(&here),
-            caller,
-            console: crate::CONSOLE.get(&here),
-            mmu: crate::MMU.get(&here),
-        };
-        dispatch(&mut ctx, args)
-    };
-
-    // T-029 Phase 2 (perf-bench measurement build only): time consecutive EL0
-    // syscall round-trips kernel-side and, after N, force `Terminate` to end the
-    // bench EL0 task (handing off to the ctx/IPC benches). Feature-gated, so
-    // production `syscall_entry` is byte-identical. See `perf_bench`.
-    #[cfg(feature = "perf-bench")]
-    let effect = crate::perf_bench::el0_roundtrip_tick(effect, bench_is_bound, &here);
-
+    let (effect, expected) = dispatch_current(args, &here);
     match effect {
         SyscallEffect::Resume(r) => {
             // SAFETY: write the status (x0) + payload (x1..x7) back into the
@@ -240,7 +264,7 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
             // v1" — ADR-0031). Reached only with a current task (the dispatcher
             // returns `Resume(NoCurrentTask)` when none — handled above).
             // NOTE: `hello` does not call task_yield, so this BSP path is wired
-            // but exercised only by a future userspace task; `yield_now`'s logic
+            // and exercised by the private yield fixture. `yield_now`'s logic
             // is host-tested, and `enter_el0` is one-shot so later resumes take
             // this cooperative path (UNSAFE-2026-0032).
             //
@@ -258,13 +282,17 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
                 );
                 // `yield_now`'s only `Err` is `NoCurrentTask`, which gate #3
                 // precludes here (this arm is reached only with a current task).
-                // Assert it so a broken invariant surfaces in debug instead of
+                // Stop on an unexpected result or stale resumption instead of
                 // being masked by the `OK_STATUS` below. task_yield "always
                 // succeeds in v1" (ADR-0031), so EL0 still resumes Ok.
-                debug_assert!(
-                    res.is_ok(),
-                    "task_yield: yield_now failed unexpectedly (NoCurrentTask should be precluded by gate #3): {res:?}"
-                );
+                if res.is_err()
+                    || crate::SCHED
+                        .borrow(&here)
+                        .execution(&crate::TASK_ARENA.borrow(&here))
+                        != Some((expected.0, expected.1))
+                {
+                    crate::cpu::park();
+                }
                 (*frame).x0_x1[0] = tyrne_kernel::syscall::OK_STATUS;
             }
         }
@@ -294,5 +322,9 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
                 );
             }
         }
+    }
+    // A yield may have replaced TTBR0 while this SVC was suspended.
+    if !crate::mmu::installed(expected.2) {
+        crate::cpu::park();
     }
 }

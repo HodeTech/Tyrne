@@ -113,7 +113,7 @@ After exclusive setup, [IrqLock](../../kernel/src/sync.rs) masks local interrupt
 
 ## Address-space objects
 
-[`AddressSpace<M>` and its eight-slot arena](../../kernel/src/mm/address_space.rs) wrap BSP root state in generation-checked handles. Slot zero wraps the already populated **low bootstrap root**, even after that root has been temporarily disabled; it is not TTBR1's high root. EL1 A/B/idle activate it with USER-clear mappings. Hello's separately created root maps its user image/stack; shared TTBR1 keeps privileged code reachable across swaps.
+[`AddressSpace<M>` and its eight-slot arena](../../kernel/src/mm/address_space.rs) wrap BSP root state in generation-checked handles. Slot zero wraps the already populated **low bootstrap root**, even after that root has been retired; it is not TTBR1's high root. EL1 A/B/idle use the protected empty L0 instead. The bootstrap handle identifies that policy. Hello's separately created root maps its user image/stack; shared TTBR1 keeps privileged code reachable across swaps.
 
 `cap_create_address_space` resolves an AddressSpace parent, checks DERIVE, narrowed rights, depth, arena and table capacity **before** root allocation. It creates/wraps the zeroed root, allocates the AS slot and derives a child cap. This is not insert_root and does not have the old capacity-after-allocation leak. It still trusts generic derivation's new-object correlation.
 
@@ -123,7 +123,9 @@ Task creation stores an AS handle; scheduler registration separately records it 
 
 ## TLB-invalidation scope
 
-Current `activate` installs TTBR0 with ASID 0, clears EPD0, then uses ISB, DSB ISHST, TLBI VMALLE1, DSB ISH and ISB. Per-address invalidation uses VAE1 with completion barriers; full invalidation uses VMALLE1. There is no ASID allocator or complete cross-core shootdown protocol. A future SMP design must revisit semantics/ownership; this chapter does not promise only the implementation body will change.
+[ADR-0051](../decisions/0051-pinned-core-state.md) uses a permanent empty low root between private ASID-0 roots. With all masks set, CPU 0 drains accesses, installs the empty L0, synchronizes, issues local VMALLE1 and completes DSB ISH and ISB before installing the selected root and clearing EPD0. The common writer checks TTBR0 and TCR. The isolated range test alternates actual reads at the same VA in two roots and verifies denial under the empty root.
+
+Every BSP instance shares a one-way edit seal. Map and unmap require primary boot ownership before admission or perf dispatch. Loader and range rollback run before sealing. A partial load failure ends the boot with residual objects quarantined. No published task frame returns to the allocator. Per-address invalidation uses VAE1 with completion barriers. [T-084](../analysis/tasks/phase-c/T-084-complete-cross-core-memory-protocol.md) owns synchronization and completion for shared mutation and reuse.
 
 ## Page-fault path
 

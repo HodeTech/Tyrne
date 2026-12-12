@@ -1220,6 +1220,48 @@ mod tests {
     }
 
     #[test]
+    fn creation_excludes_competing_commit_and_rejects_invalid_parent() {
+        use crate::sync::{Busy, IrqLock};
+        use tyrne_test_hal::FakeCpu;
+        let (_b, table, as_cap, _mmu, _arena, _pmm) = fixture(16);
+        let lock = IrqLock::new((table, TaskArena::default()));
+        let cpu = FakeCpu::new();
+        let image = loaded_image_with(as_cap);
+        std::thread::scope(|scope| {
+            lock.test_transaction(&cpu, |(table, tasks)| {
+                scope
+                    .spawn(|| {
+                        let peer = FakeCpu::with_core_id(1);
+                        assert_eq!(
+                            lock.try_with(&peer, |(t, a)| {
+                                task_create_from_image(&image, t, a, 2, CapRights::empty())
+                            }),
+                            Err(Busy)
+                        );
+                        assert!(peer.irqs_enabled());
+                    })
+                    .join()
+                    .unwrap();
+                let cap =
+                    task_create_from_image(&image, table, tasks, 1, CapRights::empty()).unwrap();
+                let CapObject::Task(h) = table.lookup(cap).unwrap().object() else {
+                    panic!("wrong type")
+                };
+                assert_eq!(tasks.get(h.slot()).unwrap().id(), 1);
+                let wrong = loaded_image_with(cap);
+                assert_eq!(
+                    task_create_from_image(&wrong, table, tasks, 3, CapRights::empty()),
+                    Err(TaskCreateError::InvalidAddressSpaceCap(CapError::WrongKind))
+                );
+                assert_eq!(tasks.values().count(), 1);
+                assert_eq!(table.lookup(cap).unwrap().object(), CapObject::Task(h));
+                assert!(table.lookup(as_cap).is_ok());
+            })
+            .unwrap();
+        });
+    }
+
+    #[test]
     fn task_create_from_image_rolls_back_task_on_cap_table_exhausted() {
         // When the cap table is full, step-3 insert_root fails AFTER step-2
         // created the task object; the task must be rolled back (no leak).

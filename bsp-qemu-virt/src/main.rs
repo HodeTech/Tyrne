@@ -49,7 +49,7 @@ use core::cell::UnsafeCell;
 use core::fmt::Write;
 mod primary;
 use core::panic::PanicInfo;
-use primary::{Owned, Primary};
+use primary::{Owned, PerCore, Primary};
 use tyrne_kernel::sync::IrqLock;
 
 use tyrne_hal::mmu::vmsav8::TCR_EL1_EPD0_BIT;
@@ -214,16 +214,16 @@ static USER_TASK_STACK: TaskStack = TaskStack::new();
 // ─── Global kernel state ──────────────────────────────────────────────────────
 
 /// The cooperative scheduler, concrete over the QEMU BSP CPU type.
-static SCHED: Owned<Scheduler<QemuVirtCpu>> = Owned::new();
+static SCHED: PerCore<core::cell::RefCell<Scheduler<QemuVirtCpu>>> = PerCore::new();
 
 /// The CPU handle — needed by `yield_now` and IPC bridge to mask IRQs.
-static CPU: Primary<QemuVirtCpu> = Primary::new();
+static CPU: PerCore<QemuVirtCpu> = PerCore::new();
 
 /// The GIC v2 controller handle. Constructed once in `kernel_entry`
 /// and accessed via `&` from `irq_entry` (the asm-trampoline-side
 /// dispatcher in `src/exceptions.rs`). Pre-T-012 v1 had no IRQ source;
 /// T-012 lights this up alongside the vector-table install.
-static GIC: Primary<QemuVirtGic> = Primary::new();
+static GIC: PerCore<QemuVirtGic> = PerCore::new();
 
 /// The PL011 console — used by task functions for diagnostic output.
 static CONSOLE: Primary<Pl011Uart> = Primary::new();
@@ -320,27 +320,25 @@ const USERSPACE_IMAGE_BASE_VA: usize = 0x0080_0000;
 /// wrapper needs a defined `sp`).
 const USERSPACE_STACK_PAGES: usize = 1;
 
-/// Scheduler activation-hook callback for address-space changes.
-///
-/// Passed to [`yield_now`] / [`ipc_send_and_yield`] /
-/// [`ipc_recv_and_yield`] / [`start`] as the `activate_address_space`
-/// closure parameter (per T-018 commit 4's scheduler-side hook).
-/// Looks up `handle` in [`AS_ARENA`] and invokes [`tyrne_hal::Mmu::activate`]
-/// via [`tyrne_kernel::mm::activate_address_space_handle`]. Stale
-/// handles are silently ignored — the scheduler's
-/// `task_address_space_handles` array stores only handles minted
-/// through the AS arena, so a stale hit indicates a use-after-free
-/// in scheduler state that no recovery here can fix; logging /
-/// panic would compound the failure during masked activation.
-///
-/// In v1 every task runs on the bootstrap AS, so the scheduler's
-/// `address_space_activation_target` helper short-circuits before
-/// ever invoking this function. The wiring is in place so future
-/// B5+ multi-AS userspace tasks slot in additively.
+/// Switch the low half only after verifying the selected task against
+/// both live arenas. Never install the privileged bootstrap identity root.
 fn activate_address_space(handle: tyrne_kernel::mm::AddressSpaceHandle) {
-    let here = crate::primary::require_primary();
+    let here = primary::require_primary();
+    let Some((_, expected)) = SCHED.borrow(&here).execution(&TASK_ARENA.borrow(&here)) else {
+        cpu::park();
+    };
+    if expected != handle {
+        cpu::park();
+    }
     let arena = AS_ARENA.borrow(&here);
-    tyrne_kernel::mm::activate_address_space_handle(&arena, handle, MMU.get(&here));
+    let Some(space) = tyrne_kernel::mm::get_address_space(&arena, handle) else {
+        cpu::park();
+    };
+    if handle == tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE {
+        mmu::activate_empty();
+    } else {
+        tyrne_hal::Mmu::activate(MMU.get(&here), space.inner());
+    }
 }
 
 // ─── IPC infrastructure ───────────────────────────────────────────────────────
@@ -367,17 +365,8 @@ static EP_CAP_B: Primary<CapHandle> = Primary::new();
 
 // ─── Syscall-boundary fail-closed fallback table (T-026 / gate #3) ────────────
 
-/// The **empty** capability table the syscall dispatcher resolves against when
-/// [`syscall::syscall_entry`] cannot resolve all three running-task bindings
-/// from the scheduler and arena. Initialized before both ordinary and
-/// benchmark EL0 dispatch (T-026 / T-066). Every cap lookup against it returns
-/// `CapError::InvalidHandle`, so a syscall issued with no running task names no
-/// capability — never an ambient table (the [ADR-0014] per-subject
-/// unforgeability holds). It is **never minted into**: a real EL0 task brings
-/// its own table, recorded in the scheduler by `add_user_task` and dereferenced
-/// by `syscall_entry`. Distinct from `TABLE_A` / `TABLE_B` (the IPC-demo tables).
-///
-/// [ADR-0014]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0014-capability-representation.md
+/// A verified execution context without authority receives this empty
+/// table. Stale execution identity or root stops before dispatch.
 static FAILCLOSED_TABLE: Owned<tyrne_kernel::syscall::FailClosedTable> = Owned::new();
 
 /// The first EL0 userspace task's own capability table (T-028). An enabled
@@ -390,14 +379,8 @@ static FAILCLOSED_TABLE: Owned<tyrne_kernel::syscall::FailClosedTable> = Owned::
 /// **empty** — the bench's rejected no-op `svc` touches no capability.
 static USER_TASK_TABLE: Owned<CapabilityTable> = Owned::new();
 
-/// Task kernel-object arena — global per [ADR-0016]. Although the v1 demo
-/// never reads this arena after `create_task` has returned the two
-/// `TaskHandle`s, global storage is the uniform pattern established by
-/// ADR-0016 for every kernel-object kind. Keeping `TaskArena` here (and
-/// not on `kernel_entry`'s stack) avoids a second BSP static-cell churn
-/// when task destruction / status-query APIs arrive in later Phase B work.
-///
-/// [ADR-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
+/// Task identity and AS registration remain live through every SVC and
+/// switch. Exit reserves the retired slot until the end of this boot.
 static TASK_ARENA: Owned<TaskArena> = Owned::new();
 
 // ─── Idle task ────────────────────────────────────────────────────────────────
@@ -696,6 +679,7 @@ extern "C" {
     /// Permanent reservation spanning all boot tables and stacks.
     static __boot_pt_start: u8;
     static __boot_pt_end: u8;
+    static __empty_l0: u8;
     static __secondary_stacks: u8;
     static __stack_bottom: u8;
     static __stack_top: u8;
@@ -959,7 +943,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
     // SAFETY: single-core; no concurrent writer exists before `start()`.
     // Audit: UNSAFE-2026-0010.
     CONSOLE.init(console);
-    CPU.init(cpu);
+    CPU.init(&here, cpu);
     // SAFETY: CONSOLE / CPU written just above. Audit: UNSAFE-2026-0010.
     let console = CONSOLE.get(&here);
     // SAFETY: as above. Audit: UNSAFE-2026-0010.
@@ -1000,7 +984,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
         console.write_bytes(b"tyrne: unsupported CPU topology\n");
         startup::reject();
     }
-    GIC.init(gic);
+    GIC.init(&here, gic);
 
     // ── PMM init — T-017 / ADR-0035 ──────────────────────────────────────────
     //
@@ -1038,7 +1022,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
     let primary_bottom =
         tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__stack_bottom) as usize));
     assert!(
-        table_end.0.checked_sub(tables.0) == Some(6 * PAGE_SIZE)
+        table_end.0.checked_sub(tables.0) == Some(7 * PAGE_SIZE)
             && tables.0 >= KERNEL_IMAGE_START
             && table_end <= stacks
             && stacks.0.is_multiple_of(PAGE_SIZE)
@@ -1455,7 +1439,16 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
 
         // Publish the scheduler before transferring control.
         // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
-        SCHED.init(sched);
+        SCHED.init(&here, core::cell::RefCell::new(sched));
+        mmu::seal();
+        #[cfg(feature = "mmu-range-test")]
+        {
+            let arena = AS_ARENA.borrow(&here);
+            let space = tyrne_kernel::mm::get_address_space(&arena, user_as_handle)
+                .expect("sealed user registration");
+            mmu::check_seal(*space.inner(), loaded.entry_va);
+            console.write_bytes(b"tyrne: mapping seal passed\n");
+        }
 
         // The B5 `+0x200` EL1-stub fail-closed smoke (T-026) is **retired** here:
         // a real EL0 task (`add_user_task` above) now exercises the syscall boundary
@@ -1467,11 +1460,8 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
             console.write_bytes(b"tyrne: secondary startup failed\n");
             startup::reject();
         }
-        // SAFETY: Only after publishing all objects and the initialized
-        // GIC may the primary accept IRQs. DAIFClr has no safe intrinsic.
-        // Keep a compiler memory barrier at admission. Audit: UNSAFE-2026-0020.
-        unsafe { core::arch::asm!("msr daifclr, #0x2", options(nostack)) };
-
+        // Keep all masks through first dispatch. Only an EL0 return
+        // may select a different PSTATE before the C3 IRQ gate.
         console.write_bytes(b"tyrne: starting cooperative scheduler\n");
 
         // Transfer control to Task B (the first ready task). Does not return.
@@ -1498,6 +1488,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
+    cpu::mask_fatal();
     primary::require_primary();
     // Pick the UART MMIO alias for the regime we panicked in, so the panic
     // prints in BOTH the early-boot (pre-migration, low identity) and the
@@ -1529,7 +1520,5 @@ fn panic(info: &PanicInfo) -> ! {
     let mut w = FmtWriter(&console);
     let _ = writeln!(w, "{info}");
 
-    loop {
-        core::hint::spin_loop();
-    }
+    startup::reject()
 }

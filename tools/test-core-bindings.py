@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Exercise ADR-0051 boundaries with private source copies and real EL0 guests."""
+
+import argparse
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("observer", ROOT / "tools/check-smp.py")
+guest = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(guest)
+require = guest.require
+BSP = Path("bsp-qemu-virt/src")
+YIELD = "tyrne: private yield"
+MISMATCH = "tyrne: private root mismatch"
+
+
+def replace(path, old, new):
+    contents = path.read_text()
+    require(contents.count(old) == 1, f"fixture anchor changed in {path}: {old}")
+    path.write_text(contents.replace(old, new))
+
+
+def control(tree, case):
+    main = tree / BSP / "main.rs"
+    svc = tree / BSP / "syscall.rs"
+    if case == "partial-load":
+        # Fail stack mapping only after the image leaf was actually installed.
+        anchor = "        // Walk L0 → L1 → L2, allocating intermediate tables when needed,"
+        replace(tree / BSP / "mmu.rs", anchor, """        if va.0 == 0x801000 {
+            assert!(self.translate(as_, VirtAddr(0x800000)).is_ok());
+            return Err(MmuError::AlreadyMapped);
+        }
+""" + anchor)
+    elif case == "wrong-root":
+        anchor = "        let root = space.root().as_usize();"
+        replace(svc, anchor, anchor + r'''
+        crate::mmu::activate_empty();
+        tyrne_hal::Console::write_bytes(crate::CONSOLE.get(here), b"tyrne: private root mismatch\n");''')
+    else:
+        # Use the existing clobber-aware SVC in this disposable SDK to
+        # request yield (3). Exit is unreachable unless it resumed with OK.
+        replace(tree / "userland/tyrne-user/src/lib.rs", 'const SYS_CONSOLE_WRITE: u64 = 5;', 'const SYS_CONSOLE_WRITE: u64 = 3;')
+        replace(tree / "userland/hello/src/main.rs", "let _ = console_write(HELLO_CONSOLE_CAP, GREETING);",
+                "if console_write(HELLO_CONSOLE_CAP, GREETING).is_err() { loop { core::hint::spin_loop(); } }")
+        replace(svc, "        SyscallEffect::Reschedule => {", r'''        SyscallEffect::Reschedule => {
+            tyrne_hal::Console::write_bytes(crate::CONSOLE.get(&here), b"tyrne: private yield\n");''')
+        # B and A return to the FIFO one more time. These additions run
+        # inside the existing exclusive cooperative switch blocks.
+        for anchor in ['.expect("task A: ipc_send failed");', '.expect("task B: yield_now after reply failed");']:
+            replace(main, anchor, anchor + '''
+        yield_now(SCHED.as_mut_ptr(&here), CPU.get(&here), activate_address_space)
+            .expect("fixture handoff");''')
+
+
+def verify(log, trace, count, console, symbols, cpus, case):
+    events = [line for line in trace.splitlines() if line.startswith("Taking exception")]
+    require(count == 1 and not console, "private control must run on one CPU without console authority")
+    if case == "yield":
+        guest.traces(log, trace, count, console, symbols, cpus)
+        require(log.count(YIELD) == 1 and log.index(YIELD) < log.index("received IPC") < log.index(guest.EXIT),
+                "yield did not suspend across a kernel task and resume")
+        return
+    guest.check_park(cpus[0], symbols["tyrne_reject_wait"])
+    require(guest.EXIT not in log and guest.COMPLETE not in log and guest.HELLO not in log,
+            "invalid state reached a normal outcome")
+    if case == "wrong-root":
+        require(log.count(MISMATCH) == 1 and "panic" not in log and events == [guest.SVC]
+                and guest.SVC + "\n...from EL0 to EL1" in trace
+                and "Exception return" not in trace.split(guest.SVC)[-1], "mismatched SVC returned")
+    else:
+        require(not events and guest.DISPATCH not in log and "tyrne: core " not in log
+                and log.count("!! tyrne panic !!") == 1 and "load_image failed" in log
+                and "MapFailed(MmuMapError(AlreadyMapped))" in log, "unproven failed load")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--artifacts", type=Path, help="retain private ELFs outside the source tree")
+    args = parser.parse_args()
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
+    print("Source", subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
+    with tempfile.TemporaryDirectory(prefix="tyrne-binding-") as tmp:
+        for case in ("yield", "wrong-root", "partial-load"):
+            tree = Path(tmp) / case
+            for raw in tracked.split(b"\0"):
+                if raw:
+                    relative = Path(os.fsdecode(raw))
+                    (tree / relative).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / relative, tree / relative)
+            control(tree, case)
+            target = tree / "target"
+            env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+            for profile in ("debug", "release"):
+                flags = ["--release"] if profile == "release" else []
+                for command in [["tools/build-userland.sh"], ["cargo", "kernel-build"]]:
+                    subprocess.run(command + flags, cwd=tree, env=env, check=True, timeout=120)
+                elf = target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt"
+                if args.artifacts:
+                    args.artifacts.mkdir(exist_ok=True, parents=True)
+                    shutil.copy2(elf, args.artifacts / f"{case}-{profile}.elf")
+                image = tree / "userland/hello/hello.bin"
+                print(case, profile, "EL0", hashlib.sha256(image.read_bytes()).hexdigest())
+                guest.run(argparse.Namespace(elf=elf, smp=1, debug_console=False, el2=False,
+                                             unimp=True, timeout=10, failure=case), verify, (MISMATCH,))
+                print("PASS", case, profile, flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -29,7 +29,7 @@
  *
  * T-016 (ADR-0027) reserves the four low-identity bootstrap page-table frames;
  * T-022 (ADR-0033) adds the two high-half root frames (__boot_pt_l0_hh /
- * __boot_pt_l1_hh). All six live in `.bss` so the `_start` BSS-zero loop
+ * __boot_pt_l1_hh). These and the empty root live in `.bss` so the `_start` BSS-zero loop
  * pre-zeros them before `mmu_bootstrap` / `build_high_half_tables` run.
  */
 
@@ -106,6 +106,9 @@ SECTIONS {
         . = . + 4096;
         __boot_pt_l1_hh = .;
         . = . + 4096;
+        /* Permanent empty ASID-0 root. Never installed during C1. */
+        __empty_l0 = .;
+        . += 4096;
         __boot_pt_end = .;
         . = ALIGN(8);
         __bss_end = .;

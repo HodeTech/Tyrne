@@ -1,6 +1,6 @@
 # Security model
 
-Tyrne aims to isolate mutually distrustful tasks through small privileged mechanisms, capability authority and explicit memory boundaries. The current pre-alpha implements single-core task dispatch with a trusted embedded EL0 image, capability-gated IPC/debug console and separate user translation. On [QEMU virt](../decisions/0050-qemu-secondary-start.md), C1 trusts the emulated PSCI conduit and up to three additional privileged CPUs. They establish private stacks and local interfaces, publish records, and park masked. They have no runnable task or user address space. This chapter distinguishes those mechanisms from the hostile-workload, fault-supervision, resource-lifecycle and hardware protections that remain future work.
+Tyrne aims to isolate mutually distrustful tasks through small privileged mechanisms, capability authority and explicit memory boundaries. The current pre-alpha implements single-core task dispatch with a trusted embedded EL0 image, capability-gated IPC/debug console and separate user translation. On [QEMU virt](../decisions/0050-qemu-secondary-start.md), C1 trusts the emulated PSCI conduit and up to three additional privileged CPUs. They establish private stacks, empty scheduler banks and local interfaces, publish records, and park masked. They have no runnable task or user address space. This chapter distinguishes those mechanisms from the hostile-workload, fault-supervision, resource-lifecycle and hardware protections that remain future work.
 
 > **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
@@ -18,7 +18,7 @@ The architectural target is a compromised userspace component attempting to acce
 
 #### Assumed attacker capabilities
 
-An EL0 caller can choose syscall numbers/register payloads, fabricate handle bits and attempt invalid user ranges. The decoder exposes only send, receive, self-yield, self-exit and the feature-gated debug console. The BSP chooses the current slot's registered table/window and generation-resolves its AS; incomplete binding fails closed. It does not independently revalidate Task generation/table-pointer identity. Current trusted registration and lifetimes remain part of the boundary.
+The embedded EL0 program can supply arbitrary register words and invalid ranges. Exposed operations remain send, receive, self-yield, self-exit and optional diagnostic output. [ADR-0051](../decisions/0051-pinned-core-state.md) requires a matching live Task generation, registered AS, arena root and actual translation regime. A mismatch stops before dispatch or user return. The recorded table pointer is an opaque identity. The BSP verifies it against the owning slot and borrows that table for one call. A verified context missing its table or window receives empty authority and `NoCurrentTask` for control calls.
 
 The only loaded image is built from in-tree Rust and embedded by the BSP. There is no arbitrary-image or physical-memory-management service. Before untrusted loading/service exposure, the [Phase E](../roadmap/phases/phase-e.md) ownership, derive-correlation, mapping and lifecycle work must accompany the relevant exposure; [Phase C](../roadmap/phases/phase-c.md) has earlier prerequisites where richer scheduling would expose those assumptions.
 

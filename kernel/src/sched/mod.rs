@@ -157,6 +157,8 @@ impl<const N: usize> SchedQueue<N> {
 pub enum TaskState {
     /// Slot is not occupied by a live task.
     Idle,
+    /// Terminal registration. Its stack, slot, table and root stay reserved.
+    Retired,
     /// Task is in the ready queue or currently running.
     Ready,
     /// Task is waiting for a message on an endpoint.
@@ -174,6 +176,10 @@ pub enum TaskState {
 pub enum SchedError {
     /// No task is currently running; the operation requires a current task.
     NoCurrentTask,
+    /// The registration conflicts with an occupied slot, table or user root.
+    Occupied,
+    /// A user binding must include a table and a nonempty private range.
+    InvalidBinding,
     /// The ready queue is full.
     ///
     /// Produced at registration by [`Scheduler::add_task`] and
@@ -359,6 +365,56 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
         }
     }
 
+    /// Check the initial local bank before publishing CPU readiness.
+    #[must_use]
+    pub fn before_dispatch(&self, populated: bool) -> bool {
+        self.current.is_none()
+            && self.idle.is_some() == populated
+            && self.ready.is_empty() != populated
+            && self.task_handles.iter().any(Option::is_some) == populated
+    }
+
+    fn live_index(&self, handle: TaskHandle) -> Option<usize> {
+        let idx = handle.slot().index() as usize;
+        (self.task_handles.get(idx) == Some(&Some(handle))
+            && self.task_states[idx] == TaskState::Ready
+            && self.task_address_space_handles[idx].is_some())
+        .then_some(idx)
+    }
+
+    #[allow(clippy::expect_used, reason = "a stale context cannot be dispatched")]
+    fn dispatch_index(&self, handle: TaskHandle) -> usize {
+        self.live_index(handle).expect("stale scheduler context")
+    }
+
+    /// Check the active registration against the arena, including generation
+    /// and the AS established at task creation. The caller keeps both pinned.
+    #[must_use]
+    pub fn execution(
+        &self,
+        tasks: &crate::obj::TaskArena,
+    ) -> Option<(TaskHandle, AddressSpaceHandle)> {
+        let handle = self.current?;
+        let idx = self.live_index(handle)?;
+        let space = self.task_address_space_handles[idx]?;
+        (crate::obj::task::get_task(tasks, handle)?.address_space_handle() == space)
+            .then_some((handle, space))
+    }
+
+    #[allow(
+        clippy::expect_used,
+        reason = "exit requires a live, registered caller"
+    )]
+    fn retire_current(&mut self) {
+        let handle = self.current.take().expect("exit without a current task");
+        let idx = self.dispatch_index(handle);
+        assert_ne!(self.idle, Some(handle), "idle cannot exit");
+        self.task_states[idx] = TaskState::Retired;
+        self.task_user_windows[idx] = None;
+        // Keep handle, table identity and AS reserved. Only live_index
+        // grants access to these retained slots.
+    }
+
     /// Register a new task and enqueue it as ready.
     ///
     /// Initialises the task's context so that the first restore begins
@@ -396,6 +452,15 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
             return Err(SchedError::QueueFull);
         }
         let idx = handle.slot().index() as usize;
+        if self.task_handles.get(idx) != Some(&None)
+            || self
+                .task_cap_tables
+                .iter()
+                .zip(&self.task_address_space_handles)
+                .any(|(t, a)| t.is_some() && *a == Some(address_space_handle))
+        {
+            return Err(SchedError::Occupied);
+        }
         // SAFETY: caller guarantees stack_top validity per the # Safety doc.
         // Forwarding to the BSP's init_context which writes lr and sp into
         // the context slot at `idx`. Audit: UNSAFE-2026-0009.
@@ -427,6 +492,9 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     /// - [`SchedError::InvalidUserStack`] for a zero or misaligned user stack.
     /// - [`SchedError::QueueFull`] if the ready queue is at capacity.
     ///
+    /// - [`SchedError::Occupied`] for an occupied slot, table or user AS.
+    /// - [`SchedError::InvalidBinding`] for a missing table or invalid user range.
+    ///
     /// These errors leave the context and registration untouched.
     ///
     /// # Safety
@@ -444,7 +512,7 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     /// installed and `EPD0` cleared. The entry trampoline installs no
     /// `TTBR0` of its own.
     ///
-    /// If the stack checks pass, `cap_table` must point to a [`CapabilityTable`] that
+    /// If registration succeeds, `cap_table` must identify a [`CapabilityTable`] that
     /// outlives the task and is not aliased by a live `&mut` across any
     /// context switch (the [ADR-0021][adr-0021] raw-pointer-bridge discipline):
     /// the scheduler only **records** it (a binding for `syscall_entry` to
@@ -479,20 +547,27 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
         if user_sp == 0 || !user_sp.is_multiple_of(16) {
             return Err(SchedError::InvalidUserStack);
         }
-        // `cap_table` is dereferenced by `syscall_entry` (`&mut *table_ptr`) to
-        // resolve the running task's capabilities; a null pointer would be UB on
-        // the first syscall. The # Safety contract forbids null — assert it in
-        // debug, and (at the store below) keep `None` rather than `Some(null)` so
-        // a release build degrades to fail-closed (no usable table) instead.
-        debug_assert!(
-            !cap_table.is_null(),
-            "add_user_task: cap_table must be non-null (the task's capability table)",
-        );
         // Check capacity without publishing a task before its context is
         // initialized. This exclusive registration cannot race with another
         // enqueue between this check and publication below.
         if self.ready.len() == TASK_ARENA_CAPACITY {
             return Err(SchedError::QueueFull);
+        }
+        if cap_table.is_null()
+            || user_entry >= user_sp
+            || user_entry == 0
+            || !user_entry.is_multiple_of(4)
+            || address_space_handle == crate::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE
+        {
+            return Err(SchedError::InvalidBinding);
+        }
+        if self.task_handles.get(idx) != Some(&None)
+            || self.task_cap_tables.contains(&Some(cap_table))
+            || self
+                .task_address_space_handles
+                .contains(&Some(address_space_handle))
+        {
+            return Err(SchedError::Occupied);
         }
         // SAFETY: the checks establish both stack tops' geometry. The caller
         // guarantees backing, reachability and lifetime per the # Safety doc.
@@ -517,12 +592,8 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
         // user-access window so `syscall_entry` resolves the *running* task's
         // own caps + bounds its buffers per task. The window is the contiguous
         // image+stack span `[entry_va, stack_top_va) = [user_entry, user_sp)`;
-        // `saturating_sub` yields a zero-length window if the caller violates
-        // `user_sp >= user_entry` — fail-closed (every non-zero copy then
-        // faults) rather than wrapping.
-        // Defensive store: `None` for a null pointer so `current_user_table()`
-        // yields `None` (→ fail-closed) rather than a dereferenceable `Some(null)`.
-        self.task_cap_tables[idx] = (!cap_table.is_null()).then_some(cap_table);
+        // Identity only. The owner lends the actual table per dispatch.
+        self.task_cap_tables[idx] = Some(cap_table);
         self.task_user_windows[idx] = Some(UserAccessWindow::new(
             VirtAddr(user_entry),
             user_sp.saturating_sub(user_entry),
@@ -537,13 +608,13 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     /// table; a `None` is the **fail-closed** signal — the caller must dispatch
     /// against an empty table (every lookup → `InvalidHandle`) or short-circuit,
     /// never fall back to an ambient table ([ADR-0014][adr-0014] per-subject
-    /// unforgeability). The returned `*mut` rides the [ADR-0021] bridge: the
-    /// caller materialises a momentary `&mut` only across one `dispatch`.
+    /// unforgeability). The returned pointer is an opaque identity. The caller
+    /// borrows the matching table from its owner for one dispatch.
     ///
     /// [adr-0014]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0014-capability-representation.md
     #[must_use]
     pub fn current_user_table(&self) -> Option<*mut CapabilityTable> {
-        let idx = self.current?.slot().index() as usize;
+        let idx = self.live_index(self.current?)?;
         self.task_cap_tables[idx]
     }
 
@@ -552,7 +623,7 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     /// when there is no current task or the slot is unregistered.
     #[must_use]
     pub fn current_address_space_handle(&self) -> Option<AddressSpaceHandle> {
-        let idx = self.current?.slot().index() as usize;
+        let idx = self.live_index(self.current?)?;
         self.task_address_space_handles[idx]
     }
 
@@ -560,7 +631,7 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     /// or `None` if there is no current task or it has no bound window.
     #[must_use]
     pub fn current_user_window(&self) -> Option<UserAccessWindow> {
-        let idx = self.current?.slot().index() as usize;
+        let idx = self.live_index(self.current?)?;
         self.task_user_windows[idx]
     }
 
@@ -823,6 +894,15 @@ pub unsafe fn register_idle<C: ContextSwitch + Cpu>(
     }
 
     let idx = handle.slot().index() as usize;
+    assert!(
+        s.task_handles.get(idx) == Some(&None)
+            && !s
+                .task_cap_tables
+                .iter()
+                .zip(&s.task_address_space_handles)
+                .any(|(t, a)| t.is_some() && *a == Some(address_space_handle)),
+        "idle conflicts with an occupied slot or user root"
+    );
 
     // SAFETY: caller guarantees `stack_top` validity per the # Safety doc.
     // Forwarding to the BSP's `init_context` which writes lr and sp into
@@ -881,7 +961,7 @@ unsafe fn start_prelude<C: ContextSwitch + Cpu>(sched: *mut Scheduler<C>) -> usi
             None => panic!("scheduler dispatch called with empty ready queue and no idle task"),
         },
     };
-    let next_idx = next_handle.slot().index() as usize;
+    let next_idx = s.dispatch_index(next_handle);
     s.task_states[next_idx] = TaskState::Ready;
     s.current = Some(next_handle);
     next_idx
@@ -981,6 +1061,10 @@ pub unsafe fn task_exit_current<C: ContextSwitch + Cpu>(
     cpu: &C,
     activate_address_space: impl FnOnce(AddressSpaceHandle),
 ) -> ! {
+    // SAFETY: This is the same masked exclusive handoff as start_prelude.
+    // Retire in a separate statement before selecting another context.
+    // No scheduler borrow crosses the switch. Audit: UNSAFE-2026-0014.
+    unsafe { (*sched).retire_current() };
     // SAFETY: caller satisfies the Shared safety contract. `start_prelude`
     // selects the next task (dequeue ready / fall back to idle) and sets it
     // `current`, overwriting the exiting task — its momentary `&mut` drops
@@ -1108,7 +1192,9 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
         let s = unsafe { &mut *sched };
 
         let current_handle = s.current.ok_or(SchedError::NoCurrentTask)?;
-        let current_idx = current_handle.slot().index() as usize;
+        let current_idx = s
+            .live_index(current_handle)
+            .ok_or(SchedError::NoCurrentTask)?;
         let current_is_idle = s.idle == Some(current_handle);
 
         // Mark current Ready (idempotent: idle and any regular running task
@@ -1157,7 +1243,7 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
             },
         };
 
-        let next_idx = next_handle.slot().index() as usize;
+        let next_idx = s.dispatch_index(next_handle);
         s.task_states[next_idx] = TaskState::Ready;
         s.current = Some(next_handle);
 
@@ -1458,7 +1544,9 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
         // the ok_or is a defensive fallback for any future code path
         // that bypasses the guard.
         let current_handle = s.current.ok_or(SchedError::NoCurrentTask)?;
-        let current_idx = current_handle.slot().index() as usize;
+        let current_idx = s
+            .live_index(current_handle)
+            .ok_or(SchedError::NoCurrentTask)?;
         let prior_state = s.task_states[current_idx];
         debug_assert_eq!(
             prior_state,
@@ -1481,7 +1569,7 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
             .dequeue()
             .or_else(|| s.idle.filter(|&idle_h| idle_h != current_handle))
         {
-            let next_idx = next_handle.slot().index() as usize;
+            let next_idx = s.dispatch_index(next_handle);
             s.task_states[next_idx] = TaskState::Ready;
             s.current = Some(next_handle);
             // Compute activation-hook decision under the &mut borrow
@@ -1930,7 +2018,7 @@ mod tests {
                 .add_user_task(
                     &cpu,
                     h,
-                    BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                    AddressSpaceHandle::test_handle(1, 0),
                     user_entry,
                     user_sp,
                     ktop,
@@ -1944,7 +2032,7 @@ mod tests {
         assert_eq!(sched.task_handles[0], Some(h));
         assert_eq!(
             sched.task_address_space_handles[0],
-            Some(BOOTSTRAP_ADDRESS_SPACE_HANDLE)
+            Some(AddressSpaceHandle::test_handle(1, 0))
         );
         // … and the gate-#3 bindings are recorded: the cap-table pointer + the
         // [entry_va, stack_top_va) user-access window.
@@ -1981,7 +2069,7 @@ mod tests {
             sched.add_user_task(
                 &cpu,
                 handle,
-                BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                AddressSpaceHandle::test_handle(1, 0),
                 0x0080_0000,
                 user_sp,
                 kernel_stack_top,
@@ -2126,7 +2214,7 @@ mod tests {
                 .add_user_task(
                     &cpu,
                     h,
-                    BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                    AddressSpaceHandle::test_handle(1, 0),
                     user_entry,
                     user_sp,
                     kstack.top(),
@@ -2143,7 +2231,7 @@ mod tests {
         assert_eq!(sched.current_user_table(), Some(table_ptr));
         assert_eq!(
             sched.current_address_space_handle(),
-            Some(BOOTSTRAP_ADDRESS_SPACE_HANDLE)
+            Some(AddressSpaceHandle::test_handle(1, 0))
         );
         assert_eq!(
             sched.current_user_window(),
@@ -2152,6 +2240,78 @@ mod tests {
                 user_sp - user_entry
             ))
         );
+    }
+
+    #[test]
+    fn registration_is_unique_and_retirement_cannot_reanimate_a_slot() {
+        use crate::obj::task::{create_task, destroy_task, Task, TaskArena};
+        let cpu = FakeCpu::new();
+        let mut sched: Scheduler<FakeCpu> = Scheduler::new();
+        let mut tasks = TaskArena::default();
+        let space = AddressSpaceHandle::test_handle(1, 0);
+        let other = AddressSpaceHandle::test_handle(2, 0);
+        let a = create_task(&mut tasks, Task::new(0, space)).unwrap();
+        let b = create_task(&mut tasks, Task::new(1, other)).unwrap();
+        let mut first = CapabilityTable::new();
+        let mut second = CapabilityTable::new();
+        let mut stack = AlignedStack::<512>::new();
+        let mut other_stack = AlignedStack::<512>::new();
+        assert!(sched.before_dispatch(false));
+        // SAFETY: Fakes only record these aligned private stacks and
+        // stable table identities. The first call registers a live task,
+        // later calls deliberately test rejected preflight before any
+        // context is written. Audit: UNSAFE-2026-0032.
+        unsafe {
+            sched
+                .add_user_task(&cpu, a, space, 4096, 8192, stack.top(), &raw mut first)
+                .unwrap();
+            for (h, root, ptr) in [
+                (a, other, &raw mut second),
+                (b, other, &raw mut first),
+                (b, space, &raw mut second),
+            ] {
+                assert_eq!(
+                    sched.add_user_task(&cpu, h, root, 4096, 8192, other_stack.top(), ptr),
+                    Err(SchedError::Occupied)
+                );
+            }
+            assert_eq!(
+                sched.add_user_task(
+                    &cpu,
+                    b,
+                    other,
+                    8192,
+                    8192,
+                    other_stack.top(),
+                    &raw mut second
+                ),
+                Err(SchedError::InvalidBinding)
+            );
+        }
+        assert_eq!(sched.ready.len(), 1);
+        assert_eq!(sched.task_handles[1], None);
+        sched.current = sched.ready.dequeue();
+        assert_eq!(sched.execution(&tasks), Some((a, space)));
+        sched.current = Some(TaskHandle::from_slot(SlotId::from_parts(0, 1)));
+        assert!(sched.current_user_table().is_none());
+        assert!(sched.current_user_window().is_none());
+        assert!(sched.current_address_space_handle().is_none());
+        assert!(sched.execution(&tasks).is_none());
+        sched.current = Some(a);
+        sched.task_address_space_handles[0] = Some(other);
+        assert!(sched.execution(&tasks).is_none());
+        sched.task_address_space_handles[0] = Some(space);
+        sched.retire_current();
+        assert!(sched.current.is_none());
+        assert_eq!(sched.task_states[0], TaskState::Retired);
+        assert!(sched.live_index(a).is_none());
+        assert!(sched.task_cap_tables[0].is_some());
+        // Synthetic stale arena after retirement. Production never frees it.
+        destroy_task(&mut tasks, a).unwrap();
+        let replacement = create_task(&mut tasks, Task::new(2, space)).unwrap();
+        assert_ne!(a, replacement);
+        sched.current = Some(a);
+        assert!(sched.execution(&tasks).is_none());
     }
 
     #[test]

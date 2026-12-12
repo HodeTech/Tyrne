@@ -12,7 +12,7 @@ SPEC.loader.exec_module(observer)
 class WitnessTests(unittest.TestCase):
     def setUp(self):
         base = observer.OFFSET
-        self.sym = {"__text_start": base, "__text_end": base + 256, "__boot_pt_l0_hh": base + 4096,
+        self.sym = {"__bss_start": base + 256, "__boot_pt_start": base + 4096, "__text_start": base, "__text_end": base + 256, "__boot_pt_l0_hh": base + 4096,
                     "__secondary_stacks": base + 8192, "__stack_top": base + 122880,
                     "tyrne_peer_park": base + 128, "tyrne_reject_wait": base + 144}
         self.cpus = {0: {}, 1: {"PSTATE": 0x3c5, "PC": base + 132, "SP": base + 16384}}
@@ -20,7 +20,8 @@ class WitnessTests(unittest.TestCase):
         for index, lo, hi in [(0, 57344, 122880), (1, 8192, 24576)]:
             self.rows.append(f"tyrne: core {index} ready aff={index} target={index + 1} pc={base + 8} "
                              f"sp={base + lo + 16} stack={base + lo}..{base + hi} el=1 daif=0x3c0 "
-                             "tcr=0x2b5103590 ttbr0=0 ttbr1=4096 mair=0xff00 sctlr=0x1005")
+                             "tcr=0x2b5103590 ttbr0=0 ttbr1=4096 mair=0xff00 sctlr=0x1005"
+                             f" bank={base + 256 + 512 * index} present=3 online=3")
         self.log = "\n".join(self.rows + [observer.DISPATCH, observer.EXIT, observer.COMPLETE])
         self.trace = (observer.HVC + "\n...from EL1 to EL2\n...with ESR 0x16/0x5a000000\n...handled as PSCI call\n") * 7
         self.trace += (observer.SVC + "\n...from EL0 to EL1\n") * 2
@@ -33,7 +34,9 @@ class WitnessTests(unittest.TestCase):
         self.check()
 
     def test_missing_reordered_or_malformed_data(self):
-        for log in [self.log.replace(self.rows[0], ""), self.log + "\n" + self.rows[1],
+        for log in [self.log.replace("online=3", "online=1"), self.log.replace("bank=", "bank=0"),
+                    self.log.replace(str(observer.OFFSET + 768), str(observer.OFFSET + 256)),
+                    self.log.replace(self.rows[0], ""), self.log + "\n" + self.rows[1],
                     self.log.replace("target=2", "target=1"), self.log.replace("aff=1", "aff=256"),
                     self.log.replace(self.rows[1], self.rows[0]), self.log.replace("el=1", "el=2"),
                     self.log.replace("ttbr1=4096", "ttbr1=0"), self.log.replace("daif=0x3c0", "daif=0"),

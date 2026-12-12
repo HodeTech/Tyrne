@@ -341,7 +341,8 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
         );
     }
     // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
-    crate::SCHED.init(sched);
+    crate::SCHED.init(&here, core::cell::RefCell::new(sched));
+    crate::mmu::seal();
 
     {
         let mut w = FmtWriter(console);

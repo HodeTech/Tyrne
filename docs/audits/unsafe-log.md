@@ -1094,3 +1094,27 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, UNSAFE-2026-0036 and UNSAFE-2026-0037 following 1870b50):** Apply the [bounded arbitration refinement](../decisions/0050-qemu-secondary-start.md). CPU 0 owns the terminal phase. A failed 16-attempt claim or wrong prior slot sets a separate sticky word with one release store. CPU 0 checks that word before issuing more requests and decides admission on the final acquire. A late rejection cannot affect completed records. The two-core invalid-token fixture checks the peer's power using one additional read-only affinity probe after a request and before the failure diagnostic.
 
 **Review recording (2026-12-12, T-079):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-startup.md) approve the C1 startup scope, including the corrections to UNSAFE-2026-0036 and UNSAFE-2026-0037 and the existing-site amendments.
+
+**Amendment (2026-12-12, T-080, UNSAFE-2026-0006/0007/0010/0013/0014/0019/0020/0029/0030/0032/0036):** Apply [ADR-0051](../decisions/0051-pinned-core-state.md). Each peer initializes its CPU, scheduler and banked GIC once during Entering. Only the primary modifies shared distributor lines and enters tasks. All fatal diagnostics start masked. No borrowed scheduler reference crosses the raw transfer. Retired slots are terminal. Registration retains table addresses as opaque identities only. The live owning cell supplies each checked borrow. Verify Task, AS, window, installation and table, and keep owners through the last copy before scheduling. A yielding SVC checks the expected Task and root on return. The guest controls use private source copies and the existing clobber-aware SVC.
+
+**Amendment (2026-12-12, T-080, UNSAFE-2026-0023/0025/0026/0028/0034):** The protected bootstrap extent now includes a seventh zero L0. All ordinary mapping edits require primary boot ownership before the shared seal. The common CPU 0 writer requires masked DAIF. With only high accesses, install the empty low root before local VMALLE1 and complete DSB ISH and ISB before installing any user root. Validate the full TTBR0 and TCR. Never reinstall privileged low mappings. Keep published backing live. Quarantine a partially failed load until permanent park. The original range geometry root is still never installed.
+
+### UNSAFE-2026-0038 — Pinned per-CPU storage
+
+- **Introduced:** 2026-12-12, T-080.
+- **Location:** `bsp-qemu-virt/src/primary.rs`, `Sync for PerCore<T>`.
+- **Operation:** Permit one static array of private, locally initialized cells without requiring cross-CPU use of its payload.
+- **Invariants:** Full affinity and a C1 claim authorize secondary initialization. Each CPU owns one bank under masks and obtains references only through a nontransferable local witness. A peer stops after publication. The IRQ path accesses its immutable device bank only. Dynamic borrows end before the audited raw scheduler escape.
+- **Rejected alternatives:** A global lock cannot span a context switch. Unchecked indexing could lend the same bank twice.
+- **Reviewed by:** Implementing agent, independent verdicts follow source review.
+- **Status:** Active.
+
+### UNSAFE-2026-0039 — Private EL1 root replacement control
+
+- **Introduced:** 2026-12-12, T-080.
+- **Location:** `bsp-qemu-virt/src/mmu_range_test.rs` and `mmu.rs`, `check_switch` and `finish_switch_test`.
+- **Operation:** Observe hardware same-VA loads and AT translation denial, then restore zero plus EPD0.
+- **Invariants:** The one-core masked fixture owns both fresh private trees and two initialized direct-mapped leaves. Only aligned scalar assembly touches the data. The empty root replaces both trees, the test removes both mappings, completes local invalidation and ends every use before freeing all ten distinct frames. The primary restores the C1 regime before admission.
+- **Rejected alternatives:** Software walks and register readback cannot observe stale hardware data values.
+- **Reviewed by:** Implementing agent, independent verdicts follow source review.
+- **Status:** Active.

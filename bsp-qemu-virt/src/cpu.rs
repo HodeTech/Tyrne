@@ -757,3 +757,10 @@ impl Timer for QemuVirtCpu {
         self.resolution_ns
     }
 }
+
+/// Fail-stop entry must not admit an interrupt during diagnostics.
+pub(crate) fn mask_fatal() {
+    // SAFETY: Called in EL1 on a non-returning path. Only privileged
+    // assembly can mask all classes before output. Audit: UNSAFE-2026-0007.
+    unsafe { asm!("msr daifset, #0xf", options(nostack)) };
+}

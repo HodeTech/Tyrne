@@ -1,4 +1,4 @@
-//! Trusted EL1 geometry regression using a private, never-installed root.
+//! EL1 geometry regression and a separate private same-VA switch fixture.
 
 use tyrne_hal::{
     Console, FrameProvider, MappingFlags, Mmu, MmuError, PhysAddr, PhysFrame, VirtAddr, PAGE_SIZE,
@@ -9,7 +9,7 @@ use crate::{mmu::QemuVirtMmu, BspPmm};
 struct ScratchFrames<'a> {
     pmm: &'a mut BspPmm,
     // A root and data frame, plus three intermediate tables for each end of TTBR0.
-    owned: [Option<PhysFrame>; 8],
+    owned: [Option<PhysFrame>; 10],
     requests: usize,
 }
 
@@ -40,7 +40,7 @@ pub(crate) fn run(pmm: &mut BspPmm, console: &dyn Console) {
     let before = pmm.stats();
     let mut frames = ScratchFrames {
         pmm,
-        owned: [None; 8],
+        owned: [None; 10],
         requests: 0,
     };
     let root = frames.alloc_frame().expect("scratch root frame");
@@ -136,6 +136,9 @@ pub(crate) fn run(pmm: &mut BspPmm, console: &dyn Console) {
         unsafe { frames.pmm.free_frame(frame) }.expect("release scratch frame");
     }
     assert_eq!(frames.pmm.stats(), before);
+    check_switch(pmm);
+    assert_eq!(pmm.stats(), before);
+    console.write_bytes(b"tyrne: private roots A B A and empty denial passed\n");
     console.write_bytes(b"tyrne: MMU address range regression passed\n");
 }
 
@@ -179,4 +182,73 @@ fn check_frozen(
         );
     }
     assert_eq!(frames.requests, requests);
+}
+
+#[allow(
+    clippy::expect_used,
+    reason = "isolated guest fixture requires ten available pages"
+)]
+fn check_switch(pmm: &mut BspPmm) {
+    let mut frames = ScratchFrames {
+        pmm,
+        owned: [None; 10],
+        requests: 0,
+    };
+    let va = VirtAddr(0x0080_0000);
+    let mmu = QemuVirtMmu::new();
+    {
+        let mut make = |sentinel: u64| {
+            let root = frames.alloc_frame().expect("switch root");
+            let leaf = frames.alloc_frame().expect("switch leaf");
+            let high = tyrne_hal::phys_to_kernel_va(leaf.addr()).0;
+            // SAFETY: Exclusive allocated zero root and writable leaf,
+            // both direct mapped. Only assembly can initialize the physical
+            // sentinel through its high alias. Audit: UNSAFE-2026-0039.
+            let mut space = unsafe {
+                core::arch::asm!("str {v}, [{p}]", v=in(reg) sentinel, p=in(reg) high, options(nostack));
+                mmu.create_address_space(root)
+            };
+            mmu.map(&mut space, va, leaf, MappingFlags::WRITE, &mut frames)
+                .expect("private leaf")
+                .ignore();
+            space
+        };
+        let a = make(0x1122);
+        let b = make(0x3344);
+        for (space, value) in [(&a, 0x1122), (&b, 0x3344), (&a, 0x1122)] {
+            mmu.activate(space);
+            let observed: u64;
+            // SAFETY: The selected live root maps this aligned EL1 VA to
+            // the initialized exclusive leaf. A software walk cannot test
+            // cached hardware reads. Audit: UNSAFE-2026-0039.
+            unsafe {
+                core::arch::asm!("ldr {v}, [{p}]", v=out(reg) observed, p=in(reg) va.0, options(nostack));
+            }
+            assert_eq!(observed, value);
+        }
+        crate::mmu::activate_empty();
+        let par: u64;
+        // SAFETY: This isolated, masked EL1 test has no live PAR user.
+        // AT translates without dereferencing the now absent mapping.
+        // No safe intrinsic exists. Audit: UNSAFE-2026-0039.
+        unsafe {
+            core::arch::asm!("at s1e1r, {p}", "isb", "mrs {v}, par_el1",
+                p=in(reg) va.0, v=out(reg) par, options(nostack));
+        }
+        assert_eq!(par & 1, 1);
+        for mut space in [a, b] {
+            mmu.unmap(&mut space, va)
+                .expect("remove switch leaf")
+                .0
+                .ignore();
+        }
+        mmu.invalidate_tlb_all();
+        crate::mmu::finish_switch_test();
+    }
+    for frame in frames.owned.into_iter().flatten() {
+        // SAFETY: Boot owns every tracked allocation once. Both roots
+        // are inactive, all translations invalidated, no live raw access.
+        // Retaining them would consume test pages. Audit: UNSAFE-2026-0039.
+        unsafe { frames.pmm.free_frame(frame) }.expect("release private switch frames");
+    }
 }

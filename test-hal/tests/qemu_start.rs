@@ -73,6 +73,8 @@ impl Platform for Model {
         self.calls.set(id);
         let slot = &self.boot.slots[id as usize];
         assert_eq!(slot.swap(ENTERING, Ordering::AcqRel), REQUESTED);
+        assert!(self.boot.entering(id as usize));
+        assert_eq!(self.boot.masks().1, 0);
         match self.fault {
             Fault::Missing | Fault::CounterStall => return 0,
             Fault::BadState => {
@@ -265,4 +267,20 @@ fn last_acquire_decides_admission_even_after_a_valid_ready() {
         assert_eq!(completed.boot.phase.load(Ordering::Acquire), 1);
         assert_eq!(completed.boot.slots[1].load(Ordering::Acquire), READY);
     }
+}
+
+#[test]
+fn masks_distinguish_presence_from_completed_admission() {
+    let model = Model::new(Fault::None);
+    assert_eq!(model.boot.masks(), (0, 0));
+    for bad in [0, 1, 4, usize::MAX] {
+        assert!(!model.boot.entering(bad));
+    }
+    assert!(model.run(4));
+    assert_eq!(model.boot.masks(), (15, 15));
+    assert!(!model.boot.entering(1));
+    let failed = Model::new(Fault::Missing);
+    assert!(!failed.run(3));
+    assert_eq!(failed.boot.masks(), (7, 0));
+    assert!(!failed.boot.entering(1));
 }

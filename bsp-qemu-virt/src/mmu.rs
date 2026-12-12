@@ -29,6 +29,7 @@
 )]
 
 use core::arch::asm;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use tyrne_hal::mmu::vmsav8::{
     descriptor_bits_to_flags, flags_to_descriptor_bits, output_address_fits, page_descriptor,
@@ -67,6 +68,113 @@ fn bootstrap_table(frame: PhysFrame) -> bool {
     let end =
         tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(crate::__boot_pt_end) as usize));
     (start..end).contains(&frame.addr())
+}
+
+// All instances, including copies and fresh constructors, use this one
+// irreversible boot boundary. Only CPU 0 can edit, synchronously, before
+// sealing. Thus there is no racing editor between the check and the write.
+static SEALED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn seal() {
+    crate::primary::require_primary();
+    SEALED.store(true, Ordering::Release);
+}
+
+fn editable(root: PhysFrame) -> bool {
+    crate::cpu::affinity() == 0 && !SEALED.load(Ordering::Acquire) && !bootstrap_table(root)
+}
+
+fn empty_root() -> usize {
+    tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(crate::__empty_l0) as usize)).0
+}
+
+/// Compare all TTBR bits (including `CnP` and ASID) and the complete TCR.
+/// No caller can infer that a copied handle is still installed.
+#[inline]
+pub(crate) fn installed(root: usize) -> bool {
+    let (actual, tcr): (usize, u64);
+    // SAFETY: EL1 reads its own live translation registers after ISB.
+    // No safe accessor exists. Audit: UNSAFE-2026-0023.
+    unsafe {
+        asm!("mrs {actual}, ttbr0_el1", "mrs {tcr}, tcr_el1",
+            actual=out(reg) actual, tcr=out(reg) tcr, options(nostack));
+    }
+    actual == root && tcr == tyrne_hal::mmu::vmsav8::TCR_EL1_VALUE_HIGH_HALF
+}
+
+pub(crate) fn activate_empty() {
+    switch_low(None);
+}
+
+// Keep a single auditable instruction sequence for every driver instance.
+#[inline(never)]
+fn switch_low(space: Option<&QemuVirtAddressSpace>) {
+    crate::primary::require_primary();
+    let mask: usize;
+    // SAFETY: Only EL1 executes the transition. Verify every DAIF class
+    // before changing translation state. No safe DAIF read exists.
+    // Audit: UNSAFE-2026-0023.
+    unsafe { asm!("mrs {}, daif", out(reg) mask, options(nostack)) };
+    if mask & 0x3c0 != 0x3c0 || space.is_some_and(|s| bootstrap_table(s.root)) {
+        crate::cpu::park();
+    }
+    let empty = empty_root();
+    let next = space.map_or(empty, |s| s.root.as_usize());
+    // SAFETY: ADR-0051. All code, vectors, stack and data stay high.
+    // Complete outstanding accesses, exclude outgoing speculative refill
+    // via the permanent zero L0, then drain local same-ASID translations
+    // before admitting incoming walks. Backing is retained. No memory
+    // clobber suppression. Safe Rust cannot perform TLBI or update TTBR.
+    // Audit: UNSAFE-2026-0023.
+    unsafe {
+        asm!(
+            "dsb ish", "msr ttbr0_el1, {empty}", "isb",
+            "tlbi vmalle1", "dsb ish", "isb",
+            "msr ttbr0_el1, {next}", "mrs {tmp}, tcr_el1",
+            "bic {tmp}, {tmp}, {epd0}", "msr tcr_el1, {tmp}", "isb",
+            empty=in(reg) empty, next=in(reg) next, epd0=const TCR_EL1_EPD0_BIT,
+            tmp=out(reg) _, options(nostack));
+    }
+    if !installed(next) {
+        crate::cpu::park();
+    }
+}
+
+/// Try two driver instances against the actual retained user root.
+#[cfg(feature = "mmu-range-test")]
+pub(crate) fn check_seal(space: QemuVirtAddressSpace, va: VirtAddr) {
+    let driver = QemuVirtMmu::new();
+    let mut copy = space;
+    let before = driver.translate(&space, va);
+    let Ok((frame, flags)) = before else {
+        crate::cpu::park()
+    };
+    assert_eq!(
+        driver.unmap(&mut copy, va).err(),
+        Some(MmuError::ProtectedTable)
+    );
+    assert_eq!(
+        QemuVirtMmu::new()
+            .map(&mut copy, va, frame, flags, &mut NullFrameProvider)
+            .err(),
+        Some(MmuError::ProtectedTable)
+    );
+    assert_eq!(driver.translate(&space, va), before);
+}
+
+/// Restore the pre-admission disabled regime after the isolated EL1 check.
+#[cfg(feature = "mmu-range-test")]
+pub(crate) fn finish_switch_test() {
+    activate_empty();
+    // SAFETY: CPU 0 is masked, on TTBR1 with only the empty L0 installed.
+    // Disable walks before removing it and drain all local translations.
+    // The C1 measurement requires zero and EPD0. No safe register API.
+    // Audit: UNSAFE-2026-0039.
+    unsafe {
+        asm!("mrs {t}, tcr_el1", "orr {t}, {t}, {bit}", "msr tcr_el1, {t}", "isb",
+             "msr ttbr0_el1, xzr", "isb", "tlbi vmalle1", "dsb ish", "isb",
+             t=out(reg) _, bit=const TCR_EL1_EPD0_BIT, options(nostack));
+    }
 }
 
 /// Address-space representation for [`QemuVirtMmu`].
@@ -192,57 +300,7 @@ unsafe impl Mmu for QemuVirtMmu {
     }
 
     fn activate(&self, as_: &Self::AddressSpace) {
-        // Build the TTBR0_EL1 value: ASID (bits 63:48) = 0 (shared
-        // by all v1 roots) + base address (bits 47:0). The
-        // root frame's base PA is already 4 KiB-aligned by the
-        // PhysFrame invariant, so no masking is required.
-        let ttbr0 = as_.root.as_usize() as u64;
-
-        // SAFETY: writing TTBR0_EL1 swaps the active page-table base.
-        // The new base must be a valid root translation table; that
-        // invariant is established by the trait's `create_address_space`
-        // safety contract (root is a zero-initialised, exclusively-owned
-        // PhysFrame populated with a valid VMSAv8 layout before this
-        // call) and by the caller.
-        //
-        // Sequence: `MSR TTBR0_EL1` (install the per-task root) +
-        // **clear `TCR_EL1.EPD0`** (re-enable `TTBR0_EL1` translation-table
-        // walks) + `ISB` (the TTBR0/TCR writes now staged) + `DSB ISHST`
-        // (ensure any prior page-table descriptor stores are globally
-        // observable inner-shareable before the local TLBI — see
-        // 2026-05-09 review-round Finding 4 / ADR-0027 §"Why DSB ISH"
-        // forward-compat) + `TLBI VMALLE1` + `DSB ISH` (drain invalidate
-        // completion) + `ISB` (drain pipeline so the next instruction-fetch
-        // goes through the freshly-installed regime). `options(nostack)`
-        // only — `nomem` omitted so the compiler treats this asm as a memory
-        // clobber and cannot reorder prior page-table writes past it.
-        //
-        // **`EPD0` clear (T-022 / ADR-0033).** The high-half migration freed
-        // `TTBR0_EL1` and set `TCR_EL1.EPD0 = 1` (low-half walks disabled) so
-        // the kernel is structurally absent from the low half. A per-task
-        // swap re-enables low-half walks so the new AS's userspace mappings
-        // translate; without this clear the first real EL0 task's lower-half
-        // fetch/data access would translation-fault. Clearing an already-
-        // clear `EPD0` (a second swap) is idempotent. The kernel stays in
-        // `TTBR1_EL1` (high) throughout — only the low half is (re)enabled.
-        // Audit: UNSAFE-2026-0023 (+ its T-022 Amendment).
-        unsafe {
-            asm!(
-                "msr ttbr0_el1, {ttbr0}",
-                "mrs {tmp}, tcr_el1",
-                "and {tmp}, {tmp}, {epd0_clear}",
-                "msr tcr_el1, {tmp}",
-                "isb",
-                "dsb ishst",
-                "tlbi vmalle1",
-                "dsb ish",
-                "isb",
-                ttbr0 = in(reg) ttbr0,
-                epd0_clear = in(reg) !TCR_EL1_EPD0_BIT,
-                tmp = out(reg) _,
-                options(nostack),
-            );
-        }
+        switch_low(Some(as_));
     }
 
     fn map(
@@ -275,7 +333,7 @@ unsafe impl Mmu for QemuVirtMmu {
             return Err(MmuError::InvalidFlags);
         }
 
-        if bootstrap_table(as_.root) || bootstrap_table(pa) {
+        if !editable(as_.root) || bootstrap_table(pa) {
             return Err(MmuError::ProtectedTable);
         }
 
@@ -316,7 +374,7 @@ unsafe impl Mmu for QemuVirtMmu {
         if !ttbr0_contains(va) {
             return Err(MmuError::AddressOutOfRange);
         }
-        if bootstrap_table(as_.root) {
+        if !editable(as_.root) {
             return Err(MmuError::ProtectedTable);
         }
         // SAFETY: same argument as `map`, but on the unmap path: walk
@@ -640,6 +698,9 @@ unsafe fn walk_or_alloc_table(
     // Allocate a fresh table.
     let new_table = frames.alloc_frame().ok_or(MmuError::OutOfFrames)?;
 
+    if bootstrap_table(new_table) {
+        return Err(MmuError::ProtectedTable);
+    }
     let descriptor = table_descriptor(new_table.as_usize() as u64);
     // SAFETY: slot_ptr is an in-bounds parent descriptor slot. The
     // unsafe FrameProvider implementation transfers this initialized,

@@ -158,6 +158,7 @@ impl QemuVirtGic {
     ///
     /// Audit: UNSAFE-2026-0019.
     pub unsafe fn init_distributor(&self) {
+        crate::primary::require_primary();
         // Step 1: Disable distributor while reconfiguring.
         // SAFETY: distributor_base + 0 is within the GIC window per
         // new()'s contract. `GICD_CTLR` is W/R; writing 0 is the
@@ -344,6 +345,9 @@ unsafe impl Sync for QemuVirtGic {}
 
 impl QemuVirtGic {
     fn set_bit_register(&self, base: usize, irq: IrqNumber) {
+        if irq.0 >= 32 {
+            crate::primary::require_primary();
+        }
         assert!(
             irq.0 < GIC_MAX_IRQ,
             "QemuVirtGic::{}: irq.0 = {} exceeds GICv2 architectural max {}",

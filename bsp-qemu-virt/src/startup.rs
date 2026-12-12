@@ -51,7 +51,20 @@ unsafe extern "C" {
 type Report = [u64; 11];
 static REPORTS: [[AtomicU64; 11]; MAX] = [const { [const { AtomicU64::new(0) }; 11] }; MAX];
 
-fn record(id: usize, target: u32) {
+pub(crate) fn entering(id: usize) -> bool {
+    TYRNE_BOOT.entering(id)
+}
+
+static BANKS: [AtomicU64; MAX] = [const { AtomicU64::new(0) }; MAX];
+
+fn record(id: usize, target: u32, here: &crate::primary::Local) {
+    let sched = crate::SCHED.borrow(here);
+    if !sched.before_dispatch(id == 0) || crate::CPU.get(here).frequency_hz() == 0 {
+        cpu::park();
+    }
+    let bank = core::ptr::from_ref(&*sched) as u64;
+    BANKS[id].store(bank, Ordering::Relaxed);
+    drop(sched);
     let (pc, sp, el, mask, tcr, ttbr0, ttbr1, mair, sctlr): (
         u64,
         u64,
@@ -122,6 +135,15 @@ unsafe extern "C" fn tyrne_peer_main(id: usize) -> ! {
     {
         cpu::park();
     }
+    let here = crate::primary::Local::entering();
+    // SAFETY: The Entering owner is at EL1 with full masks and has no
+    // existing timer handle. Requires privileged counter access.
+    // Audit: UNSAFE-2026-0006.
+    crate::CPU.init(&here, unsafe { cpu::QemuVirtCpu::new() });
+    crate::SCHED.init(
+        &here,
+        core::cell::RefCell::new(tyrne_kernel::sched::Scheduler::new()),
+    );
     // SAFETY: The board kernel owns these high MMIO aliases. This peer
     // programs only its own bank, once, with DAIF masked. Safe references
     // cannot establish device ownership. Audit: UNSAFE-2026-0019.
@@ -134,9 +156,10 @@ unsafe extern "C" fn tyrne_peer_main(id: usize) -> ! {
             ))
             .0,
         );
-        local.init_local()
+        crate::GIC.init(&here, local);
+        crate::GIC.get(&here).init_local()
     };
-    record(id, target);
+    record(id, target, &here);
     // SAFETY: Exclusive Entering owner. A nonreturning assembly tail
     // release-publishes Ready then parks without another stack or payload
     // access, which a Rust function epilogue cannot guarantee.
@@ -213,6 +236,14 @@ impl Platform for Board {
     }
 
     fn target_if_valid(&self, id: u32) -> Option<u32> {
+        let bank = BANKS[id as usize].load(Ordering::Relaxed);
+        if bank == 0
+            || BANKS[..id as usize]
+                .iter()
+                .any(|b| b.load(Ordering::Relaxed) == bank)
+        {
+            return None;
+        }
         let (begin, end) = stack(id as usize);
         let root = kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__boot_pt_l0_hh) as usize));
         protocol::Layout {
@@ -235,7 +266,7 @@ pub(crate) fn reject() -> ! {
 }
 
 pub(crate) fn launch(count: u32, hz: u64, target: u32, console: &crate::Pl011Uart) -> bool {
-    record(0, target);
+    record(0, target, &crate::primary::require_primary());
     let saved: usize;
     // SAFETY: Both tables live in high executable text and are 2 KiB
     // aligned. DAIF stays masked. A startup trap must not recurse through
@@ -261,10 +292,15 @@ pub(crate) fn launch(count: u32, hz: u64, target: u32, console: &crate::Pl011Uar
     unsafe {
         asm!("msr vbar_el1, {}", "isb", in(reg) saved, options(nostack));
     }
-    for id in 0..count as usize {
+    let (present, online) = TYRNE_BOOT.masks();
+    if present != (1 << count) - 1 || online != present {
+        return false;
+    }
+    for (id, marker) in BANKS.iter().take(count as usize).enumerate() {
+        let bank = marker.load(Ordering::Relaxed);
         let [aff, target, pc, sp, el, mask, tcr, low, high, mair, ctl] = report(id);
         let (begin, end) = stack(id);
-        let _ = writeln!(FmtWriter(console), "tyrne: core {id} ready aff={aff:#x} target={target:#x} pc={pc:#x} sp={sp:#x} stack={begin:#x}..{end:#x} el={el} daif={mask:#x} tcr={tcr:#x} ttbr0={low:#x} ttbr1={high:#x} mair={mair:#x} sctlr={ctl:#x}");
+        let _ = writeln!(FmtWriter(console), "tyrne: core {id} ready aff={aff:#x} target={target:#x} pc={pc:#x} sp={sp:#x} stack={begin:#x}..{end:#x} el={el} daif={mask:#x} tcr={tcr:#x} ttbr0={low:#x} ttbr1={high:#x} mair={mair:#x} sctlr={ctl:#x} bank={bank:#x} present={present:#x} online={online:#x}");
     }
     true
 }

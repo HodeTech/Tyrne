@@ -200,7 +200,7 @@ impl PanicClass {
 )]
 pub unsafe extern "C" fn irq_entry(_frame: *mut TrapFrame) {
     let here = crate::primary::require_primary();
-    // C1 admits only the primary here, after one-shot GIC initialization.
+    // C2 admits only the primary here, after one-shot GIC initialization.
     let gic: &QemuVirtGic = GIC.get(&here);
 
     // Acknowledge the top-pending IRQ. The GIC marks it active and
@@ -303,6 +303,7 @@ pub unsafe extern "C" fn irq_entry(_frame: *mut TrapFrame) {
     reason = "deliberate fatal abort for an unhandled exception class; existing BSP fault policy"
 )]
 pub unsafe extern "C" fn panic_entry(class: u64, esr: u64) -> ! {
+    crate::cpu::mask_fatal();
     let class_str = PanicClass::from_u64(class).as_str();
     panic!("tyrne: {class_str}; ESR_EL1 = {esr:#018x}; class id = {class}",);
 }
