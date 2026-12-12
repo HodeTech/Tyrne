@@ -254,8 +254,8 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
                 require(q.poll() is None, "early emulator exit")
                 if time.monotonic() >= deadline:
                     request("stop")
-                    print("deadline registers", request("human-monitor-command",
-                                                       **{"command-line": "info registers -a"}))
+                    registers = request("human-monitor-command", **{"command-line": "info registers -a"})
+                    print("deadline CPU state", stopped_cpus(registers, args.smp))
                     raise TimeoutError("guest did not reach expected stop")
                 text = uart.read_text(errors="replace")
                 if any(marker in text for marker in (FAILED, UNSUPPORTED, "boot-to-end elapsed", "panic", *stop_on)):

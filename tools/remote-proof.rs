@@ -17,7 +17,7 @@ fn wait(here: &Local, ready: impl Fn() -> bool) {
     }
 }
 
-pub(crate) fn disable(here: &Local, state: &Running) {
+pub(super) fn disable(here: &Local, state: &Running) {
     if !(1..=5).contains(&case())
         || here.id() != 1
         || state.deferred[0].is_none()
@@ -143,5 +143,20 @@ fn resume(here: &Local, tick: bool) {
 pub(crate) fn late_failure() {
     if case() == 6 && TYRNE_STOP.load(Acquire) != 0 && Local::admitted().id() == 1 {
         fail();
+    }
+}
+
+// Inject a real work SGI after admission but before the peer's first
+// IAR. This is deliberately earlier than any allowed application send.
+// Banked interfaces and one-hot targets were verified before setup.
+// Audit: UNSAFE-2026-0045.
+pub(crate) fn setup_signal(here: &Local, sampled: bool) {
+    if case() == 10 {
+        if here.id() == 0 && sampled {
+            GIC.get(here).send(here, 1, Signal::Work);
+            TYRNE_PROOF[0].store(1, Release);
+        } else if here.id() == 1 && !sampled {
+            wait(here, || TYRNE_PROOF[0].load(Acquire) == 1);
+        }
     }
 }

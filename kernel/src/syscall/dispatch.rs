@@ -191,8 +191,8 @@ pub fn preflight_pinned<Space>(
 }
 
 /// Execute one pinned syscall. Return a notification target only after
-/// successful IPC commit. The caller releases all guards before wakeup,
-/// activation or exception return. The ordinary ABI remains unchanged.
+/// successful IPC commit. Release the shared domain before notification
+/// and all guards before switching or exception return. The ABI is unchanged.
 #[must_use]
 pub fn dispatch_pinned<M: Mmu>(
     ipc: &mut crate::ipc::pinned::PinnedIpc,

@@ -322,7 +322,7 @@ pub(crate) static TYRNE_PROBE: AtomicU32 = AtomicU32::new(0);""")
     elif case == "spurious":
         # No acknowledgement. The damaged bank sentinel must still
         # stop the no-switch return before any ERET or timer change.
-        replace(run, "    let timer = service(&here);", "    let timer = false;")
+        replace(run, "    let timer = matches!(service(&here), Delivery::Tick);", "    let timer = false;")
         replace(run, "    mode::interrupt(&here, frame, timer);", """
     mode::TYRNE_PROBE.store(1, Release);
     frame.bank = 0;

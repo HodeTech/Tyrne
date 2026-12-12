@@ -15,9 +15,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 pre = runpy.run_path(str(ROOT / "tools/test-preempt.py"))
 irq, guest, replace, require, words = (pre[k] for k in ("irq", "guest", "replace", "require", "words"))
-CASES = ("normal", "sleep", "no-work", "panic", "fault", "no-stop", "late", "missing", "retry", "early")
+CASES = ("normal", "sleep", "no-work", "panic", "fault", "no-stop", "late", "missing", "retry", "early", "setup")
 DORMANT = ("sleep", "no-work", "panic", "fault", "no-stop")
-FAULTS = ("panic", "fault", "no-stop", "late", "early")
+FAULTS = ("panic", "fault", "no-stop", "late", "early", "setup")
 MARKER = b"TYRNE_IPC_PROOF\0"
 
 
@@ -25,6 +25,7 @@ def private(tree):
     directory = tree / "bsp-qemu-virt/src"
     mode = directory / "remote.rs"
     vectors = directory / "run_vectors.s"
+    run = directory / "run.rs"
     sched = directory / "preempt.rs"
     shutil.copyfile(tree / "tools/remote-proof.rs", directory / "proof.rs")
     replace(mode, "const CLIENT_SLOT:", 'include!("proof.rs");\nconst CLIENT_SLOT:')
@@ -71,6 +72,10 @@ def private(tree):
     replace(mode, "if target.cpu != here.id() {", "if target.cpu != here.id() && after_commit(here) {")
     replace(sched, "        remote::poll(&here, &mut state, false);",
             "        remote::disable(&here, &state);\n        remote::poll(&here, &mut state, false);")
+    replace(sched, "mod remote;", "pub(super) mod remote;")
+    sample = "    require(matches!(service(&here), Delivery::Empty));"
+    replace(run, sample, "    mode::remote::setup_signal(&here, false);\n" + sample
+            + "\n    mode::remote::setup_signal(&here, true);")
     stop = "if TYRNE_FAILED.load(Acquire) != 0 || TYRNE_STOP.load(Acquire) != 0 {"
     replace(sched, stop, stop + "\n        remote::late_failure();")
     load = """    adrp x5, TYRNE_PRIVATE
@@ -136,14 +141,15 @@ def inspect(req, symbols, args, _version):
     symbols["asleep"] = getattr(args, "asleep", None)
 
 
-def lifecycle(trace, n):
+def lifecycle(trace, n, setup):
     # SOURCE bits are part of the acknowledgement even for identical IDs.
     writes = Counter(int(val, 16) for val in re.findall(
         r"^gic_dist_write dist write at 0x0*f00 size 4: (0x[0-9a-f]+)$", trace, re.M))
     pairs = []
     for i, events in enumerate(irq.bank_events(trace, n)):
         sequence = [event for event in events if event[0] != "level"]
-        require(sequence and sequence.pop(0) == ("read", 12, 1023), "no empty IAR sample")
+        if not (setup and i == 1):
+            require(sequence and sequence.pop(0) == ("read", 12, 1023), "no empty IAR sample")
         require(len(sequence) % 2 == 0, "unpaired acknowledgement")
         bank = Counter()
         for read, eoi in zip(sequence[::2], sequence[1::2]):
@@ -183,7 +189,7 @@ def verify(log, trace, n, console, symbols, cpus, case):
     require(state["FAILED"] == [int(case in FAULTS)]
             and state["STOP"] == [int(normal or case in ("missing", "late"))], "wrong outcome")
     cause = {"panic": 3, "no-stop": 3, "fault": 2, "early": 1}.get(case, 0)
-    require(state["CAUSE"] == [cause, int(case == "late"), 0, 0], "wrong initiating CPU")
+    require(state["CAUSE"] == [cause, int(case in ("late", "setup")), 0, 0], "wrong initiating CPU")
     records = [line for line in log.splitlines() if line.startswith("tyrne: core ")]
     require(len(records) == n and all(x not in log for x in
             (guest.HELLO, guest.DISPATCH, guest.UNSUPPORTED, guest.FAILED, "panic", "fault")),
@@ -205,7 +211,12 @@ def verify(log, trace, n, console, symbols, cpus, case):
         word in trace for word in ("Abort", "Undefined", "fault", "unimplemented")), "unexpected trap")
     require(all(e == fault or any(e in (irq.IRQ + str(i), guest.SVC[:-1] + str(i)) for i in range(n))
                 for e in events[hvc:]), "unexpected event")
-    writes, pairs = lifecycle(trace, n)
+    writes, pairs = lifecycle(trace, n, case == "setup")
+    if case == "setup":
+        require(not events[hvc:] and not any(state["OBS"] + state["COMPLETE"])
+                and state["PROOF"] == [1, 0, 0, 0, 0, 0] and pairs == [{}, {1: 1}]
+                and writes == {0x20001: 1, 0x10002: 1}, "unexpected startup delivery")
+        return
     rows = [state["REMOTE"][i*8:i*8+8] for i in range(n)]
     stats = [state["OBS"][i*16:i*16+16] for i in range(n)]
     for i in range(n):

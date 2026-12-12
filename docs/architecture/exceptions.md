@@ -87,7 +87,7 @@ The decoder recognizes four default calls and number 5 with the `debug-console` 
 
 ### GIC v2 driver
 
-[`QemuVirtGic`](../../bsp-qemu-virt/src/gic.rs) owns volatile distributor and CPU-interface MMIO. The primary disables SPIs and configures the distributor once. Each CPU disables its own timer and PPIs, writes banked priorities and enables its interface in combined EOI mode. The run fixture requires an empty initial acknowledgement. No SGI is sent during startup.
+[`QemuVirtGic`](../../bsp-qemu-virt/src/gic.rs) owns volatile distributor and CPU-interface MMIO. The primary disables SPIs and configures the distributor once. Each CPU disables its own timer and PPIs, writes banked priorities and enables its interface in combined EOI mode. The run fixture requires an empty initial acknowledgement. A real work or qualification signal at this point is completed and rejected before Execute. An admitted peer failure may already have requested stop. That token is completed before the observer stops.
 
 The trait exposes enable/disable/acknowledge/EOI, not routing/priority configuration or userspace IRQ capability delivery. No device driver is woken by this handler. [UNSAFE-2026-0019](../audits/unsafe-log.md) covers the MMIO implementation and its retained verification boundaries.
 
@@ -134,7 +134,7 @@ A complete frame costs 832 bytes and preserves FP/SIMD even across compiler-gene
 
 ## Open questions
 
-C4 must establish independent wake and stop delivery without a timer. Phase D checks the hardware contract. Phase E owns fault supervision and lifecycle for untrusted services.
+C4 verifies independent wake and stop delivery with the receiver timer disabled. Phase D checks the hardware contract. Phase E owns fault supervision and lifecycle for untrusted services.
 
 ## References
 

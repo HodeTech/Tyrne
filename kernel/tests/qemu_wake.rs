@@ -12,15 +12,25 @@ use tyrne_kernel::{
     obj::{task::create_task, Task, TaskArena},
     sched::pinned::{RoundRobin, Transition},
 };
-use wake::Version;
+use wake::{Signal, Version};
+
+// No poll once asleep until an enabled pending SGI is consumed.
+fn after_wfi(pending: &mut bool, version: &Version, saved: &mut Option<u64>) -> bool {
+    if !core::mem::take(pending) {
+        return false;
+    }
+    assert_eq!(Signal::receive(1, 0, 1, 2), Some(Signal::Work));
+    version.take(saved, false)
+}
 
 #[test]
 #[allow(clippy::unwrap_used, reason = "fixed-capacity test fixture")]
 fn commit_and_notify_straddle_every_idle_boundary() {
     // Commit and SGI publication are distinct events. A delayed SGI
     // cannot wake a later registration that sampled the new version.
-    for commit in 0..5 {
-        for notify in commit..5 {
+    for commit in 0..6 {
+        // Steps 4 and 5 surround WFI. Step 6 withholds the SGI.
+        for notify in commit..=6 {
             let mut tasks = TaskArena::default();
             let owner = Owner {
                 cpu: 1,
@@ -35,7 +45,7 @@ fn commit_and_notify_straddle_every_idle_boundary() {
             let mut local = RoundRobin::<1>::new(1).unwrap();
             assert_eq!(local.select(), Some(0));
             let (mut saved, mut interrupted, mut wakes) = (None, false, 0);
-            for step in 0..5 {
+            for step in 0..6 {
                 if step == commit {
                     let result = ipc.send(send, &mut tx, Message::default(), None);
                     assert_eq!(result, Ok((SendOutcome::Delivered, owner)));
@@ -52,20 +62,34 @@ fn commit_and_notify_straddle_every_idle_boundary() {
                         };
                         assert!(local.finish(0, event));
                     }
-                    2..=4 => {
-                        // Masked selection, last poll, then WFI delivery.
-                        if step == 4 {
-                            assert!(interrupted);
-                        }
-                        if version.take(&mut saved, false) {
+                    2..=5 => {
+                        // Poll at selection and the final masked check.
+                        // After that, only an actual enabled pending
+                        // signal allows another poll. No timer rescue.
+                        let eligible = if step < 4 {
+                            version.take(&mut saved, false)
+                        } else {
+                            local.current().is_none()
+                                && after_wfi(&mut interrupted, &version, &mut saved)
+                        };
+                        if eligible {
                             assert!(local.wake(0));
                             wakes += 1;
                         }
-                        assert_eq!(local.select(), (commit <= step).then_some(0));
+                        let via_poll = commit <= step && commit <= 3;
+                        let via_sgi = step >= 4 && notify <= step;
+                        assert_eq!(local.select(), (via_poll || via_sgi).then_some(0));
                     }
                     _ => unreachable!(),
                 }
             }
+            if commit > 3 && notify == 6 {
+                assert_eq!(local.current(), None);
+                assert!(saved.is_some());
+                assert_eq!(wakes, 0);
+                continue;
+            }
+            assert_eq!(local.current(), Some(0));
             assert_eq!(wakes, usize::from(commit != 0));
             assert!(matches!(
                 ipc.recv(owner, recv, &mut rx),
@@ -75,7 +99,11 @@ fn commit_and_notify_straddle_every_idle_boundary() {
             assert!(ipc.can_defer(owner));
             saved = Some(version.sample());
             assert!(local.finish(0, Transition::Block));
-            assert!(!version.take(&mut saved, false));
+            // A delayed or duplicate signal from the prior delivery
+            // cannot release this new wait. Only the next tick may do so.
+            interrupted = true;
+            assert!(!after_wfi(&mut interrupted, &version, &mut saved));
+            assert!(!interrupted && saved.is_some());
             assert_eq!(local.select(), None);
             assert!(version.take(&mut saved, true) && local.wake(0));
             assert_eq!(local.select(), Some(0));

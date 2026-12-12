@@ -284,7 +284,7 @@ extern "C" fn setup() -> ! {
     require((200..=u64::from(u32::MAX)).contains(&hz));
     // Exercise the same service path with a real empty interface.
     // Special IDs never reach source handling or EOIR.
-    require(!service(&here));
+    require(matches!(service(&here), Delivery::Empty));
     GIC.get(&here).enable(cpu::TIMER_IRQ);
 
     // SAFETY: one-shot setup under all masks. The first two guard
@@ -352,17 +352,24 @@ fn arm(hz: u64) {
     };
 }
 
-fn service(here: &Local) -> bool {
+enum Delivery {
+    Empty,
+    #[cfg(feature = "remote-ipc")]
+    Signal,
+    Tick,
+}
+
+fn service(here: &Local) -> Delivery {
     let gic = GIC.get(here);
     let Some(ack) = gic.acknowledge() else {
-        return false;
+        return Delivery::Empty;
     };
     let line = ack.line();
     #[cfg(feature = "remote-ipc")]
     if line.0 < 16 {
         let source = gic.finish(ack);
         mode::signal(here, line.0, source);
-        return false;
+        return Delivery::Signal;
     }
     let (ctl, mask): (u64, u64);
     // SAFETY: No nesting. Stop the local level source before EOIR.
@@ -373,7 +380,7 @@ fn service(here: &Local) -> bool {
     };
     gic.end_of_interrupt(ack);
     require(line == cpu::TIMER_IRQ && ctl & 7 == 5 && mask & 0x3c0 == 0x3c0);
-    true
+    Delivery::Tick
 }
 
 fn guard(here: &Local) {
@@ -404,7 +411,7 @@ unsafe extern "C" fn tyrne_timer_entry(raw: *mut Frame) {
     require(raw == slot(&here));
     #[cfg(feature = "remote-ipc")]
     let before = mode::delivered(&here);
-    let timer = service(&here);
+    let timer = matches!(service(&here), Delivery::Tick);
     #[cfg(feature = "preempt")]
     if TYRNE_FAILED.load(Acquire) != 0 {
         mode::check_stop();

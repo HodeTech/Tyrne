@@ -582,6 +582,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Timer and directed wake.** Only a timer IRQ may quiesce and rearm the local source. A completed work SGI leaves its current deadline intact. In the private masked-WFI proof a real first work EOI precedes local rearm. An aggregate timer or work count would not establish this order.
 
+**Clarification (2026-12-12, T-083).** The ordered first work EOI and no intervening timer checks were introduced in cae5940 after the original proof in 9f90c5d.
+
 ### UNSAFE-2026-0022 — page-table descriptor writes in `mmu_bootstrap`
 
 - **Introduced:** 2026-05-08, [T-016 — MMU activation](../analysis/tasks/phase-b/T-016-mmu-activation.md) Stage 5 (`bsp-qemu-virt/src/mmu_bootstrap.rs` + `bsp-qemu-virt/linker.ld`).
@@ -1127,6 +1129,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Shared IPC exclusion.** remote::transaction attempts one masked domain lock inside the caller bank and table borrows. Busy cannot execute the callback. The finite retry checks stop even at expiry. Only private injections hold for a bounded handshake. Fatal abandonment never runs a destructor or attempts lock recovery. A synchronous peer rendezvous in production would prevent progress.
 
+**Attribution (2026-12-12, T-083).** The initial implementation was 9f90c5d. The first review corrections were committed in cae5940. The final Busy cutoff recheck was added in cae5940.
+
 ### UNSAFE-2026-0036 — QEMU secondary entry and terminal publication
 
 - **Introduced:** 2026-12-12, T-079.
@@ -1205,6 +1209,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): SGI source.** run::service consumes the original local token before acting on the decoded sender. SGIR is separate from GICC ownership. Reconstructing from the logical line would lose source bits. All real sources require one matching EOI. Special values are never completed.
 
+**Clarification (2026-12-12, T-083).** The second T-083 review distinguishes a real completed SGI from the empty setup sample. Work and qualification tokens cannot pass setup. Verified stop still goes directly to the terminal tail.
+
 ### UNSAFE-2026-0041 — Release and local setup of run-mode banks
 
 - **Introduced:** 2026-12-12, T-081.
@@ -1259,6 +1265,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Owner-local application state.** Only the local owner accesses the saved deferral and ready set after release. Shared domain and version operations cross owners without transferring Rust table references. Endpoint retirement is independent of workload success and permanently seals the full receiver generation. Directly borrowing a foreign bank would invalidate its owner-only Sync justification.
 
+**Attribution (2026-12-12, T-083).** The initial implementation was 9f90c5d. The first review corrections were committed in cae5940. The independent retirement and completion decision was added in cae5940.
+
 ### UNSAFE-2026-0044 — Complete preemptive SVC, idle entry and terminal stop
 
 - **Introduced:** 2026-12-12, T-082.
@@ -1278,6 +1286,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Terminal observer.** The stackless 0045 tail addresses only validated peers after setup. The new TYRNE_COMPLETE, TYRNE_REMOTE and TYRNE_BUSY words are owner-written atomics separate from TYRNE_STOPPED. A missing or late failure must never authorize success. A single idle snapshot cannot distinguish a sleeping receiver from permanent completion. The test-only proof words have no runtime interface.
 
+**Attribution (2026-12-12, T-083).** The initial implementation was 9f90c5d. The first review corrections were committed in cae5940. Read the preceding rejection criterion as a missing acknowledgement or late failure. Either prohibits success.
+
 ### UNSAFE-2026-0045 — Directed work and stackless terminal SGIs
 
 - **Introduced:** 2026-12-12, T-083 under ADR-0053.
@@ -1290,6 +1300,10 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Ordered controlled failures.** The private source export forces a last Busy before stop observation and pauses a masked sender only after four timer EOIs. The late failure injection follows an acquired stop. No injected lock handoff, interim proof word, write suppression or instrumented assembly enters a normal build.
 
+**Attribution (2026-12-12, T-083).** The initial implementation was 9f90c5d. The first review corrections were committed in cae5940. The ordered private retry, final Busy cutoff, stable no-work witness and acquired late failure injection date to cae5940.
+
+**Clarification (2026-12-12, T-083).** In the second T-083 review the disposable setup case deliberately sends a premature work signal after verifying the setup release with both interfaces enabled and mapped. CPU 1 must complete the token, reject it and stop all owners before Execute. No production sender is authorized to do this.
+
 ### UNSAFE-2026-0046 — Fixed linked EL0 actors
 
 - **Introduced:** 2026-12-12, T-083.
@@ -1301,3 +1315,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Status:** Active.
 
 **Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Early exit control.** A disposable register selector adds two padded, position-independent SVC paths. A real Pending receiver exits. After sealing, a real offer must return StaleHandle without losing the transfer. The normal two fixed images remain unchanged. An EL1 simulation would skip retirement through the user trap.
+
+**Attribution (2026-12-12, T-083).** The initial implementation was 9f90c5d. The first review corrections were committed in cae5940. The disposable early-exit actor paths date to cae5940.

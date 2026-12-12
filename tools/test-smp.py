@@ -111,6 +111,14 @@ class WitnessTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             observer.traces(observer.FAILED, firmware, 2, False, self.sym, cpus, observer.FAILED)
 
+    def test_deadline_diagnostics_exclude_call_arguments(self):
+        registers = ("CPU#0\n PC=40080000 X00=00010002 X01=0000cafe X08=00000001\n"
+                     " SP=42001000 PSTATE=3c5 Q00=0000beef\nCPU#1\n PC=800000 X05=00102030 PSTATE=340\n")
+        self.assertEqual(observer.stopped_cpus(registers, 2), {
+            0: {"PC": 0x40080000, "SP": 0x42001000, "PSTATE": 0x3c5},
+            1: {"PC": 0x800000, "PSTATE": 0x340},
+        })
+
     def test_incomplete_cpu_set(self):
         with self.assertRaises(ValueError):
             observer.stopped_cpus("CPU#0\n PC=40080000\nPSTATE=3c5\n", 2)
