@@ -30,6 +30,12 @@ global_asm!(include_str!("secondary.s"),
 #[unsafe(no_mangle)]
 static TYRNE_BOOT: Rendezvous = Rendezvous::new();
 
+// SAFETY: The linker and secondary.s define these symbols. Static u8
+// declarations name addresses only and are never read. The two assembly
+// tails have no return path. Rejection needs no input and Ready takes
+// exactly one aligned slot pointer in x0 per AAPCS64. Rust cannot define
+// the linker bounds or guarantee the final instruction sequence.
+// Audit: UNSAFE-2026-0036, UNSAFE-2026-0037.
 unsafe extern "C" {
     static tyrne_secondary: u8;
     static tyrne_park_vectors: u8;

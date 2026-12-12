@@ -103,6 +103,10 @@ def traces(log, trace, count, console, symbols, cpus, failure=None):
         require([line for line in lines if line in (FAILED, UNSUPPORTED)] == [failure]
                 and not records and DISPATCH not in log
                 and EXIT not in log and COMPLETE not in log and HELLO not in log, "failure admitted work")
+        if failure == UNSUPPORTED:
+            require(not any(marker in log for marker in ("tyrne: pmm initialized", "tyrne: address-space-arena",
+                                                          "tyrne: MMU address range", "tyrne: perf-bench")),
+                    "unsupported topology reached memory or workload initialization")
         require(lines.count(POWERED) == int(failure == FAILED), "wrong power observation")
         calls = 0 if failure == UNSUPPORTED else 3 + count + 2
         require(events == [HVC] * calls, "unexpected failure exception sequence")

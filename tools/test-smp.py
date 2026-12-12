@@ -76,6 +76,9 @@ class WitnessTests(unittest.TestCase):
             for mixed in [log + "\n" + observer.FAILED, log + "\n" + wrong, log + "\n" + observer.POWERED]:
                 with self.assertRaises(ValueError):
                     observer.traces(mixed, events, 2, False, self.sym, cpus, mode)
+        for marker in ("pmm initialized", "address-space-arena ready", "MMU address range", "perf-bench"):
+            with self.assertRaises(ValueError):
+                observer.traces("tyrne: " + marker + "\n" + wrong, "", 2, False, self.sym, cpus, wrong)
         with self.assertRaises(ValueError):
             observer.traces(observer.FAILED, firmware, 2, False, self.sym, cpus, observer.FAILED)
 
