@@ -31,6 +31,7 @@ A security review is a **separate pass** from the code review — it is performe
 
 | Date | Scope | Verdict | File |
 |------|-------|---------|------|
+| 2026-12-12 | Phase C integration, pre-PR | Pending | [2026-12-12-phase-c-integration.md](2026-12-12-phase-c-integration.md) |
 | 2026-12-12 | Phase C memory, both independent rounds | Approve | [2026-12-12-phase-c-memory.md](2026-12-12-phase-c-memory.md) |
 | 2026-12-12 | Phase C memory design, both independent rounds | Approve | [2026-12-12-phase-c-memory-design.md](2026-12-12-phase-c-memory-design.md) |
 | 2026-12-12 | Phase C remote, both independent rounds | Approve | [2026-12-12-phase-c-remote.md](2026-12-12-phase-c-remote.md) |

@@ -1,8 +1,8 @@
 # Boot flow
 
-The QEMU virt BSP takes a low physical ELF entry to a shared high-half EL1 kernel, builds a trusted EL0 image and its caller bindings, then starts cooperative scheduling. This chapter follows the actual reset assembly, linker layout and Rust setup rather than a future portable boot protocol. The EL1 IPC demo and EL0 hello interleave; the one-round completion path ends in Task A's busy-spin.
+The QEMU virt BSP enters at a low physical address, migrates to a shared high-half EL1 kernel and constructs the workload before dispatch. The ordinary image runs EL1 IPC and EL0 hello on CPU 0. The run images add a separate release and per-CPU task stacks as described below.
 
-> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 
@@ -10,7 +10,7 @@ The QEMU virt BSP takes a low physical ELF entry to a shared high-half EL1 kerne
 
 ## Design
 
-### Stages
+### Stages of the cooperative boot
 
 1. **Loader/reset.** QEMU loads the ELF at its physical load addresses and enters `_start_phys`. The literal first instruction masks DAIF. Nonzero affinity parks before stack or BSS access. EL2 drops to non-VHE EL1h; EL1 continues; unsupported ELs halt.
 2. **Assembly initialization.** Set SP, enable FP/SIMD through CPACR_EL1, zero BSS, then branch to Rust `kernel_entry` with MMU off.
@@ -21,7 +21,7 @@ The QEMU virt BSP takes a low physical ELF entry to a shared high-half EL1 kerne
 
 ### Bootstrap ownership
 
-The historical [StaticCell](../glossary.md) has been retired. [Primary and Owned](../../bsp-qemu-virt/src/primary.rs) check the full affinity, one-shot initialization and local borrow scopes. Only the raw switch and registered task-table handoffs use stable pointers. Each admitted CPU has a distinct scheduler and device bank. CPU 0 owns the live demo tasks, caller tables and IPC state. The PMM excludes bootstrap tables and all four stacks before it serves the loader. The measurement and MMU range workloads require one configured CPU. The perf image checks single-core membership before dispatch.
+The historical [StaticCell](../glossary.md) has been retired. [Primary and Owned](../../bsp-qemu-virt/src/primary.rs) check the full affinity, one-shot initialization and local borrow scopes. Only the raw switch and registered task-table handoffs use stable pointers. Each admitted CPU has a distinct scheduler and device bank. In the cooperative demo CPU 0 owns the tasks, caller tables and IPC state. Pinned execution confines each caller table to its owner and serializes shared endpoint operations. The PMM excludes bootstrap tables and all four stacks before it serves the loader. The measurement and MMU range workloads require one configured CPU. The perf image checks single-core membership before dispatch.
 
 ### Secondary startup
 
@@ -66,7 +66,7 @@ sequenceDiagram
     S->>S: finish EL1 reply; Task A prints and spins
 ```
 
-[Fresh debug/release evidence](../analysis/reports/2026-10-13-t045-architecture-verification.md) binds to unchanged executable source `4ad0b3d8a9d43310fcd937013131bffadcc803d7`. Both historical profiles show EL0 entry at `0x800000`, task exit and completion. Current development and release builds both support explicit console opt-in. Manual exception inspection finds two SVCs and no other exception events. Smoke gates markers/fault rejection, not the exact count. Release BadSyscallNumber is source-derived, not a printed return status. Neither run exercises timer delivery or idle/WFI.
+[Historical debug/release evidence](../analysis/reports/2026-10-13-t045-architecture-verification.md) binds to source `4ad0b3d8a9d43310fcd937013131bffadcc803d7`. Both historical profiles show EL0 entry at `0x800000`, task exit and completion. Current development and release builds both support explicit console opt-in. Manual exception inspection finds two SVCs and no other exception events. Smoke gates markers/fault rejection, not the exact count. Release BadSyscallNumber is source-derived, not a printed return status. Neither run exercises timer delivery or idle/WFI.
 
 ### Memory map at boot
 
@@ -86,7 +86,7 @@ The linker defines physical load addresses and high VMAs separately; dynamic sec
 | Hello image / user stack | Fresh PMM frames, not fixed contiguous PAs | Current one-page image at VA `0x800000`, stack `0x801000..0x802000`, SP `0x802000`. |
 | MMIO blocks | GIC `0x0800_0000..0x0900_0000`; UART block `0x0900_0000..0x0920_0000` | Same direct-map offset; hardware UART begins at `0x0900_0000`. |
 
-The PMM reserves firmware/pre-image bytes plus the kernel image/BSS/tables/bootstrap stack. Current capture-specific counts are in the report, not constants. Stack guard pages and measured IRQ-rich high-water headroom are not implemented guarantees.
+The PMM excludes the low reservation, kernel image, BSS, bootstrap tables and stacks. The linked run image reserves four separate 16 KiB stacks with guard words. The [stack comparison](../../tools/reproduce-svc-stack-budget.py) bounds the exact compiled paths. No page-granularity guard or general stack bound for future handlers is implied.
 
 ### What `_start` does, line-by-line
 
@@ -109,7 +109,7 @@ The EL drop preserves masked DAIF through SPSR. PC-relative link/load uniformity
 
 ### Panic path
 
-A non-primary panic parks with DAIF masked before UART access. The primary panic handler chooses the low/high UART alias based on the current stack regime, reconstructs the console, writes `!! tyrne panic !!` and formatted PanicInfo, then parks in the named masked rejection loop. There is no general register dump, backtrace, reset or task-supervisor recovery. Unhandled-exception panic messages carry the class, ESR_EL1 and class id; unexpected-IRQ messages carry the IRQ identifier. The BSP handler emits these fields through formatted PanicInfo; the exception handlers do not pre-print or dump the saved frame. If bad translation also removes the vector/console mapping, diagnostic installation cannot guarantee recoverability.
+In a run image the active panic path takes [terminal failure](../architecture/exceptions.md#preemptive-exception-returns). On the ordinary path a non-primary panic parks with DAIF masked before UART access. The primary panic handler chooses the low/high UART alias based on the current stack regime, reconstructs the console, writes `!! tyrne panic !!` and formatted PanicInfo, then parks in the named masked rejection loop. There is no general register dump, backtrace, reset or task-supervisor recovery. Unhandled-exception panic messages carry the class, ESR_EL1 and class id; unexpected-IRQ messages carry the IRQ identifier. The BSP handler emits these fields through formatted PanicInfo; the exception handlers do not pre-print or dump the saved frame. If bad translation also removes the vector/console mapping, diagnostic installation cannot guarantee recoverability.
 
 ## Invariants
 
@@ -127,7 +127,7 @@ Uniform high linking simplifies aliases and constrains the usable physical windo
 
 C2 retains each pinned bank and the C1 bootstrap stack for the entire boot. Concurrent user execution requires a separate run-mode release.
 
-[Phase C](../roadmap/phases/phase-c.md) owns the atomic caller-binding and SP_EL1 high-water gates before richer scheduling. [Phase D](../roadmap/phases/phase-d.md) owns hardware BSP/translation/trap-state work. [Phase E](../roadmap/phases/phase-e.md) owns untrusted loading/service authority and lifecycle; verified boot and firmware contracts require deployment decisions. The qualification image exercises real timer delivery. Scheduled idle wake has its own T-082 gate.
+The [integration checks](../analysis/reports/2026-12-12-phase-c-verification.md) cover the pinned caller, asynchronous stack and actual WFI wake. [Phase D](../roadmap/phases/phase-d.md) must verify physical startup, translation and trap state. [Phase E](../roadmap/phases/phase-e.md) owns untrusted loading, service authority and lifecycle.
 
 ## References
 
@@ -143,3 +143,5 @@ The [run gate](../../bsp-qemu-virt/src/run_gate.rs) starts only after complete o
 ## Preemptive run handoff
 
 The isolated `preempt` image prepares each immutable registration and distinct mutable table before CPU_ON. Its compatibility schedulers start empty and remain unused. The bootstrap controller still admits every bank. The run gate reserves a complete initialized slot and switches to each private SP_EL1 before setup-ready. After acquiring Execute each owner selects and activates its own root, installs the first frame, arms its timer and rechecks failure before ERET. An aborted decision cannot activate a task.
+
+For `remote-ipc` the same pre-admission path prepares client and server grants and validates GIC target identities. In `memory-check` every owner first acquires Execute, then enters the [shared interval](memory-management.md#shared-translation-completion). All must detach and CPU 0 must complete retirement before releasing the IPC workload. Subsequent abort always defeats a successful verdict.

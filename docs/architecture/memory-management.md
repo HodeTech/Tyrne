@@ -2,7 +2,7 @@
 
 Tyrne boots through temporary identity translation, migrates the EL1 kernel to shared privileged TTBR1, and activates per-task low TTBR0 roots for execution. This chapter describes that live layout, descriptor/flush contracts, the PMM, AddressSpace objects and trusted loader composition. Physical ownership, complete reclamation, kernel section permissions and hostile fault recovery remain separate work.
 
-> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 

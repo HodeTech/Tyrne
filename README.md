@@ -8,7 +8,7 @@
 
 Tyrne is built around a single idea: **no ambient authority**.
 Kernel-mediated object operations are authorised by explicitly granted capabilities, and the kernel is designed to keep the trusted computing base auditable.
-Userspace drivers, filesystems and network stacks are the target architecture. Today the QEMU BSP supplies privileged hardware drivers; the running workload is two EL1 demo tasks and one EL0 hello program.
+Userspace drivers, filesystems and network stacks are the target architecture. Today the QEMU BSP supplies privileged hardware drivers; the default workload is two EL1 demo tasks and one EL0 hello program.
 
 The project is pre-alpha.
 The kernel boots end-to-end on QEMU `virt` aarch64 today, runs a capability-gated IPC demo, and serves the first real userspace task in EL0 via a capability-gated syscall boundary.
@@ -31,7 +31,7 @@ Phase B is **complete** (closed 2026-06-01) — EL1/EL0 privilege separation, th
 | Syscall ABI + dispatcher | **Done** — Phase B5; `SVC` trap → panic-free dispatcher → typed `SyscallError`; four default syscalls plus feature-gated, capability-checked `console_write`; validated copy-from/to-user primitives. |
 | First userspace task (EL0) | **Done** — Phase B6 (closed 2026-06-01); `userland/hello` runs in its own address space, attempts `console_write` through the real lower-EL `+0x400` vector (greeting with the `debug-console` feature), and exits via `task_exit`; per-page user-VA translation + per-task capability table in place. |
 | Consolidation and hardening | **Done** — [Phase B.2](docs/analysis/tasks/phase-b2/README.md), including native ARM64 Miri, QEMU smoke and release gates. |
-| Multi-core + preemption | **Active** — Phase C goals; secondary core bring-up (PSCI), per-core state, preemptive scheduling, cross-core IPC, multi-core TLB shootdown. |
+| Multi-core + preemption | **Active** — [Local integration review](docs/analysis/reports/2026-12-12-phase-c-verification.md) covers PSCI startup, pinned preemption, cross-core IPC and shared translation completion on QEMU. |
 
 The active task and its current state live in [`docs/roadmap/current.md`](docs/roadmap/current.md).
 Full phase plans are under [`docs/roadmap/phases/`](docs/roadmap/phases/).
@@ -88,7 +88,7 @@ cargo kernel-build-debug
 tools/run-qemu.sh
 ```
 
-You should see the debug serial lines below in this order. `...` elides build/host-dependent values; the [fresh T-050 trace](docs/analysis/reports/2026-10-13-t050-entry-document-verification.md) records the exact output.
+You should see the debug serial lines below in this order. `...` elides build/host-dependent values; the [T-085 trace](docs/analysis/reviews/business-reviews/2026-12-12-phase-c-integration.md#what-landed) records the exact output.
 
 ```text
 tyrne: hello from kernel_main
@@ -97,6 +97,7 @@ tyrne: high-half active
 tyrne: pmm initialized (... frames available; ... reserved)
 tyrne: address-space-arena ready (... slots used; bootstrap AS root = ...)
 tyrne: timer ready (... Hz, resolution ... ns)
+tyrne: core 0 ready aff=0x0 ...
 tyrne: starting cooperative scheduler
 tyrne: task B — waiting for IPC
 tyrne: task A -- sending IPC
@@ -116,6 +117,8 @@ tools/smoke.sh --debug-console --int
 
 For a default build without the userspace console, use `tools/smoke.sh --int` or `tools/smoke.sh --release --int`. Both reach task exit and completion without the greeting. Rebuild matching userland before switching profiles because both write the same ignored `hello.bin`.
 Full prerequisites, troubleshooting, and a line-by-line trace breakdown live in [`docs/guides/run-under-qemu.md`](docs/guides/run-under-qemu.md).
+
+**Multi-core checks.** To see four admitted CPUs and the ordinary demo, run `tools/smoke.sh --smp 4 --timeout 10`. To exercise actual preemption, shared memory and remote IPC together, follow the [combined guest check](docs/guides/run-under-qemu.md#verify-shared-translation-completion). It builds from the Git index and checks terminal state through QMP.
 
 **Host-side tests** (no QEMU required):
 

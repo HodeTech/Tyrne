@@ -2,7 +2,7 @@
 
 Each initialized CPU owns a [pinned bank](../decisions/0051-pinned-core-state.md). CPU 0 alone dispatches the cooperative FIFO. It owns per-slot saved contexts and registration bindings, dispatches EL1 demo tasks and a real EL0 task, and switches through a raw-pointer bridge whose temporary mutable references end before the architectural switch. This chapter describes that current composition, including idle fallback, address-space activation and non-reclaiming task exit.
 
-> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 
@@ -121,7 +121,7 @@ In actual boot, B is registered before A, followed by EL0 hello and the separate
 
 ## Trade-offs
 
-A non-yielding task starves cooperative work; IRQ infrastructure does not make scheduling preemptive. Fixed arrays and scans bound metadata work but limit scale. Raw-pointer bridges avoid a borrow spanning a context switch and require disciplined trusted callers. Per-slot registration is simple, but lifecycle reuse and atomic identity need additional work before hostile loading/preemption/SMP.
+A non-yielding task starves the cooperative FIFO. The [pinned path](#pinned-preemptive-mode) rotates eligible EL0 tasks on each owner. Fixed arrays and scans bound metadata work but limit scale. Raw-pointer bridges avoid a borrow spanning a context switch and require disciplined trusted callers. Per-slot registration is simple, but lifecycle reuse and atomic identity need additional work before hostile loading/preemption/SMP.
 
 ## Open questions
 

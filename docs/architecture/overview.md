@@ -2,15 +2,27 @@
 
 Tyrne is a [capability](../glossary.md)-based microkernel. This chapter introduces the running QEMU `virt` aarch64 system: the kernel core, HAL and BSP, the first EL0 userspace task, and the boot, IPC and syscall paths between them. It distinguishes that implementation from the planned userspace service architecture; follow the linked subsystem chapters for details.
 
-> **Status (2026-12-12).** Phase B closed on 2026-06-01. The kernel runs the first real EL0 `hello` task through the v1 syscall boundary alongside the EL1 two-task IPC demo. Phase B.2 closed on 2026-12-12. Phase C is active. See [current focus](../roadmap/current.md).
+> **Status (2026-12-12).** Phase C is in local integration review. The default image retains the cooperative demo. Opt-in images run pinned users on up to four CPUs. See [current focus](../roadmap/current.md).
 
-> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
+
+## Choose the execution path
+
+| QEMU image | What runs |
+|---|---|
+| Default, optionally `debug-console` | One cooperative scheduler and real EL0 hello. Additional admitted CPUs park. |
+| `irq-check` | Isolated local timer and complete state preservation qualification. |
+| `preempt` | Per-CPU task banks with non-yielding EL0 work and explicit task control. |
+| `remote-ipc` | Preemption plus a fixed request and reply pair, including a transfer and idle wake. |
+| `memory-check` | Shared data replacements and retirement under masks, then the remote workload. |
+
+Use the [guest guide](../guides/run-under-qemu.md#verify-shared-translation-completion) for observable terminal results. A run image has its own QMP verdict. The ordinary UART completion marker belongs to the cooperative path. The separate performance and range fixtures remain one-core controls.
 
 ## Context
 
 [ADR-0001: Capability-based microkernel architecture](../decisions/0001-microkernel-architecture.md) puts capabilities, scheduling, IPC, memory and interrupt mechanisms in the kernel, with services intended for userspace. [ADR-0002: Rust as the implementation language](../decisions/0002-implementation-language-rust.md) and [ADR-0004: Target platforms](../decisions/0004-target-platforms.md) establish Rust and QEMU `virt` aarch64 as the implementation and primary development target. Raspberry Pi 4 is the first planned hardware target; its BSP has not landed.
 
-The implementation is pre-alpha. Privilege separation and authority checks are present on specific paths, but this is not a production isolation guarantee. In particular, arbitrary untrusted image loading, fault containment, full resource reclamation and SMP are not implemented. [SECURITY.md](../../SECURITY.md) describes the current boundary and limitations.
+The implementation is pre-alpha. QEMU execution uses trusted embedded programs and fixed boot membership. Fault supervision, general reclamation, arbitrary image loading and Pi deployment remain outside this boundary. See [SECURITY.md](../../SECURITY.md).
 
 ## Design
 
@@ -32,10 +44,10 @@ The kernel crate depends on HAL traits, not on a BSP crate. The BSP supplies boo
 ### What the kernel does
 
 1. **Capabilities.** Kernel-owned tables name typed, generation-checked objects and carry rights. Internal APIs support derivation, copying with authority, revocation and transfer. `Capability` is neither `Copy` nor `Clone`; copying authority requires the table API. These internal APIs are not all EL0 syscalls.
-2. **Scheduling.** A single-core cooperative FIFO scheduler switches contexts on explicit yield, blocking through the EL1 IPC bridge, or task exit. There is no priority scheduler or timer-driven preemption. See [`scheduler.md`](scheduler.md).
+2. **Scheduling.** The cooperative FIFO switches on yield, EL1 blocking IPC or exit. The [pinned run mode](scheduler.md#pinned-preemptive-mode) rotates eligible tasks per CPU on timer ticks and honors yield and exit. There is no priority scheduling or migration.
 3. **IPC.** Depth-one endpoints hold messages and an optional transferred capability; independent notification objects accumulate bits. The primitive APIs, EL1 scheduling wrappers and EL0 syscall behavior have different completion semantics, described below. See [`ipc.md`](ipc.md).
 4. **Memory.** The PMM allocates frames; address-space objects and MMU implementations install translations. Creating or dropping a capability is distinct from reclaiming the entire underlying address space. See [`memory-management.md`](memory-management.md) and [`task-loader.md`](task-loader.md).
-5. **Interrupts.** Exception vectors dispatch the current GICv2/generic-timer IRQ path. The timer IRQ does not preempt tasks or deliver a userspace IRQ service. See [`exceptions.md`](exceptions.md).
+5. **Interrupts.** Each active owner handles its GICv2 interface. Local timer delivery drives run-mode rotation. Directed software interrupts signal work and stop. [Exceptions](exceptions.md) describes the vector and frame contracts. There is no userspace IRQ service.
 
 Filesystems, network stacks, service supervision and a shell are future userspace responsibilities. The current kernel does not provide those services.
 
@@ -47,13 +59,13 @@ The current BSP uses QEMU `virt` with GICv2, PL011 and the aarch64 generic timer
 
 ### What userspace looks like
 
-The running userspace program is a trusted, BSP-embedded `hello` image, built from [`userland/hello/`](../../userland/hello/) under [ADR-0039](../decisions/0039-userland-build-pipeline.md). It has its own image/stack mappings, a kernel-owned capability table and a per-task EL1 kernel stack. The `Task` object holds identity and an address-space handle; execution context is held separately by the scheduler. No multi-threaded process model is exposed.
+The ordinary demo’s userspace program is a trusted, BSP-embedded `hello` image, built from [`userland/hello/`](../../userland/hello/) under [ADR-0039](../decisions/0039-userland-build-pipeline.md). It has its own image/stack mappings, a kernel-owned capability table and a per-task EL1 kernel stack. The `Task` object holds identity and an address-space handle; execution context is held separately by the scheduler. No multi-threaded process model is exposed.
 
 `hello` attempts `console_write` and then exits. The enabled `debug-console` feature grants the dedicated capability and allows the greeting. It is not an init service and does not spawn drivers. Init, service graphs, supervisors, general shared-memory grants and an untrusted image-loading interface are planned. No `MemoryRegionCap`-based mapping interface is exposed to EL0 today.
 
 ### Boot flow
 
-The executable path is [`boot.s`](../../bsp-qemu-virt/src/boot.s), [`kernel_entry` / `kernel_main_high`](../../bsp-qemu-virt/src/main.rs), and the scheduler's [`add_user_task`](../../kernel/src/sched/mod.rs). The sequence below summarizes the current single-core path. [`boot.md`](boot.md) receives its detailed chapter refresh under [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md), which also rechecks this summary.
+The cooperative path below starts in [boot.s](../../bsp-qemu-virt/src/boot.s), enters [kernel_main_high](../../bsp-qemu-virt/src/main.rs) and registers tasks with the [scheduler](../../kernel/src/sched/mod.rs). [Boot](boot.md) describes the separate secondary and run-mode gates.
 
 ```mermaid
 sequenceDiagram
@@ -112,7 +124,7 @@ The loader installs userspace image pages read/execute and stack pages read/writ
 
 ### Interrupts
 
-The BSP's current-EL IRQ entry saves context and acknowledges through `IrqController`. The recognized generic-timer path masks its source, performs EOI and returns; a spurious interrupt returns without EOI, and any other nonspurious IRQ is EOI'd before panic. This infrastructure and the idle/WFI fallback are installed, but the default demo arms no timer deadline and ends in Task A's spin loop. The retained traces exercise neither timer IRQ delivery nor idle/WFI. The handler does not look up a userspace `IrqCap`, schedule a driver, or implement an EL0 `irq_eoi` call. Those are planned device-service mechanisms; scheduling remains cooperative.
+The ordinary demo leaves deadlines disarmed. Its active primary uses the compatibility vectors. In [run mode](exceptions.md#preemptive-exception-returns) all owners install a separate VBAR before setup release. The interrupt path saves a complete frame, distinguishes spurious reads and completes each real local token exactly once. A tick can preempt EL0. The idle path uses a masked recheck and a stackless delivery boundary. User IRQ delivery remains outside the ABI.
 
 ### Syscall surface
 
@@ -128,7 +140,7 @@ The v1 register ABI uses `x8` for the number, `x0`–`x5` for arguments, and `x0
 
 Without the feature, number 5 returns `BadSyscallNumber`. No new syscall is exposed. [ADR-0051](../decisions/0051-pinned-core-state.md) requires a matching live Task generation, registered AS, arena root and actual translation regime. A mismatch stops before dispatch or user return. The recorded table pointer is an opaque identity. The BSP verifies it against the owning slot and borrows that table for one call. A verified context missing its table or window receives empty authority and `NoCurrentTask` for control calls.
 
-The syscall input checks do not contain arbitrary EL0 execution faults: a non-SVC synchronous fault currently panics the whole kernel. `task_exit` removes the task from scheduling but does not reclaim all Task/AS/capability resources. These limits matter before untrusted userspace or repeated task creation is introduced; see [SECURITY.md](../../SECURITY.md).
+A non-SVC EL0 fault stops the system. Compatibility uses panic handling, while pinned execution takes the terminal stop path. Exit removes eligibility and retains the registered task resources. See [SECURITY.md](../../SECURITY.md).
 
 ## Invariants
 
@@ -139,7 +151,7 @@ These claims describe the current bounded paths, not a general assurance certifi
 - The real `hello` image executes at EL0 with its own low mappings, while exception handling remains in the privileged high half.
 - Debug-console output requires both recognition of syscall 5 and its capability/buffer checks; feature-disabled builds reject that number.
 - User-buffer copying uses checked USER mappings rather than directly dereferencing an unchecked userspace pointer.
-- Scheduling is single-core and cooperative; IRQ delivery alone does not preempt the current task.
+- The compatibility demo schedules on CPU 0. Run mode has fixed per-owner eligibility and preemption. It never switches away inside a masked kernel operation.
 - No proprietary binary firmware or driver is linked into the kernel.
 
 ## Trade-offs
@@ -155,7 +167,7 @@ These claims describe the current bounded paths, not a general assurance certifi
 - General image format, writable sections and safe untrusted loading before a richer userspace runtime.
 - Fault containment, supervision, complete task/address-space reclamation and physical-memory authority.
 - Userspace async runtime and service composition.
-- SMP scheduling, synchronization and hardware BSPs after their roadmap gates open.
+- Dynamic task lifetimes, more general scheduling policies and physical BSPs require their own validation.
 
 ## References
 

@@ -16,6 +16,6 @@ Tasks belonging to [Phase C](../../../roadmap/phases/phase-c.md).
 | [T-082](T-082-enable-preemptive-scheduling.md) | Enable preemptive scheduling | C3 | In Review |
 | [T-083](T-083-implement-cross-core-ipc.md) | Implement cross-core IPC | C4 | In Review |
 | [T-084](T-084-complete-cross-core-memory-protocol.md) | Complete the cross-core memory protocol | C5 | In Review |
-| [T-085](T-085-verify-phase-c-integration.md) | Verify Phase C integration | C5 | In Progress |
+| [T-085](T-085-verify-phase-c-integration.md) | Verify Phase C integration | C5 | In Review |
 
-The five stable ADR purpose identities remain in the [phase ledger](../../../roadmap/phases/phase-c.md#adr-ledger-for-phase-c). Each implementation waits for its filed Accepted decision; this index allocates task IDs only. The [preflight findings and dispositions](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) explain the split and its exposure gates.
+The five stable ADR purpose identities remain in the [phase ledger](../../../roadmap/phases/phase-c.md#adr-ledger-for-phase-c). Each implementation followed its Accepted decision. The [integration packet](../../reports/2026-12-12-phase-c-verification.md) maps commits and evidence to the nine tasks. The [preflight findings and dispositions](../../reviews/business-reviews/2026-12-12-phase-c-preflight.md) explain the split and its exposure gates.

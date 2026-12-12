@@ -6,6 +6,8 @@ Reviews are **event-triggered**, not calendar-triggered. See each type's README 
 
 ## Review families
 
+For the [Phase C integration packet](../reports/2026-12-12-phase-c-verification.md), see the [milestone summary](business-reviews/2026-12-12-phase-c-integration.md), [security assessment](security-reviews/2026-12-12-phase-c-integration.md) and [performance comparisons](performance-optimization-reviews/2026-12-12-phase-c-integration.md). Each milestone links its own design and implementation reviews.
+
 | Type | Folder | Concern | Trigger |
 |------|--------|---------|---------|
 | **Business** | [`business-reviews/`](business-reviews/) | Milestone retrospectives and roadmap-level direction. What landed, what changed in the plan, what was learned. | Milestone completion; maintainer-initiated. |

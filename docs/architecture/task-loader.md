@@ -2,7 +2,7 @@
 
 The task loader turns a trusted embedded raw-flat image into userspace mappings and a `LoadedImage` descriptor. The landed boot path then creates a Task capability, registers its execution context and schedules the first real EL0 `hello`. This chapter explains that composition, its validation and partial rollback, and the limits that must be addressed before general untrusted loading.
 
-> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 
@@ -62,13 +62,19 @@ The overlap check uses `kernel_va_to_phys(VirtAddr(image.as_ptr() as usize))` be
 
 ## Rollback contract
 
-An image/stack allocation or map failure removes committed stack pages first, then image pages, each in reverse installation order. `cap_unmap` returns the leaf frame for `pmm.free_frame`. A just-allocated frame whose map failed is freed by the forward path before rollback. Cleanup errors do not replace the original error.
+An image/stack allocation or map failure attempts to remove committed stack pages first, then image pages, each in reverse installation order. `cap_unmap` returns the leaf frame for `pmm.free_frame`. A just-allocated frame whose map failed is freed by the forward path before rollback. Cleanup errors do not replace the original error.
 
 The new AS capability is dropped using `cap_drop`, not `cap_revoke`: it is a leaf in the derivation tree; dropping is rights-agnostic, whereas revocation requires `REVOKE` and retains the source cap. See [T-019's explicit rollback contract](../analysis/tasks/phase-b/T-019-task-loader.md#rollback-contract-explicit).
 
 ### v1 baseline leaks
 
 Rollback does **not** reclaim the root L0 frame, intermediate L1/L2/L3 frames or the AS arena slot. Dropping the cap is not destruction of the AS. The trusted BSP boot path fails stop on a loader error and does not retry indefinitely. Complete reclamation must precede a general retrying/untrusted loader; a date or milestone alone does not close this debt. Current `task_exit` likewise stops scheduling without full Task/AS/capability reclamation. See [SECURITY.md](../../SECURITY.md) and the [Phase E memory/lifecycle work](../roadmap/phases/phase-e.md).
+
+### Sealed execution and failed cleanup
+
+CPU 0 holds exclusive boot ownership of the table and AS arena. One bounded PMM transaction covers preflight through cleanup. No scheduling or peer wait crosses that borrow. Trusted run images use the same loader for executable pages before release. No later task can request a load.
+
+The [guest checks](../../tools/test-core-bindings.py) distinguish successful leaf rollback from an unmap error after the image page was installed. Both withdraw the new cap and fail before admission. Failed unmap additionally retains the mapped page. A host and Miri fixture exhausts the remaining pool and checks that neither the root nor the mapped leaf is reissued. The separately managed [C5 trees](memory-management.md#shared-translation-completion) have a complete inventory and their own retirement contract.
 
 ## Mapping flags
 
@@ -91,7 +97,7 @@ Raw flat carries no section metadata, so the loader cannot give `.rodata` and `.
 
 The BSP image base and the userspace link address are both `0x0080_0000` (8 MiB). This is a page-aligned choice within the 48-bit low range, not a formula derived from the kernel PA base and not evidence of an enforced null-page guard. Image and stack are contiguous: `stack_base = image_base + image_pages * PAGE_SIZE`; `stack_top_va = stack_base + stack_pages * PAGE_SIZE` is one past the mapped stack. The initial SP uses that top so a downward-growing stack enters the mapped range.
 
-For either current image (less than one 4 KiB page) and the BSP's one-page stack, the layout is:
+For the ordinary debug and release hello images (less than one 4 KiB page) and the BSP's one-page stack, the layout is:
 
 | Boundary | VA |
 |----------|----|
@@ -107,7 +113,7 @@ The loader's production byte-copy loop contains one `unsafe` block. Its entry is
 
 ## Test surface
 
-At the source baseline, [`task_loader.rs`](../../kernel/src/obj/task_loader.rs) contains **42 `#[test]` functions**. They cover argument/cap/range/budget/overlap preflight, rights narrowing, loaded metadata, mapping flags and zero tails, intermediate-table arithmetic, mid-loop rollback and five Task-creation cases (successful mint, wrong kind, stale AS, full cap table with Task rollback, full Task arena). This is a source inventory, not a fresh host-test result.
+At the source baseline, [`task_loader.rs`](../../kernel/src/obj/task_loader.rs) contains **44 `#[test]` functions**. They cover argument/cap/range/budget/overlap preflight, rights narrowing, loaded metadata, mapping flags and zero tails, intermediate-table arithmetic, mid-loop rollback and five Task-creation cases (successful mint, wrong kind, stale AS, full cap table with Task rollback, full Task arena). This is a source inventory, not a fresh host-test result.
 
 Mid-loop tests use `FailingMapMmu` and the test-only `Pmm::force_alloc_failure_after` to reach paths that normal single-core budget preflight makes unlikely. Extra block-mapping and intermediate-allocation failure cases pin the page-table boundary. Fresh debug/release QEMU runs in the report exercise the composed boot-to-EL0 path; they do not replace the unit tests or prove resource reclamation.
 

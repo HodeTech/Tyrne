@@ -2,7 +2,7 @@
 
 Tyrne's IPC primitives implement depth-one endpoint rendezvous and OR-bit notifications, mediated by [capabilities](../glossary.md). The primitives return immediately; separate EL1 scheduler bridges add receive blocking and selected yields. A message may move one capability through endpoint state into the receiver's table. This chapter explains those distinct contracts and the current transfer, generation and lifecycle limits.
 
-> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 
@@ -99,11 +99,11 @@ sequenceDiagram
 
 `ipc_recv_and_yield` attempts receive, marks current Blocked on Pending, selects another ready task or idle, then collects on resumption. With no usable dispatch candidate it restores scheduler state and cancels the receive registration; it also rejects the blocking idle task selecting itself. A resumed Pending becomes PendingAfterResume.
 
-The actual EL0 dispatcher instead returns the bare primitive outcome in ABI registers. EL0 send/receive do not automatically block or wake a bridge-blocked receiver; service composition requiring that behavior is future work. Yield and exit are separate control effects.
+The cooperative EL0 dispatcher instead returns the bare primitive outcome in ABI registers. EL0 send/receive do not automatically block or wake a bridge-blocked receiver; service composition requiring that behavior is future work. Yield and exit are separate control effects.
 
 ### BSP-side discipline
 
-[`task_a`/`task_b`](../../bsp-qemu-virt/src/main.rs) pass distinct, live scheduler/arena/queue/table pointers acquired through the BSP static-cell helpers. Callers must not create conflicting references or reuse pointers invalidated by intervening exclusive reborrows. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) record the contracts; host tests/Miri exercise portions of the discipline, not assembly execution or a universal aliasing proof. IRQ handling currently does not mutate the scheduler. Preemption/SMP require a new ownership/concurrency argument.
+[`task_a`/`task_b`](../../bsp-qemu-virt/src/main.rs) pass distinct, live scheduler/arena/queue/table pointers acquired through the BSP primary and per-owner storage helpers. Callers must not create conflicting references or reuse pointers invalidated by intervening exclusive reborrows. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) record the contracts; host tests/Miri exercise portions of the discipline, not assembly execution or a universal aliasing proof. IRQ handling currently does not mutate the scheduler. Preemption/SMP require a new ownership/concurrency argument.
 
 The [retained debug/release traces](../analysis/reports/2026-10-13-t045-architecture-verification.md) show the EL1 request/reply demo interleaved with trusted EL0 hello/exit. They do not exercise all error states, optional cap transfer, notify wake-up or future service protocols. No fresh test count or coverage percentage is claimed by this prose refresh.
 

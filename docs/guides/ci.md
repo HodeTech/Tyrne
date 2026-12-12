@@ -128,7 +128,7 @@ The artifact directory must be new; existing paths are refused. `results.json` b
 
 ## Why is `tyrne-bsp-qemu-virt` excluded from Miri and coverage?
 
-The BSP is a bare-metal `no_std` + `no_main` binary whose panic handler conflicts with `std`'s `panic_impl` lang item when built for the host target (which Miri and llvm-cov both require). The `qemu-smoke` job exercises the BSP under actual single-core QEMU. The completed demo spins, so QEMU is stopped by a watchdog; the smoke verdict comes from the trace, not the expected timeout exit status.
+The BSP is a bare-metal `no_std` + `no_main` binary whose panic handler conflicts with `std`'s `panic_impl` lang item when built for the host target (which Miri and llvm-cov both require). The `qemu-smoke` job runs the one-core compatibility demo, SMP admission, interrupt, scheduling, IPC and [shared translation checks](run-under-qemu.md#verify-shared-translation-completion). The ordinary demo spins after completion. Its watchdog bounds the run and the trace supplies the verdict. The pinned checks use separate images with QMP state observations.
 
 ## When does the coverage job start gating?
 

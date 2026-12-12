@@ -2,7 +2,7 @@
 
 The HAL separates portable kernel mechanisms from privileged CPU and board operations. The kernel calls Rust traits; the QEMU virt Board Support Package (BSP) implements them. This chapter describes the current interfaces, the live EL0 entry mechanism and the limits a new BSP must respect. Userspace drivers are the architectural direction; today's boot console, interrupt controller and timer implementations run in the privileged BSP.
 
-> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 
@@ -61,7 +61,7 @@ These are implemented interfaces, not provisional Phase-A sketches. Their exact 
 
 The QEMU context saves `x19`–`x28`, FP/LR/SP and `d8`–`d15` (lower 64 bits of `v8`–`v15`), as required by the cooperative ABI. This is not full asynchronous FP/SIMD preservation.
 
-The EL0 path is live: [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.md) supplies the context/trampoline, [T-024](../analysis/tasks/phase-b/T-024-task-create-from-image.md) creates the Task, and [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md) registers and runs the [ADR-0039](../decisions/0039-userland-build-pipeline.md) image. Before first ERET, the trampoline installs SP_EL0/ELR_EL1, selects EL0t with DAIF masked and scrubs `x0`–`x30`, `v0`–`v31`, FPCR/FPSR and both EL0 thread-ID registers, per [ADR-0037](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption). This initial scrub does not prove ongoing FP/SIMD trap isolation. The current 4 KiB per-task SP_EL1 stack still needs high-water validation before the richer IRQ work identified in [Phase C](../roadmap/phases/phase-c.md).
+The EL0 path is live: [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.md) supplies the context/trampoline, [T-024](../analysis/tasks/phase-b/T-024-task-create-from-image.md) creates the Task, and [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md) registers and runs the [ADR-0039](../decisions/0039-userland-build-pipeline.md) image. Before first ERET, the trampoline installs SP_EL0/ELR_EL1, selects EL0t with DAIF masked and scrubs `x0`–`x30`, `v0`–`v31`, FPCR/FPSR and both EL0 thread-ID registers, per [ADR-0037](../decisions/0037-el0-entry-context.md) (cooperative entry, see [ADR-0052](../decisions/0052-pinned-preemption.md) for preemption). This initial scrub does not prove ongoing FP/SIMD trap isolation. The 4 KiB cooperative stacks retain their separate SVC budget. Run mode uses a per-CPU 16 KiB stack and a complete asynchronous frame. The [integration evidence](../analysis/reports/2026-12-12-phase-c-verification.md) includes both bounds.
 
 #### `Mmu`
 
@@ -117,7 +117,7 @@ Traits concentrate explicit context/mapping contracts; implementations contain a
 
 ### Testing the HAL
 
-[`test-hal`](../../test-hal/src/) exists: fake CPU/context switch, metadata MMU, queued IRQ controller, captured console and deterministic timer. The timer allows setting/advancing time and recording deadlines; it does not automatically emulate physical IRQ delivery. Host tests exercise portable contracts; QEMU smoke exercises composition on the real BSP. Neither supplies Pi hardware validation. Current retained debug/release evidence is [source-bound](../analysis/reports/2026-10-13-t045-architecture-verification.md); no new host/coverage run is claimed here.
+[`test-hal`](../../test-hal/src/) exists: fake CPU/context switch, metadata MMU, queued IRQ controller, captured console and deterministic timer. The timer allows setting/advancing time and recording deadlines; it does not automatically emulate physical IRQ delivery. Host tests exercise portable contracts; QEMU smoke exercises composition on the real BSP. Neither supplies Pi hardware validation. See the [integrated host and guest results](../analysis/reports/2026-12-12-phase-c-verification.md).
 
 ## Invariants
 
@@ -129,7 +129,7 @@ Traits concentrate explicit context/mapping contracts; implementations contain a
 
 ## Trade-offs
 
-A narrow HAL reduces portable kernel coupling but leaves substantial privileged bring-up in the BSP. Compile-time selection requires per-board artifacts. Primary-only ASID-0 task translation and cooperative context switching simplify today's contracts while leaving preemption, shootdown and complete asynchronous register preservation for later work. Host fakes provide repeatable contract tests with less hardware fidelity than QEMU or silicon.
+A narrow HAL reduces portable kernel coupling but leaves substantial privileged bring-up in the BSP. Compile-time selection requires per-board artifacts. Each owner switches through ASID 0. Full invalidation reduces the identity space to manage at the cost of cached translations. Pinned execution saves a complete frame. The separate C5 domain drains software access before completing broadcast invalidation. Host fakes provide repeatable contract tests with less hardware fidelity than QEMU or silicon.
 
 ## Open questions
 

@@ -1,8 +1,8 @@
 # Security model
 
-Tyrne aims to isolate mutually distrustful tasks through small privileged mechanisms, capability authority and explicit memory boundaries. The current pre-alpha implements single-core task dispatch with a trusted embedded EL0 image, capability-gated IPC/debug console and separate user translation. On [QEMU virt](../decisions/0050-qemu-secondary-start.md), C1 trusts the emulated PSCI conduit and up to three additional privileged CPUs. They establish private stacks, empty scheduler banks and local interfaces, publish records, and park masked. They have no runnable task or user address space. This chapter distinguishes those mechanisms from the hostile-workload, fault-supervision, resource-lifecycle and hardware protections that remain future work.
+Tyrne uses capability authority, typed kernel objects and separate user translations. On [QEMU virt](../decisions/0050-qemu-secondary-start.md) the trusted base includes the PSCI conduit and up to four CPUs. Compatibility peers park under masks. Selected run images execute fixed EL0 programs under independently verified owner state. This pre-alpha does not support arbitrary workloads.
 
-> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 
@@ -20,15 +20,15 @@ The architectural target is a compromised userspace component attempting to acce
 
 The embedded EL0 program can supply arbitrary register words and invalid ranges. Exposed operations remain send, receive, self-yield, self-exit and optional diagnostic output. [ADR-0051](../decisions/0051-pinned-core-state.md) requires a matching live Task generation, registered AS, arena root and actual translation regime. A mismatch stops before dispatch or user return. The recorded table pointer is an opaque identity. The BSP verifies it against the owning slot and borrows that table for one call. A verified context missing its table or window receives empty authority and `NoCurrentTask` for control calls.
 
-The only loaded image is built from in-tree Rust and embedded by the BSP. There is no arbitrary-image or physical-memory-management service. Before untrusted loading/service exposure, the [Phase E](../roadmap/phases/phase-e.md) ownership, derive-correlation, mapping and lifecycle work must accompany the relevant exposure; [Phase C](../roadmap/phases/phase-c.md) has earlier prerequisites where richer scheduling would expose those assumptions.
+The BSP embeds the in-tree Rust hello program and, in run images, fixed linked instruction sequences for qualification, rotation and messaging. No user can supply executable bytes or select physical backing. [Phase E](../roadmap/phases/phase-e.md) must provide ownership, derivation and lifecycle safeguards before broader exposure.
 
 #### Adversaries we do not defend against
 
-Current code does not promise hostile-workload availability: a cooperative task can loop without yielding; a non-SVC EL0 synchronous fault panics the whole kernel; exit retains resources. Physical attacks, malicious pre-kernel firmware, speculative/cache side channels and compromised platform hardware are outside demonstrated protection. No IOMMU implementation provides DMA isolation. [ADR-0036](../decisions/0036-qemu-virt-gicv2-no-iommu-v1.md) fixes QEMU's no-IOMMU v1 and defers SMMUv3. Later platforms need explicit firmware/DMA support and honest release boundaries, rather than inheriting a QEMU assurance.
+A cooperative task can loop without yielding. A non-SVC EL0 synchronous fault stops the system through panic or a sticky run-mode failure. Exit retains resources. Physical attacks, malicious pre-kernel firmware, speculative/cache side channels and compromised platform hardware are outside demonstrated protection. No IOMMU implementation provides DMA isolation. [ADR-0036](../decisions/0036-qemu-virt-gicv2-no-iommu-v1.md) fixes QEMU's no-IOMMU v1 and defers SMMUv3. Later platforms need explicit firmware/DMA support and honest release boundaries, rather than inheriting a QEMU assurance.
 
 ### Console syscall policy
 
-The optional console path checks the caller's current binding, validates DebugConsole and CONSOLE_WRITE, then bounds the request to 4,096 bytes and checks the complete user range. Only ordinary USER pages pass. The copy loop rechecks the live leaf before each read. The deployed loader supplies the backing and lifetime proof. Mappings and storage stay stable throughout the single-core masked operation. The separate paired performance caller has a private grant and no task-control identity.
+The optional console path checks the caller's current binding, validates DebugConsole and CONSOLE_WRITE, then bounds the request to 4,096 bytes and checks the complete user range. Only ordinary USER pages pass. The copy loop rechecks the live leaf before each read. The deployed loader supplies the backing and lifetime proof. Mappings and storage stay stable throughout the owner-local masked operation. The separate paired performance caller has a private grant and no task-control identity.
 
 ## Trust boundaries
 
@@ -111,7 +111,7 @@ New roots break cross-table CDT ancestry. Sender revoke cannot revoke the transf
 
 ### Memory safety
 
-The [unsafe audit log](../audits/unsafe-log.md) records register, MMIO, translation, copy and context invariants. Single-core, masked syscall dispatch, stable mappings and live distinct table and stack pointers are load-bearing assumptions. [ADR-0048](../decisions/0048-svc-fp-state-preservation.md) preserves the caller's FP/SIMD state on synchronous SVC returns. Asynchronous preservation or enforced non-use gates C3 before preemptive EL0. Phase D verifies both on hardware.
+The [unsafe audit log](../audits/unsafe-log.md) records register, MMIO, translation, copy and context invariants. Each caller retains distinct live table, mapping and stack ownership. [ADR-0048](../decisions/0048-svc-fp-state-preservation.md) covers synchronous SVC state and [ADR-0052](../decisions/0052-pinned-preemption.md) covers asynchronous preservation on QEMU. D8 must independently verify both on hardware.
 
 User image pages are RX and stack pages RW-NX. Kernel RAM remains RWX-equivalent in the bootstrap direct map; per-section permission work is reserved as ADR-0034 in the [ADR index](../decisions/README.md). W^X does not itself prevent ROP. Existing host/Miri tests and QEMU traces cover concrete paths; no kernel-wide soundness proof follows from their success.
 
@@ -157,7 +157,7 @@ Capability tables keep authority explicit while trusted constructors/mapping hel
 
 ## Open questions
 
-Atomic caller identity before preemption/SMP, physical ownership before untrusted loading/mapping, kernel-stack high water, full FP/SIMD trap state, per-section permissions, fault supervision, quotas and object destruction remain explicit [Phase C](../roadmap/phases/phase-c.md)/[D](../roadmap/phases/phase-d.md)/[E](../roadmap/phases/phase-e.md) work. Cross-table CDT semantics remain deferred in [ADR-0023](../decisions/0023-cross-table-capability-revocation-policy.md). Crypto, secure boot and side-channel policy require deployment-driven decisions rather than undocumented assumptions.
+Before deployment or new load paths, verify physical trap and translation state, kernel section protection, memory authority, quotas, supervision and object destruction. [ADR-0023](../decisions/0023-cross-table-capability-revocation-policy.md) defers cross-table clawback. The fixed transfer pair gives no such expectation. Cryptography, verified boot and side-channel policy require deployment-specific decisions.
 
 ## References
 

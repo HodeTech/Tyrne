@@ -2,7 +2,7 @@
 
 The cooperative QEMU image handles EL0 SVCs under masks. The separate C3 qualification image installs complete IRQ vectors for timer delivery at EL1h and EL0t. Both paths stop on unsupported exceptions.
 
-> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 
@@ -23,7 +23,7 @@ The cooperative QEMU image handles EL0 SVCs under masks. The separate C3 qualifi
 
 The primary installs the ordinary VBAR at its low and high aliases and temporarily uses stackless park vectors during startup. C1 compatibility peers retain park vectors. The run image installs the high fault vectors before a peer reports Ready and before the primary releases setup. Compatibility images never issue this release.
 
-The shared sync trampoline compares ESR.EC to SVC64. Other sync faults call `panic_entry`; EL0 faults therefore panic the **whole kernel**, not merely the offending task. EL0 currently runs with DAIF masked (`0x3c0`), consistent with cooperative execution; lower-EL IRQ dispatch is not a working userspace-driver path.
+The cooperative sync trampoline compares ESR.EC to SVC64. Other sync faults call `panic_entry`; EL0 faults therefore panic the **whole kernel**, not merely the offending task. Cooperative hello runs with DAIF masked (`0x3c0`), consistent with cooperative execution; lower-EL IRQ dispatch is not a working userspace-driver path.
 
 The installed +0x200 path was the B5 EL1-stub proxy. The real +0x400 path was runtime-exercised by T-028 and is present in both [retained fresh debug/release traces](../analysis/reports/2026-10-13-t045-architecture-verification.md): two SVCs each, zero other exception events. These are manual raw-log counts; smoke.sh itself asserts profile markers and fault rejection, not exact SVC counts. Default hello does not exercise task_yield, IPC syscalls or IRQ delivery.
 
@@ -99,9 +99,9 @@ The qualification image arms the banked virtual compare directly for a fresh 5 m
 
 ### Idle's `wfi` activation
 
-The installed idle entry loops WFI followed by `yield_now` with the activation callback; it does not explicitly unmask IRQs. First dispatch masks IRQs before abandoning its caller frame, and the cooperative context switch does not restore DAIF. Boot keeps DAIF masked through first dispatch; see [scheduler](scheduler.md#idle-task-and-structural-non-emptiness). Under [ADR-0026](../decisions/0026-idle-dispatch-fallback.md) it is a **fallback**, never the FIFO head. T-012 replaced the interim spin body with WFI; later fallback fixes prevent it displacing real ready work.
+The cooperative idle entry loops WFI followed by `yield_now` with the activation callback; it does not explicitly unmask IRQs. First dispatch masks IRQs before abandoning its caller frame, and the cooperative context switch does not restore DAIF. Boot keeps DAIF masked through first dispatch; see [scheduler](scheduler.md#idle-task-and-structural-non-emptiness). Under [ADR-0026](../decisions/0026-idle-dispatch-fallback.md) it is a **fallback**, never the FIFO head. T-012 replaced the interim spin body with WFI; later fallback fixes prevent it displacing real ready work.
 
-Task A ends the cooperative demo in a busy spin. Idle wake needs its own scheduled workload.
+Task A ends the cooperative demo in a busy spin. The [pinned workload](scheduler.md#pinned-preemptive-mode) exercises a separate idle path with timer and directed wake checks.
 
 ### IRQ-handler interaction with the raw-pointer scheduler bridge
 

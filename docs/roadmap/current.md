@@ -7,21 +7,21 @@ The live pointer to selected work, task states and review triggers. Dated banner
 
 - **Active phase:** [C — Multi-core](phases/phase-c.md).
 - **Selected track:** C5
-- **Active task:** [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md), In Progress.
+- **Active task:** None. All selected work awaits review or assignment.
 - **Working branch:** development.
 - **Last closed phase:** [B.2](phases/phase-b2.md), 47 tasks Done after [merged-source verification](../analysis/reports/2026-12-12-pr50-merged-source.md) and explicit authorization.
-- **Phase inventory:** 9 tasks — 8 In Review, 1 In Progress; see the [task index](../analysis/tasks/phase-c/README.md).
+- **Phase inventory:** 9 tasks — 9 In Review; see the [task index](../analysis/tasks/phase-c/README.md).
 
 ### Selected task states
 
 | Task | Status |
 |------|--------|
 | [T-084](../analysis/tasks/phase-c/T-084-complete-cross-core-memory-protocol.md) | In Review |
-| [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md) | In Progress |
+| [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md) | In Review |
 
 ### Next work and review triggers
 
-Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. C5 passed local milestone review. Run the final integrated evidence and review under T-085. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
+Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. C1–C5 passed local milestone review. The [T-085 integration packet](../analysis/reports/2026-12-12-phase-c-verification.md) records the candidate for review. Maintainer review, merge, first-main verification and explicit completion authorization remain open. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
 
 ### Last reviews
 
