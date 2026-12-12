@@ -143,7 +143,7 @@ Shared L2 bootstrap blocks keep tables small while leaving kernel RAM permission
 
 ## Open questions
 
-C1 has installed bootstrap ownership and transaction checks. Peer startup still needs guest qualification. See [ADR-0050](../decisions/0050-qemu-secondary-start.md) for the design and its verification obligations. This chapter still describes the measured single-core implementation.
+C1 peers reuse the frozen bootstrap trees for migration, then retire TTBR0 and park. See [ADR-0050](../decisions/0050-qemu-secondary-start.md). Active task mappings remain primary-only until the later ownership and invalidation gates.
 
 Physical ownership/derive correlation, AS/object destruction and hostile fault handling precede untrusted memory services. Kernel section permissions, hardware break-before-make/cache maintenance and trap state require their dedicated Phase D work. ASIDs, shootdown and bitmap synchronization belong with Phase C concurrency. T-040 owns token identity; no status is promoted by this refresh.
 

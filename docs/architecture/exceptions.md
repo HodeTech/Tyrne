@@ -21,7 +21,7 @@ The QEMU BSP installs EL1 vectors, handles current-EL timer IRQs and dispatches 
 | Lower EL, AArch64 | `+0x400` | Live EL0 SVC path at +0x400; IRQ at +0x480 and other classes panic. |
 | Lower EL, AArch32 | `+0x600` | Panic-class entries; no AArch32 user ABI. |
 
-The BSP installs VBAR twice: its low alias before identity MMU enable, then its high alias during TTBR1 migration. IRQ unmasking follows valid vectors and GIC initialization. An invalid vector/console mapping can still prevent useful fault diagnosis.
+Primary migration installs the ordinary VBAR twice: its low alias before identity MMU enable, then its high alias during TTBR1 migration. During startup calls the primary temporarily installs stackless park vectors. It restores the high ordinary vector before IRQ admission. C1 peers retain the park vectors. An invalid vector/console mapping can still prevent useful fault diagnosis.
 
 The shared sync trampoline compares ESR.EC to SVC64. Other sync faults call `panic_entry`; EL0 faults therefore panic the **whole kernel**, not merely the offending task. EL0 currently runs with DAIF masked (`0x3c0`), consistent with cooperative execution; lower-EL IRQ dispatch is not a working userspace-driver path.
 
@@ -85,7 +85,7 @@ The decoder recognizes four default calls and number 5 with the `debug-console` 
 
 ### GIC v2 driver
 
-[`QemuVirtGic`](../../bsp-qemu-virt/src/gic.rs) owns volatile distributor/CPU-interface MMIO. Initialization disables lines and establishes controller/CPU-interface state before DAIF.I is cleared. `acknowledge` maps spurious IDs to None; recognized active IDs require EOI. Current timer arming enables PPI 27. Acknowledged unexpected IRQs receive EOI before panic; spurious None receives none.
+[`QemuVirtGic`](../../bsp-qemu-virt/src/gic.rs) owns volatile distributor/CPU-interface MMIO. The primary disables SPIs and configures the distributor once. Each processor disables its own timer and PPIs, writes banked priorities and enables its interface. No SGI is sent during startup. `acknowledge` maps spurious IDs to None; recognized active IDs require EOI. Current timer arming enables PPI 27. Acknowledged unexpected IRQs receive EOI before panic; spurious None receives none.
 
 The trait exposes enable/disable/acknowledge/EOI, not routing/priority configuration or userspace IRQ capability delivery. No device driver is woken by this handler. [UNSAFE-2026-0019](../audits/unsafe-log.md) covers the MMIO implementation and its retained verification boundaries.
 

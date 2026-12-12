@@ -12,13 +12,13 @@
 #   tools/smoke.sh --debug-console       — enable and verify the userspace console
 #   tools/smoke.sh --release             — release build with console disabled
 #   tools/smoke.sh --int                 — add -d int,unimp (fault-class check)
-#   tools/smoke.sh --smp N               — positive core count
+#   tools/smoke.sh --smp N               — one to four QEMU CPUs
 #   tools/smoke.sh --timeout 30          — override the wall-clock budget (s)
 #   tools/smoke.sh <path/to/elf>         — explicit ELF
 #   tools/smoke.sh --debug-console <elf> — explicit ELF with console enabled
 #
 # Core count precedence: --smp N, then QEMU_SMP, then 1.
-# N > 1 is a tooling affordance; the current kernel has no SMP bring-up.
+# SMP uses QEMU virt GICv2 and the EL1 HVC conduit (ADR-0050).
 #
 # The full trace is written to ${TMPDIR:-/tmp}/tyrne-smoke.<pid>.log (printed).
 set -euo pipefail
@@ -59,8 +59,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if ! [[ "$SMP" =~ ^[1-9][0-9]*$ ]]; then
-    usage_error "--smp / QEMU_SMP must be a positive integer; got '$SMP'"
+if ! [[ "$SMP" =~ ^[1-4]$ ]]; then
+    usage_error "--smp / QEMU_SMP must be an integer from 1 to 4; got '$SMP'"
 fi
 
 # Validate the budget: it is passed to `timeout`/`alarm()` as integer seconds.
@@ -101,6 +101,16 @@ fi
 
 LOG="${TMPDIR:-/tmp}/tyrne-smoke.$$.log"
 echo "smoke: $KERNEL ($PROFILE, debug-console=$DEBUG_CONSOLE, budget ${TO}s) log -> $LOG" >&2
+
+# A serial marker cannot prove peer execution. The SMP observer also
+# checks the linked image and each stopped peer through QMP.
+if [[ "$SMP" != 1 ]]; then
+    OBSERVER="$(cd "$(dirname "$0")" && pwd)/check-smp.py"
+    CHECK=(python3 "$OBSERVER" --smp "$SMP" --timeout "$TO")
+    if [[ "$DEBUG_CONSOLE" == on ]]; then CHECK+=(--debug-console); fi
+    "${CHECK[@]}" "$KERNEL" 2>&1 | tee "$LOG"
+    exit $?
+fi
 
 # The demo keeps spinning after completion and never exits on its own, so the
 # run must be bounded by a wall-clock timeout. Prefer coreutils `timeout(1)`

@@ -76,6 +76,8 @@ mod mmu;
 mod mmu_bootstrap;
 #[cfg(feature = "mmu-range-test")]
 mod mmu_range_test;
+mod start_protocol;
+mod startup;
 mod syscall;
 
 /// Feature-gated perf micro-bench (T-029). Compiled in only under `perf-bench`,
@@ -756,7 +758,7 @@ fn high_half_alias(addr: usize) -> usize {
 /// [ADR-0033]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0033-kernel-high-half-migration.md
 /// [`linker.ld`]: https://github.com/HodeTech/Tyrne/blob/main/bsp-qemu-virt/linker.ld
 #[unsafe(no_mangle)]
-pub extern "C" fn kernel_entry() -> ! {
+pub extern "C" fn kernel_entry(reset_el: u64) -> ! {
     // ── Early diagnostics (low identity) ──────────────────────────────────────
     //
     // A throwaway console at the LOW PL011 MMIO base (identity-mapped while
@@ -874,6 +876,7 @@ pub extern "C" fn kernel_entry() -> ! {
             vbar = in(reg) high_vbar,
             off = in(reg) KERNEL_HIGH_HALF_OFFSET,
             entry = in(reg) high_entry,
+            in("x0") reset_el,
             options(noreturn),
         );
     }
@@ -908,7 +911,7 @@ pub extern "C" fn kernel_entry() -> ! {
     clippy::panic,
     reason = "one-shot BSP boot aborts if trusted static image, capacity, or kernel-object setup invariants fail"
 )]
-extern "C" fn kernel_main_high() -> ! {
+extern "C" fn kernel_main_high(reset_el: u64) -> ! {
     let here = crate::primary::require_primary();
     // ── Free TTBR0 — the low identity — T-022 / ADR-0033 §Simulation row 3 ────
     //
@@ -988,11 +991,14 @@ extern "C" fn kernel_main_high() -> ! {
             tyrne_hal::phys_to_kernel_va(PhysAddr(QEMU_VIRT_GIC_CPU_INTERFACE_BASE)).0,
         )
     };
-    // No secondary admission in T-078. Measurement and scratch images
-    // stay single-core even after coordinator support is introduced.
-    if gic.cpu_count() != 1 {
+    let count = gic.cpu_count();
+    if !start_protocol::supported(
+        count,
+        reset_el,
+        cfg!(any(feature = "perf-bench", feature = "mmu-range-test")),
+    ) {
         console.write_bytes(b"tyrne: unsupported CPU topology\n");
-        cpu::park();
+        startup::reject();
     }
     GIC.init(gic);
 
@@ -1224,10 +1230,11 @@ extern "C" fn kernel_main_high() -> ! {
         // SAFETY: GIC was published before PMM initialization. `init` performs the boot-time
         // MMIO programming sequence per its doc; DAIF still masked, so no
         // IRQ can fire mid-init. Audit: UNSAFE-2026-0019.
-        unsafe {
+        let target = unsafe {
             let gic_ref = GIC.get(&here);
-            gic_ref.init();
-        }
+            gic_ref.init_distributor();
+            gic_ref.init_local()
+        };
 
         // ── Timer banner — T-009 (now post-MMU) ──────────────────────────────────
         //
@@ -1456,6 +1463,10 @@ extern "C" fn kernel_main_high() -> ! {
         // no-current-task fail-closed property the stub demonstrated is covered by
         // the host dispatcher tests (`*_with_no_current_task_fails_closed`).
 
+        if !startup::launch(count, cpu.frequency_hz(), target, console) {
+            console.write_bytes(b"tyrne: secondary startup failed\n");
+            startup::reject();
+        }
         // SAFETY: Only after publishing all objects and the initialized
         // GIC may the primary accept IRQs. DAIFClr has no safe intrinsic.
         // Keep a compiler memory barrier at admission. Audit: UNSAFE-2026-0020.

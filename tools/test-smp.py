@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Synthetic parser controls only. Actual boot tests run check-smp.py."""
+import importlib.util
+from pathlib import Path
+import unittest
+
+SPEC = importlib.util.spec_from_file_location("observer", Path(__file__).with_name("check-smp.py"))
+observer = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(observer)
+
+
+class WitnessTests(unittest.TestCase):
+    def setUp(self):
+        base = observer.OFFSET
+        self.sym = {"__text_start": base, "__text_end": base + 256, "__boot_pt_l0_hh": base + 4096,
+                    "__secondary_stacks": base + 8192, "__stack_top": base + 122880,
+                    "tyrne_peer_park": base + 128, "tyrne_reject_wait": base + 144}
+        self.cpus = {0: {}, 1: {"PSTATE": 0x3c5, "PC": base + 132, "SP": base + 16384}}
+        self.rows = []
+        for index, lo, hi in [(0, 57344, 122880), (1, 8192, 24576)]:
+            self.rows.append(f"tyrne: core {index} ready aff={index} target={index + 1} pc={base + 8} "
+                             f"sp={base + lo + 16} stack={base + lo}..{base + hi} el=1 daif=0x3c0 "
+                             "tcr=0x2b5103590 ttbr0=0 ttbr1=4096 mair=0xff00 sctlr=0x1005")
+        self.log = "\n".join(self.rows + [observer.DISPATCH, observer.EXIT, observer.COMPLETE])
+        self.trace = (observer.HVC + "\n...from EL1 to EL2\n...with ESR 0x16/0x5a000000\n...handled as PSCI call\n") * 7
+        self.trace += (observer.SVC + "\n...from EL0 to EL1\n") * 2
+
+    def check(self, log=None, trace=None):
+        observer.traces(self.log if log is None else log, self.trace if trace is None else trace,
+                        2, False, self.sym, self.cpus)
+
+    def test_complete_synthetic_trace(self):
+        self.check()
+
+    def test_missing_reordered_or_malformed_data(self):
+        for log in [self.log.replace(self.rows[0], ""), self.log + "\n" + self.rows[1],
+                    self.log.replace("target=2", "target=1"), self.log.replace("aff=1", "aff=256"),
+                    self.log.replace(self.rows[1], self.rows[0]), self.log.replace("el=1", "el=2"),
+                    self.log.replace("ttbr1=4096", "ttbr1=0"), self.log.replace("daif=0x3c0", "daif=0"),
+                    self.log.replace(observer.EXIT, ""), self.log + "\n" + observer.FAILED,
+                    self.log.replace("stack=", "stack=0.."), self.log.replace(observer.COMPLETE, observer.EXIT)]:
+            with self.subTest(log=log), self.assertRaises(ValueError):
+                self.check(log=log)
+
+    def test_firmware_call_and_el0_origin(self):
+        for bad in [self.trace.replace("PSCI", "other", 1), self.trace.replace("EL0", "EL1"),
+                    self.trace + observer.SVC, self.trace.replace("CPU 0", "CPU 1", 1),
+                    self.trace + "Taking exception 4 [Data Abort] on CPU 0"]:
+            with self.subTest(trace=bad), self.assertRaises(ValueError):
+                self.check(trace=bad)
+
+    def test_uart_cannot_substitute_for_park(self):
+        for wrong in [{"PC": 0x40080000}, {"PSTATE": 5}, {"SP": observer.OFFSET + 100000}]:
+            original = self.cpus[1].copy()
+            self.cpus[1].update(wrong)
+            with self.assertRaises(ValueError):
+                self.check()
+            self.cpus[1] = original
+
+    def test_incomplete_cpu_set(self):
+        with self.assertRaises(ValueError):
+            observer.stopped_cpus("CPU#0\n PC=40080000\nPSTATE=3c5\n", 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

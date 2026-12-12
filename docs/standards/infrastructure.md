@@ -116,7 +116,7 @@ The `miri` job runs the host-test suite under Stacked Borrows on the pinned nigh
 
 - `ubuntu-latest` (x86_64) for the standard toolchain matrix.
 - `ubuntu-24.04-arm` for mandatory native workspace check/clippy/test/Miri, including host-gated userland and excluding only the BSP; the job verifies the native machine/Rust host and has a 15-minute bound.
-- `qemu-system-aarch64` from `qemu-system-arm` on the `ubuntu-latest` smoke runner; the job records its version and has a 10-minute bound. Debug/release use one core, with no SMP claim.
+- `qemu-system-aarch64` from `qemu-system-arm` on the `ubuntu-latest` smoke runner; the job records its version and has a 10-minute bound. Debug and release retain the one-core smoke and qualify 1/2/4 CPUs with the linked QMP observer under [ADR-0050](../decisions/0050-qemu-secondary-start.md).
 - Real-hardware jobs (Raspberry Pi lab, when it exists) are self-hosted runners, off the PR hot path, running on release cadence.
 
 ## Performance harness
@@ -242,6 +242,8 @@ The `supply-chain/` directory does not exist at HEAD — see [add-dependency](..
 - Self-hosted runners running code from untrusted PRs.
 
 ## References
+
+- [ADR-0050 — QEMU peer admission and verification](../decisions/0050-qemu-secondary-start.md).
 
 - [ADR-0044: Review evidence retention and delivery](../decisions/0044-review-evidence-retention.md).
 

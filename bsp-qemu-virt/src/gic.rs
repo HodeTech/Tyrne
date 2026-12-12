@@ -7,13 +7,10 @@
 //! 1. **All MMIO uses `core::ptr::read_volatile` / `write_volatile`** —
 //!    no `&mut` materialised; no compiler reordering of the access
 //!    sequence.
-//! 2. **The constructor stores bases only** — no MMIO. Initialisation
-//!    is a separate [`QemuVirtGic::init`] call so the kernel can
-//!    sequence "install vector table → init GIC → unmask DAIF" in
-//!    that order.
-//! 3. **Single-core v1.** The GIC's per-CPU registers (banked SGI/PPI,
-//!    CPU interface) only exist for one CPU; multi-core would require
-//!    extending this driver with per-CPU init.
+//! 2. **One distributor.** The primary disables SPIs and programs global
+//!    routing once. No peer writes those registers.
+//! 3. **Local interface.** Every CPU masks its timer and PPIs, programs
+//!    banked priorities and enables its own interface under masked DAIF.
 //!
 //! See [`docs/architecture/exceptions.md`] §"GIC v2 driver" for the
 //! full design rationale; `UNSAFE-2026-0019` for the audit-log entry
@@ -96,8 +93,8 @@ impl QemuVirtGic {
     ///
     /// `distributor_base` and `cpu_interface_base` must be the actual
     /// MMIO bases of a `GICv2` controller; the windows must be
-    /// exclusively owned by this kernel (single-core v1 satisfies
-    /// this trivially); the windows must remain mapped/identity for
+    /// owned by this kernel with one distributor writer and separate
+    /// banked interfaces. The windows must remain mapped for
     /// the kernel's lifetime.
     ///
     /// **Why `unsafe` is required:** the constructor itself does no
@@ -132,14 +129,15 @@ impl QemuVirtGic {
 
     /// Run the boot-time programming sequence: disable distributor,
     /// mask all SPIs, set per-IRQ priorities, route SPIs to CPU 0,
-    /// enable distributor + CPU interface.
+    /// enable distributor.
     ///
-    /// After `init` returns, the GIC is ready to deliver enabled
-    /// IRQs to the CPU. No IRQ is enabled yet — callers use
+    /// Each CPU must also call `init_local` before accepting IRQs.
+    /// No SPI is enabled yet. Callers use
     /// [`Self::enable`] to enable specific lines.
     ///
     /// # Safety
     ///
+    /// Only the primary may call this once before launching peers.
     /// Caller must ensure no IRQ is currently being serviced on this
     /// CPU (typically because it has not yet unmasked `DAIF.I`).
     /// Typically called once from `kernel_entry` before any
@@ -159,7 +157,7 @@ impl QemuVirtGic {
     /// is what catches the fault visibly.
     ///
     /// Audit: UNSAFE-2026-0019.
-    pub unsafe fn init(&self) {
+    pub unsafe fn init_distributor(&self) {
         // Step 1: Disable distributor while reconfiguring.
         // SAFETY: distributor_base + 0 is within the GIC window per
         // new()'s contract. `GICD_CTLR` is W/R; writing 0 is the
@@ -218,7 +216,7 @@ impl QemuVirtGic {
             byte_idx = byte_idx.saturating_add(4);
         }
 
-        // Step 5: Route every SPI to CPU 0 (single-core v1).
+        // Step 5: Route every disabled SPI to CPU 0.
         // ITARGETSR is byte-addressable like IPRIORITYR; writing a
         // 32-bit word covers four IRQs.
         let target_word = TARGET_CPU0_BYTE
@@ -243,8 +241,29 @@ impl QemuVirtGic {
         // the distributor will now propagate enabled IRQs to the CPU
         // interface. Audit: UNSAFE-2026-0019.
         unsafe { self.write_distributor(GICD_CTLR, 1) };
+    }
 
-        // Step 7: CPU interface — priority mask wide-open + enable.
+    /// Prepare only this CPU's bank and return its observed target byte.
+    ///
+    /// # Safety
+    ///
+    /// Call once on this CPU at EL1 with DAIF masked after distributor
+    /// setup. The board must provide banked `GICv2` registers and virtual
+    /// timer access. Audit: UNSAFE-2026-0019.
+    pub unsafe fn init_local(&self) -> u32 {
+        // SAFETY: Register writes within the banked 0..32 range cannot
+        // affect other interfaces. Disable PPIs and the local timer before
+        // enabling reception. Safe Rust cannot express these device writes.
+        // Audit: UNSAFE-2026-0019, UNSAFE-2026-0021.
+        unsafe {
+            core::arch::asm!("msr cntv_ctl_el0, {}", "isb", in(reg) 2u64, options(nostack));
+            self.write_cpu_interface(GICC_CTLR, 0);
+            self.write_distributor(GICD_ICENABLER_BASE, 0xffff_0000);
+            for i in (0..32).step_by(4) {
+                self.write_distributor(GICD_IPRIORITYR_BASE + i, 0xa0a0_a0a0);
+            }
+        }
+        // CPU interface — priority mask wide-open + enable.
         // GICC_PMR = 0xFF allows every priority through; GICC_CTLR
         // = 1 enables the CPU interface.
         // SAFETY: cpu_interface_base + offsets are within the CPU
@@ -252,6 +271,8 @@ impl QemuVirtGic {
         unsafe {
             self.write_cpu_interface(GICC_PMR, 0xFF);
             self.write_cpu_interface(GICC_CTLR, 1);
+            core::arch::asm!("dsb sy", "isb", options(nostack));
+            self.read_distributor(GICD_ITARGETSR_BASE) & 0xff
         }
     }
 
@@ -314,9 +335,9 @@ impl QemuVirtGic {
 
 // SAFETY: `QemuVirtGic` holds only two `usize` MMIO bases; no interior
 // mutability beyond the volatile MMIO accesses themselves, which target
-// per-CPU registers banked by the GIC architecture (single-core v1
-// trivially satisfies the no-aliasing rule). A future SMP world needs
-// per-CPU init but the trait surface stays the same. Audit: UNSAFE-2026-0019.
+// banked interfaces after the sole primary distributor setup. Only the
+// local CPU programs each bank. SPI configuration stays primary-only.
+// The handle carries no borrowed register memory. Audit: UNSAFE-2026-0019.
 unsafe impl Send for QemuVirtGic {}
 // SAFETY: same reasoning as `Send`.
 unsafe impl Sync for QemuVirtGic {}

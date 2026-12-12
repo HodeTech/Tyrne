@@ -4,13 +4,13 @@
 # Usage:
 #   tools/run-qemu.sh                                         — debug build
 #   tools/run-qemu.sh --release                               — release build
-#   tools/run-qemu.sh --smp N                                 — positive core count
+#   tools/run-qemu.sh --smp N                                 — one to four QEMU CPUs
 #   tools/run-qemu.sh --int-log                               — log exceptions (PID-suffixed temp file)
 #   tools/run-qemu.sh <path/to/elf>                           — explicit ELF path
 #   tools/run-qemu.sh -h | --help                             — show this usage
 #
 # Core count precedence: --smp N, then QEMU_SMP, then 1.
-# N > 1 is a tooling affordance; the current kernel has no SMP bring-up.
+# SMP uses QEMU virt GICv2 and the EL1 HVC conduit (ADR-0050).
 #
 # --int-log adds `-d int -D <logfile>` to the QEMU invocation, where
 # <logfile> is ${TMPDIR:-/tmp}/qemu_int.<pid>.log (printed at startup).
@@ -75,8 +75,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if ! [[ "$SMP" =~ ^[1-9][0-9]*$ ]]; then
-    echo "error: --smp / QEMU_SMP must be a positive integer; got '$SMP'" >&2
+if ! [[ "$SMP" =~ ^[1-4]$ ]]; then
+    echo "error: --smp / QEMU_SMP must be an integer from 1 to 4; got '$SMP'" >&2
     usage
     exit 2
 fi
@@ -112,7 +112,7 @@ if [[ -n "$INT_LOG" ]]; then
 fi
 
 exec qemu-system-aarch64 \
-    -M virt \
+    -accel tcg -M virt,gic-version=2,virtualization=off,secure=off \
     -cpu cortex-a72 \
     -m 128M \
     -smp "$SMP" \

@@ -109,14 +109,16 @@ Both ordinary profiles disable syscall 5 by default and reach task exit and comp
 
 ### Core count
 
-Both shell helpers accept `--smp N` and the `QEMU_SMP` environment default. Precedence is the last `--smp N`, then `QEMU_SMP`, then `1`. A count must be a positive integer; empty, zero, negative and non-numeric values exit 2 with usage. A valid flag overrides even an invalid environment default. Missing `--smp` or `--timeout` values also exit 2 with a flag-specific message.
+Both shell helpers accept `--smp N` and the `QEMU_SMP` environment default. Precedence is the last `--smp N`, then `QEMU_SMP`, then `1`. Use a single digit from 1 through 4. Other values exit 2 with usage. A valid flag overrides even an invalid environment default. Missing `--smp` or `--timeout` values also exit 2 with a flag-specific message.
 
 ```sh
 QEMU_SMP=1 tools/run-qemu.sh --smp 1
 tools/smoke.sh --smp 1 --timeout 5
 ```
 
-**N > 1 is unsupported by the current kernel.** These options prepare tooling for Phase C; today's boot assembly has no secondary-core park guard or SMP bring-up. CI and normal smoke verification use one core. Passing a larger value is not evidence that multiple cores work.
+For a four-core verification run use `tools/smoke.sh --smp 4 --timeout 10`. The SMP helper selects TCG, GICv2, secure off and virtualization off, enables exception tracing, and checks a stopped QMP snapshot against the linked ELF. It needs Python 3 and the pinned LLVM tools. The primary prints one ready record per CPU, then runs the ordinary workload. A parked peer remains powered on. The range and measurement images require one CPU.
+
+A startup failure before admission may print `tyrne: unsupported CPU topology` or `tyrne: secondary startup failed`. No scheduler marker should follow. A trap can park without UART output. Inspect the retained smoke log and the reported PC, stack and EL against the matching ELF. See [boot](../architecture/boot.md#secondary-startup).
 
 Cargo's static runner in [`.cargo/config.toml`](../../.cargo/config.toml) remains at one core. Override it explicitly to use the shell helper, which receives Cargo's ELF path:
 

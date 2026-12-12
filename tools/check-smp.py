@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Qualify a QEMU virt boot with an independent stopped-vCPU witness."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+OFFSET = 0xFFFFFFFF00000000
+HVC = "Taking exception 11 [Hypervisor Call] on CPU 0"
+SVC = "Taking exception 2 [SVC] on CPU 0"
+FAILED = "tyrne: secondary startup failed"
+UNSUPPORTED = "tyrne: unsupported CPU topology"
+DISPATCH = "tyrne: starting cooperative scheduler"
+EXIT = "tyrne: userspace task exited"
+COMPLETE = "tyrne: all tasks complete"
+HELLO = "hello from userspace"
+FIELDS = "aff target pc sp stack el daif tcr ttbr0 ttbr1 mair sctlr".split()
+
+
+def require(ok, why):
+    if not ok:
+        raise ValueError(why)
+
+
+def linked(elf):
+    lib = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], text=True).strip())
+    llvm = lib.parent / "bin"
+    listing = subprocess.check_output([llvm / "llvm-nm", "-n", elf], text=True)
+    symbols = {name: int(addr, 16) for addr, name in
+               re.findall(r"^([0-9a-f]+) [A-Za-z] (\w+)$", listing, re.M)}
+    s = symbols
+    start, high = s["tyrne_secondary"], s["tyrne_secondary_high"]
+    require(s["__text_start"] <= start < high < s["__text_end"] and start % 4 == 0,
+            "peer entry outside executable text")
+    require(s["__boot_pt_end"] <= s["__secondary_stacks"] and s["__secondary_stacks"] % 4096 == 0
+            and s["__stack_bottom"] - s["__secondary_stacks"] == 3 * 16384
+            and s["__stack_top"] - s["__stack_bottom"] == 65536
+            and s["tyrne_park_vectors"] % 2048 == 0, "invalid linked stack or vector layout")
+    dis = subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn",
+                                   f"--start-address={start}", f"--stop-address={s['tyrne_park_vectors']}", elf],
+                                  text=True)
+    ins = {int(addr, 16): " ".join(op.partition("//")[0].lower().split())
+           for addr, op in re.findall(r"^([0-9a-f]+):\s+(.+)$", dis, re.M)}
+    require(ins[start] == "msr daifset, #0xf" and ins[start + 4] == "mov x19, x0", "entry mask/token")
+    low = [ins[a] for a in range(start, high, 4)]
+    require(not any(re.search(r"\bsp\b|\[|^bl\b", op) for op in low), "low data/stack/call before claim")
+    upper = [ins[a] for a in range(high, s["tyrne_rejected"], 4)]
+    for seq, prefixes in [
+        (low, ["mrs x1, currentel", "msr vbar_el1", "isb", "mrs x2, mpidr_el1", "msr cpacr_el1",
+               "msr fpcr", "msr fpsr", "msr mair_el1", "msr tcr_el1", "msr ttbr0_el1",
+               "msr ttbr1_el1", "isb", "dsb", "tlbi vmalle1", "dsb", "isb", "msr sctlr_el1", "isb", "br x1"]),
+        (upper, ["msr vbar_el1", "isb", "msr tcr_el1", "msr ttbr0_el1, xzr", "isb", "tlbi vmalle1",
+                 "dsb", "isb", "ldar w5", "cmp w19, w5", "b.hs", "ldaxr w9", "stlxr w10",
+                 "cbz w10", "mov sp, x1", "bl "]),
+    ]:
+        remaining = iter(seq)
+        for prefix in prefixes:
+            require(any(op.startswith(prefix) for op in remaining), f"missing ordered instruction {prefix}")
+    require(upper[-3:-1] == ["mov sp, x1", "mov x0, x19"]
+            and all(not re.search(r"\bsp\b|^bl\b", op) for op in upper[:-3])
+            and "<tyrne_peer_main>" in upper[-1], "unclaimed stack or Rust entry")
+    park = s["tyrne_peer_park"]
+    require(ins[park - 4] == "stlr w1, [x0]" and park == s["tyrne_publish_ready"] + 8,
+            "unexpected ready publication tail")
+    for label in ("tyrne_peer_park", "tyrne_reject_wait"):
+        pc = s[label]
+        require(ins[pc] == "wfe" and ins[pc + 4].startswith(f"b {pc:#x} "), "invalid WFE park")
+    return symbols
+
+
+def stopped_cpus(registers, count):
+    parts = re.split(r"(?m)^CPU#(\d+)\s*\r?$", registers)
+    result = {}
+    for label, block in zip(parts[1::2], parts[2::2]):
+        index = int(label)
+        require(index not in result, "duplicate stopped CPU")
+        values = {key: int(value, 16) for key, value in
+                  re.findall(r"\b(PC|SP|PSTATE)=([0-9a-fA-F]+)", block)}
+        require("PC" in values and "PSTATE" in values, "incomplete register capture")
+        result[index] = values
+    require(set(result) == set(range(count)), "incomplete QMP CPU set")
+    return result
+
+
+def traces(log, trace, count, console, symbols, cpus, failure=None):
+    lines = log.splitlines()
+    require(not any(word in log for word in ("panic", "fault", "Abort", "Undefined Instruction")), "guest fault")
+    records = [line for line in lines if line.startswith("tyrne: core ")]
+    events = [line for line in trace.splitlines() if line.startswith("Taking exception")]
+    calls = 0 if count == 1 else 3 * count + 1
+    if failure:
+        require(lines.count(failure) == 1 and not records and DISPATCH not in log
+                and EXIT not in log and COMPLETE not in log and HELLO not in log, "failure admitted work")
+        calls = 0 if failure == UNSUPPORTED else 3 + count + 1
+        require(events == [HVC] * calls, "unexpected failure exception sequence")
+        check_park(cpus[0], symbols["tyrne_reject_wait"])
+        if failure == FAILED:
+            check_park(cpus[1], symbols["tyrne_reject_wait"] - OFFSET)
+    else:
+        require(events == [HVC] * calls + [SVC, SVC], "wrong firmware or EL0 exception sequence")
+        require(trace.count(SVC + "\n...from EL0 to EL1") == 2, "wrong SVC origin")
+        require(len(records) == count, "missing or duplicate CPU report")
+        require(FAILED not in log and UNSUPPORTED not in log, "failure mixed with success")
+        require(log.count(HELLO) == int(console), "unexpected greeting count")
+        markers = records + [DISPATCH] + ([HELLO] if console else []) + [EXIT, COMPLETE]
+        previous = -1
+        for marker in markers:
+            require(lines.count(marker) == 1 and lines.index(marker) > previous, f"missing, duplicate or unordered {marker}")
+            previous = lines.index(marker)
+        for index, row in enumerate(records):
+            check_row(row, index, count, symbols, cpus[index])
+    require(trace.count("...handled as PSCI call") == calls, "firmware call not handled as PSCI")
+    require(len(re.findall(re.escape(HVC) + r"\n\.\.\.from EL1 to EL2\n\.\.\.with ESR [^\n]+\n\.\.\.handled as PSCI call", trace)) == calls,
+            "unexpected firmware exception origin")
+
+
+def check_park(cpu, address):
+    require(cpu["PC"] in (address, address + 4) and cpu["PSTATE"] & 0x3CF == 0x3C5,
+            f"expected masked EL1h WFE at {address:#x}, got {cpu}")
+
+
+def check_row(row, index, count, s, cpu):
+    fields = row.split()
+    require(fields[:4] == ["tyrne:", "core", str(index), "ready"], "wrong CPU order")
+    pairs = [field.split("=") for field in fields[4:]]
+    require([item[0] for item in pairs] == FIELDS, "missing or repeated report field")
+    parsed = dict(pairs)
+    lo, hi = [int(n, 0) for n in parsed.pop("stack").split("..")]
+    v = {k: int(n, 0) for k, n in parsed.items()}
+    end = s["__secondary_stacks"] + index * 16384 if index else s["__stack_top"]
+    require(hi == end and lo == end - (16384 if index else 65536)
+            and lo <= v["sp"] < hi and v["sp"] % 16 == 0, "wrong boot stack")
+    require(v["aff"] == index and (v["target"] == 1 << index or count == 1 and v["target"] == 0),
+            "unexpected affinity or GIC target")
+    require(s["__text_start"] <= v["pc"] < s["__text_end"] and v["pc"] % 4 == 0
+            and v["el"] == 1 and v["daif"] == 0x3c0 and v["tcr"] == 0x2b5103590
+            and v["ttbr0"] == 0 and v["ttbr1"] == s["__boot_pt_l0_hh"] - OFFSET
+            and v["mair"] == 0xff00 and v["sctlr"] & 0x1005 == 0x1005, "wrong execution regime")
+    if index:
+        check_park(cpu, s["tyrne_peer_park"])
+        require(lo <= cpu["SP"] <= hi and cpu["SP"] % 16 == 0, "parked peer left assigned stack")
+
+
+def run(args):
+    def expired(*_):
+        raise TimeoutError("independent boot deadline exceeded")
+
+    with tempfile.TemporaryDirectory(prefix="tyrne-smp-") as work:
+        uart, trace = (Path(work) / name for name in ("uart", "trace"))
+        machine = "virt,gic-version=2,virtualization=" + ("on" if args.el2 else "off") + ",secure=off"
+        command = ["qemu-system-aarch64", "-accel", "tcg", "-M", machine, "-cpu", "cortex-a72",
+                   "-m", "128M", "-smp", str(args.smp), "-display", "none", "-monitor", "none",
+                   "-serial", f"file:{uart}", "-d", "int", "-D", str(trace), "-qmp", "stdio", "-S",
+                   "-kernel", str(args.elf)]
+        digest = hashlib.sha256(Path(args.elf).read_bytes()).hexdigest()
+        q = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+        def request(name, **params):
+            print(json.dumps({"execute": name, "arguments": params}), file=q.stdin, flush=True)
+            for line in q.stdout:
+                obj = json.loads(line)
+                if "return" in obj:
+                    return obj["return"]
+                require("error" not in obj, f"QMP {obj}")
+            raise ValueError("early emulator exit")
+
+        signal.signal(signal.SIGALRM, expired)
+        signal.alarm(args.timeout)
+        try:
+            version = json.loads(q.stdout.readline())["QMP"]["version"]["qemu"]
+            print(f"QEMU {version} sha256={digest} smp={args.smp}")
+            request("qmp_capabilities")
+            require(len(request("query-cpus-fast")) == args.smp, "wrong vCPU count")
+            symbols = linked(args.elf)
+            request("cont")
+            while True:
+                require(q.poll() is None, "early emulator exit")
+                text = uart.read_text(errors="replace")
+                if any(marker in text for marker in (FAILED, UNSUPPORTED, "boot-to-end elapsed", "panic")):
+                    break
+                time.sleep(.01)
+            time.sleep(.03)
+            request("stop")
+            require(request("query-status")["status"] == "paused", "guest did not pause")
+            registers = request("human-monitor-command", **{"command-line": "info registers -a"})
+            cpus = stopped_cpus(registers, args.smp)
+            print("stopped", cpus)
+            print("linked", {name: hex(val) for name, val in symbols.items() if name.startswith("tyrne_")})
+            request("quit")
+            require(q.wait(timeout=2) == 0, "emulator quit failed")
+            require(hashlib.sha256(Path(args.elf).read_bytes()).hexdigest() == digest, "ELF changed during run")
+            traces(uart.read_text(), trace.read_text(), args.smp, args.debug_console, symbols, cpus, args.failure)
+        finally:
+            signal.alarm(0)
+            if q.poll() is None:
+                q.kill()
+                q.wait(timeout=2)
+            for path in (uart, trace):
+                if path.exists():
+                    print(path.read_text(errors="replace"), end="")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("elf")
+    parser.add_argument("--smp", required=True, type=int, choices=range(1, 9))
+    parser.add_argument("--timeout", type=int, default=10)
+    parser.add_argument("--debug-console", action="store_true")
+    parser.add_argument("--el2", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--bad-token", dest="failure", action="store_const", const=FAILED)
+    modes.add_argument("--unsupported", dest="failure", action="store_const", const=UNSUPPORTED)
+    args = parser.parse_args()
+    if not 0 < args.timeout <= 2147483647 or args.failure == FAILED and args.smp < 2:
+        parser.error("positive timeout and a peer for the bad-token control are required")
+    try:
+        run(args)
+    except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as error:
+        print(f"FAIL: {error}", file=sys.stderr)
+        return 1
+    print(f"PASS: {args.smp} CPU(s), {args.failure or 'qualified boot and dispatch'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

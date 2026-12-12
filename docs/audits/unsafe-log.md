@@ -353,6 +353,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
   - **EL precondition tightened.** The original *Invariants relied on* line "QEMU virt and any aarch64 hardware Tyrne targets run the kernel at EL1 by construction" was overconfident. ARM ARM §D11 documents `CNTHCTL_EL2.EL1{V,P}CTEN` gating that applies to EL1 access in VHE mode (`HCR_EL2.{E2H, TGE} = {1, 0}`). Tyrne enters `kernel_entry` at EL1 in non-VHE mode per [ADR-0012](../decisions/0012-boot-flow-qemu-virt.md), where the gating bits do not apply, so `CNTVCT_EL0` and `CNTFRQ_EL0` remain unconditionally readable — but the precondition now cites ADR-0012 explicitly rather than asserting "by construction" without backup.
   - **Saturating arithmetic.** The conversion path `count → ns` was extracted to `tyrne_hal::timer::ticks_to_ns`, which uses 128-bit intermediate arithmetic and a saturating cast back to `u64`. `ticks_to_ns` returns `u64::MAX` if the elapsed nanoseconds would overflow `u64` — preserving `Timer::now_ns`'s monotonic-time contract instead of silently wrapping. The original entry's "monotonic per ARM ARM §D11" invariant is now backed by a software-side guarantee at the conversion boundary, not only a hardware-side guarantee at the counter.
 
+**Amendment (2026-12-12, T-079): Secondary startup.** The startup platform reads CNTVCT_EL0 with ISB for the per-peer deadline at EL1. The counter runs through WFE. A separate finite poll bound covers a stalled counter. A wall-clock watchdog covers stalled firmware.
+
 ### UNSAFE-2026-0016 — boot-time `CurrentEL` self-check in `QemuVirtCpu::new`
 
 - **Introduced:** 2026-04-27, T-009 second-read review follow-up. Closes the runtime-check half of Review 1's High #1 finding (the documentation half landed in commit `39fb66c`).
@@ -413,6 +415,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
+**Amendment (2026-12-12, T-079): Secondary startup.** The primary reset code carries the original EL in x3 until the call to kernel_entry. The high continuation rejects multiprocessor EL2 launch. Re-reading CurrentEL after normalization would lose this information.
+
 ### UNSAFE-2026-0018 — `tyrne_hal::cpu::current_el` safe wrapper around `MRS CurrentEL`
 
 - **Introduced:** 2026-04-27, T-013. Provides a safe-Rust entry point for code that needs to read the Exception Level — formalises the inline-asm pattern UNSAFE-2026-0016 introduced inside `QemuVirtCpu::new`.
@@ -467,6 +471,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** `QemuVirtGic::cpu_count` performs a volatile read of the read-only GICD_TYPER through the already mapped high device window before PMM and fixture selection. Only QEMU GICv2 supplies the assumed topology contract. A normal load could be optimized away.
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
+**Amendment (2026-12-12, T-079): Secondary startup.** The primary alone initializes the distributor. Each processor programs only its banked priorities, PPIs and CPU interface under masked DAIF, then reads its own target. Peers use private handles with permanent high MMIO bases. Programming only the primary bank would leave peers unqualified.
 
 ### UNSAFE-2026-0020 — EL1 exception vector table install + asm trampolines
 
@@ -541,6 +547,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
   **Amendment (2026-05-06, smoke run at HEAD `214052d`): no verification possible from this smoke — the timer-write sites are not reached in the demo path.** First end-to-end QEMU smoke ran 2026-05-06. Per the entry's *Status* line above, v1's cooperative IPC demo does not call `arm_deadline` or `cancel_deadline`, and the only `MSR CNTV_CTL_EL0` write site reached at runtime is the IRQ-handler-side mask in `irq_entry` — which itself never executes because no IRQ ever fires (the timer is never armed). The smoke therefore confirmed nothing about the three architected writes this entry audits; the kernel-build-clean + datasheet-match argument remains the sole basis for the claim. The smoke also surfaced an unrelated idle-dispatch regression (see [`docs/analysis/reviews/business-reviews/2026-05-06-B1-smoke-regression.md`](../analysis/reviews/business-reviews/2026-05-06-B1-smoke-regression.md)) which prevents reaching any deadline-arming code path even after T-014 fixes the regression — `task_a` / `task_b` never call `arm_deadline` regardless. This `Pending QEMU smoke verification` status persists; the verification is gated on a future B-phase task introducing a real `arm_deadline` caller (likely the first preemption-using task — currently planned for B5+ per [`phase-b.md`](../roadmap/phases/phase-b.md)), at which point a full smoke trace can exercise the deadline-fire → IRQ → `irq_entry` → `MSR CNTV_CTL_EL0 = 2` mask round-trip.
 
   **Amendment (2026-05-08): closure-path indexed.** Same closure-path resolution as UNSAFE-2026-0019 / 0020's 2026-05-08 Amendments: the three architected timer-write sites this entry audits are exercised when the first deadline-arming syscall (introduced in [Milestone B5 — Syscall boundary](../roadmap/phases/phase-b.md), ADR-0030 entry-point) calls `arm_deadline`, which writes `CNTV_CVAL_EL0` (compare register) + `CNTV_CTL_EL0` (enable bit). The IRQ-handler mask side (`MSR CNTV_CTL_EL0 = 2` in `irq_entry`) follows from the deadline firing. That commit's body lifts this `Pending QEMU smoke verification` status note via a follow-on Amendment. Recorded after the [2026-05-07 PR #12-#17 multi-axis review's Track-H NIT-1](../analysis/reviews/code-reviews/2026-05-07-pr-12-to-17-multi-axis-review/track-h-audit.md). No semantic change.
+
+**Amendment (2026-12-12, T-079): Secondary startup.** Every core masks and disables its virtual timer before local GIC admission. This privileged system-register write requires EL1. Disabling only the distributor cannot establish timer state.
 
 ### UNSAFE-2026-0022 — page-table descriptor writes in `mmu_bootstrap`
 
@@ -948,6 +956,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Reviewed by:** @cemililik (+ Claude Opus 4.8 agent). Security-sensitive (changes the kernel's own translation regime + the kernel/user isolation boundary) → second-reviewer required per [unsafe-policy §Review.4](../standards/unsafe-policy.md); the §Simulation was hardened against two adversarial verification passes during ADR-0033 drafting + a third multi-lens adversarial pass at T-022 implementation.
 - **Status:** Active. **Smoke-verified 2026-05-30:** the debug QEMU trace prints the new `tyrne: high-half active` marker (the runtime proof the `br` reached the PXN=0 high image window) and continues through `tyrne: all tasks complete`; `-d int,unimp` shows exactly the 2 expected `SVC` exceptions and **zero** Translation / Permission / Abort fault classes (the migration is fault-clean — ADR-0033 §Simulation row 4 abort gate). The release build boots identically (the release `console_write` status `0x1` is the **intended debug-gate** — number `5` decodes only under `cfg!(debug_assertions)` per ADR-0031, not a T-022 effect). The per-task `TTBR0_EL1` swap for a *distinct* address space is exercised at runtime in B6 (v1's demo keeps every task on the bootstrap AS); the swap mechanism (`<QemuVirtMmu as Mmu>::activate` writing the per-task root PA into the now-freed `TTBR0`) is host-tested via the scheduler differ-path (`yield_now_activates_when_tasks_differ_in_address_space`).
 
+**Amendment (2026-12-12, T-079): Secondary startup.** The migration branch reserves x0 for the reset EL. The explicit assembly operand prevents register allocation from overlapping live branch arguments. Sampling after the branch cannot recover the reset EL.
+
 ### UNSAFE-2026-0032 — `enter_el0` `ERET`-into-EL0 first-entry trampoline
 
 - **Introduced:** 2026-05-31, [T-023 — EL0 entry context](../analysis/tasks/phase-b/T-023-el0-entry-context.md) / [ADR-0037](../decisions/0037-el0-entry-context.md). The one-shot trampoline that drops a freshly-created userspace task from EL1 to EL0 on its first dispatch.
@@ -1060,3 +1070,23 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, following 1849b83): Bounded acquisition.** In `IrqLock::try_with` and `acquire`, observe an owner once or try up to eight weak operations on lost reservations. A strong CAS generated an unbounded exclusive-store loop on Cortex-A72. The scoped HAL mask restores after the inner release, even for a nested busy result.
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
+### UNSAFE-2026-0036 — QEMU secondary entry and terminal publication
+
+- **Introduced:** 2026-12-12, T-079.
+- **Location:** `bsp-qemu-virt/src/secondary.s` and `startup.rs` global assembly, `tyrne_peer_main`, `tyrne_publish_ready` and `reject`.
+- **Operation:** Install a private EL1 environment from a fixed physical entry and publish readiness from a unique stack.
+- **Invariants:** Mask first. Check full affinity, EL and token before memory. Keep the high and low bootstrap trees immutable and reachable. Select SP_EL1, install stackless vectors and enable FP. Branch high before disabling TTBR0. Acquire configured count and atomically claim a bounded slot before stack use. Release Ready only after local device setup and the entire record. No stack access follows that publication. Failure and completion compete on one phase word. A peer cannot enter the normal scheduler, trap or logging paths.
+- **Rejected alternatives:** Replaying primary reset clears shared memory. Ordinary Rust cannot establish initial SP or guarantee a stackless park after publication.
+- **Reviewed by:** Implementing agent, independent verdicts follow source review.
+- **Status:** Active.
+
+### UNSAFE-2026-0037 — QEMU firmware conduit and state witnesses
+
+- **Introduced:** 2026-12-12, T-079.
+- **Location:** `bsp-qemu-virt/src/startup.rs`, `Board::hvc`, `probe`, `start`, `record` and `launch`.
+- **Operation:** Temporarily select stackless park vectors, issue checked SMCCC calls and inspect the live EL1 execution regime.
+- **Invariants:** Only an EL1 reset on the specified QEMU GICv2 machine may use HVC. Use read-only probes and one checked CPU_ON64 for a present, requested peer with matching nonzero token. The linker pins executable entry and aligned vectors. Complete stores with DSB SY. Use caller-save clobbers and compiler memory effects. Only the primary restores its live high VBAR on admission. Observation reads change no state. A peer owns its report until release.
+- **Rejected alternatives:** No safe Rust API can issue PSCI calls, select VBAR or capture the live register state. The ELF launch does not guarantee a DTB. A saved reset PC alone does not prove powered-on state.
+- **Reviewed by:** Implementing agent, independent verdicts follow source review.
+- **Status:** Active.

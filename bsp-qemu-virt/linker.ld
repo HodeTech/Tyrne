@@ -48,12 +48,15 @@ SECTIONS {
     . = KBASE;
 
     .text : AT(ADDR(.text) - KERNEL_HH_OFFSET) {
+        __text_start = .;
         KEEP(*(.text.boot))
         /* aarch64 EL1 exception vector table — VBAR_EL1 requires 2 KiB
          * (2048-byte) alignment per ARM ARM §D11.2. */
         . = ALIGN(2048);
         KEEP(*(.text.vectors))
+        KEEP(*(.text.secondary))
         *(.text .text.*)
+        __text_end = .;
     }
 
     .rodata : AT(ADDR(.rodata) - KERNEL_HH_OFFSET) ALIGN(8) {
@@ -120,6 +123,9 @@ SECTIONS {
         __stack_bottom - __secondary_stacks == 49152 && (__stack_top & 4095) == 0,
         "kernel: bootstrap tables and aligned stacks must be disjoint")
     /* Low physical address of `_start`, used as the forced-low ELF entry. */
+    ASSERT((tyrne_secondary & 3) == 0 && tyrne_secondary >= __text_start &&
+        tyrne_secondary < __text_end && (tyrne_park_vectors & 2047) == 0,
+        "kernel: invalid secondary entry or parked vectors")
     _start_phys = _start - KERNEL_HH_OFFSET;
     ASSERT(_start_phys == KERNEL_IMAGE_PHYS_BASE,
         "kernel: physical entry must match the configured image base")

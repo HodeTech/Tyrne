@@ -129,13 +129,13 @@ Traits concentrate explicit context/mapping contracts; implementations contain a
 
 ## Trade-offs
 
-A narrow HAL reduces portable kernel coupling but leaves substantial privileged bring-up in the BSP. Compile-time selection requires per-board artifacts. Single-core, ASID-0 translation and cooperative context switching simplify today's contracts while leaving preemption, shootdown and complete asynchronous register preservation for later work. Host fakes provide repeatable contract tests with less hardware fidelity than QEMU or silicon.
+A narrow HAL reduces portable kernel coupling but leaves substantial privileged bring-up in the BSP. Compile-time selection requires per-board artifacts. Primary-only ASID-0 task translation and cooperative context switching simplify today's contracts while leaving preemption, shootdown and complete asynchronous register preservation for later work. Host fakes provide repeatable contract tests with less hardware fidelity than QEMU or silicon.
 
 ## Open questions
 
-The Accepted C1 design keeps PSCI authority private to the BSP and retains the object-safe Cpu interface. See [ADR-0050](../decisions/0050-qemu-secondary-start.md) for the design and its verification obligations. This chapter still describes the measured single-core implementation.
+The [BSP coordinator](../../bsp-qemu-virt/src/startup.rs) retains exclusive PSCI authority under [ADR-0050](../decisions/0050-qemu-secondary-start.md). It guards the original EL, full affinity and GICv2 topology. Only the primary initializes the distributor. Every CPU initializes its own bank and masks its timer before reporting readiness.
 
-Secondary-core rendezvous and shootdown belong to [Phase C](../roadmap/phases/phase-c.md); hardware trap-state/cache/translation correctness belongs to [Phase D](../roadmap/phases/phase-d.md). Device-tree handoff, errata organization, power management and an implemented IOMMU require concrete platform requirements and decision records. Today's signatures must not be treated as a promise that these additions require no changes.
+Per-core task state and shootdown belong to [Phase C](../roadmap/phases/phase-c.md); hardware trap-state/cache/translation correctness belongs to [Phase D](../roadmap/phases/phase-d.md). Device-tree handoff, errata organization, power management and an implemented IOMMU require concrete platform requirements and decision records. Today's signatures must not be treated as a promise that these additions require no changes.
 
 ## References
 

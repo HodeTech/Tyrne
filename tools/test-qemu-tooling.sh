@@ -52,13 +52,21 @@ check_run() {
 check_smp() {
     local expected="$1"
     shift
-    check_run 0 "$@"
+    local rc=0
+    # A stub has no QMP greeting. Require the real observer to fail closed
+    # while we independently inspect its argv.
+    if [[ "$expected" != 1 && " $* " == *" tools/smoke.sh "* ]]; then rc=1; fi
+    check_run "$rc" "$@"
     local actual
     actual="$(awk '$0 == "-smp" { getline; print; exit }' "$QEMU_TEST_ARGS")"
     [[ "$actual" == "$expected" ]] || {
         printf 'FAIL: expected -smp %s, got %s\n' "$expected" "$actual" >&2
         exit 1
     }
+    if [[ "$expected" != 1 ]]; then
+        grep -Fxq 'virt,gic-version=2,virtualization=off,secure=off' "$QEMU_TEST_ARGS"
+        grep -Fxq 'tcg' "$QEMU_TEST_ARGS"
+    fi
     # The explicit path contains spaces and must remain one argv element.
     [[ "$(tail -n 1 "$QEMU_TEST_ARGS")" == "$ELF" ]]
 }
@@ -70,7 +78,7 @@ for script in tools/run-qemu.sh tools/smoke.sh; do
     check_smp 2 env QEMU_SMP=invalid "$script" --smp 2 "$ELF"
     check_smp 4 "$script" "$ELF" --smp 4
     check_smp 2 "$script" --smp 3 --smp 2 "$ELF"
-    for invalid in 0 abc -1 1.5 '' '2 3' '2;exit'; do
+    for invalid in 0 5 10 01 abc -1 1.5 '' '2 3' '2;exit'; do
         check_run 2 "$script" --smp "$invalid" "$ELF"
         check_run 2 env QEMU_SMP="$invalid" "$script" "$ELF"
     done

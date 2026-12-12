@@ -32,6 +32,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/memory_layout.rs");
     println!("cargo:rerun-if-changed=src/boot.s");
+    println!("cargo:rerun-if-changed=src/secondary.s");
     println!("cargo:rerun-if-changed=src/vectors.s");
 
     // Userland image (ADR-0039 / T-027): `main.rs` embeds this via

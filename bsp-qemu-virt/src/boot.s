@@ -58,6 +58,7 @@ _start:
     /* (2a) Read CurrentEL into x0; mask to bits[3:2] (the EL field). */
     mrs     x0, CurrentEL
     and     x0, x0, #(3 << 2)
+    lsr     x3, x0, #2            // preserve original EL for conduit policy
 
     /* (2b) Dispatch on the EL field. */
     cmp     x0, #(2 << 2)
@@ -137,6 +138,7 @@ post_eret:
 
 1:
     /* (6) Hand control to Rust. */
+    mov     x0, x3
     bl      kernel_entry
 
 2:

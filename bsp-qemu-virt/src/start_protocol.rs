@@ -1,0 +1,174 @@
+//! One-shot QEMU virt startup, shared with the host firmware model.
+//! The primary is the only requester. Slot 0 never receives `CPU_ON`.
+use core::sync::atomic::{AtomicU32, Ordering};
+
+pub(crate) const MAX: usize = 4;
+pub(crate) const REQUESTED: u32 = 1;
+pub(crate) const ENTERING: u32 = 2;
+pub(crate) const READY: u32 = 3;
+const STARTING: u32 = 0;
+const COMPLETE: u32 = 1;
+pub(crate) const ABORTED: u32 = 2;
+
+pub(crate) const VERSION: u64 = 0x8400_0000;
+pub(crate) const FEATURES: u64 = 0x8400_000a;
+pub(crate) const CPU_ON: u64 = 0xc400_0003;
+pub(crate) const AFFINITY_INFO: u64 = 0xc400_0004;
+
+/// The assembly indexes one naturally aligned 32-bit word per CPU.
+#[repr(C)]
+pub(crate) struct Rendezvous {
+    pub(crate) count: AtomicU32,
+    pub(crate) phase: AtomicU32,
+    pub(crate) slots: [AtomicU32; MAX],
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<AtomicU32>() == 4);
+    assert!(core::mem::align_of::<AtomicU32>() == 4);
+    assert!(core::mem::offset_of!(Rendezvous, phase) == 4);
+    assert!(core::mem::offset_of!(Rendezvous, slots) == 8);
+    assert!(ENTERING == 2 && REQUESTED == 1 && STARTING == 0);
+};
+
+pub(crate) fn supported(count: u32, reset_el: u64, isolated: bool) -> bool {
+    matches!((count, reset_el), (1, 1 | 2))
+        || (!isolated && reset_el == 1 && (2..=4).contains(&count))
+}
+
+/// Hardware access is private to the board. `CPU_ON` has no caller-supplied
+/// entry or token. The host double can publish during the firmware call.
+pub(crate) trait Platform {
+    fn probe(&self, function: u64, arg: u64) -> u64;
+    fn start(&self, id: u32) -> u64;
+    fn now(&self) -> u64;
+    fn target_if_valid(&self, id: u32) -> Option<u32>;
+}
+
+impl Rendezvous {
+    pub(crate) const fn new() -> Self {
+        Self {
+            count: AtomicU32::new(0),
+            phase: AtomicU32::new(STARTING),
+            slots: [const { AtomicU32::new(0) }; MAX],
+        }
+    }
+
+    /// Only the primary may call this, once, after global initialization.
+    /// Every error competes with admission on the same terminal phase.
+    pub(crate) fn admit(&self, hw: &impl Platform, count: u32, hz: u64, polls: u32) -> bool {
+        let valid = self.phase.load(Ordering::Acquire) == STARTING
+            && (1..=4).contains(&count)
+            && self
+                .count
+                .compare_exchange(0, count, Ordering::Release, Ordering::Relaxed)
+                .is_ok()
+            && self.prepare(hw, count, hz, polls);
+        let end = if valid { COMPLETE } else { ABORTED };
+        self.phase
+            .compare_exchange(STARTING, end, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+            && valid
+    }
+
+    fn prepare(&self, hw: &impl Platform, count: u32, hz: u64, polls: u32) -> bool {
+        let Some(mut mask) = hw.target_if_valid(0) else {
+            return false;
+        };
+        if count == 1 {
+            return mask <= 1;
+        }
+        if hz == 0
+            || polls == 0
+            || !mask.is_power_of_two()
+            || mask >= 1 << count
+            || hw.probe(VERSION, 0) >> 16 != 1
+            || hw.probe(FEATURES, CPU_ON) != 0
+            || hw.probe(FEATURES, AFFINITY_INFO) != 0
+            || hw.probe(AFFINITY_INFO, 0) != 0
+            || (1..count).any(|id| hw.probe(AFFINITY_INFO, u64::from(id)) != 1)
+        {
+            return false;
+        }
+        for id in 1..count {
+            let slot = &self.slots[id as usize];
+            if self.phase.load(Ordering::Acquire) != STARTING
+                || slot
+                    .compare_exchange(0, REQUESTED, Ordering::Release, Ordering::Relaxed)
+                    .is_err()
+            {
+                return false;
+            }
+            let start = hw.now();
+            if hw.start(id) != 0 {
+                return false;
+            }
+            let mut seen = false;
+            for _ in 0..polls {
+                let state = slot.load(Ordering::Acquire);
+                if self.phase.load(Ordering::Acquire) != STARTING
+                    || hw.now().wrapping_sub(start) >= hz
+                {
+                    return false;
+                }
+                if state == READY {
+                    seen = true;
+                    break;
+                }
+                if state != REQUESTED && state != ENTERING {
+                    return false;
+                }
+                core::hint::spin_loop();
+            }
+            if !seen {
+                return false;
+            }
+            let Some(target) = hw.target_if_valid(id) else {
+                return false;
+            };
+            if !target.is_power_of_two()
+                || target >= 1 << count
+                || mask & target != 0
+                || hw.probe(AFFINITY_INFO, u64::from(id)) != 0
+                || hw.now().wrapping_sub(start) >= hz
+            {
+                return false;
+            }
+            mask |= target;
+        }
+        mask == (1u32 << count) - 1
+    }
+}
+
+/// The caller supplies the linked limits for the expected slot. The
+/// record cannot choose its own bounds, identity or translation root.
+pub(crate) struct Layout {
+    pub(crate) text: core::ops::Range<u64>,
+    pub(crate) stack: core::ops::Range<u64>,
+    pub(crate) root: u64,
+    pub(crate) tcr: u64,
+    pub(crate) mair: u64,
+    pub(crate) enable: u64,
+}
+
+impl Layout {
+    pub(crate) fn target(&self, id: u32, report: [u64; 11]) -> Option<u32> {
+        let [aff, target, pc, sp, el, mask, tcr, low, high, mair, ctl] = report;
+        if aff != u64::from(id)
+            || !self.text.contains(&pc)
+            || !pc.is_multiple_of(4)
+            || !self.stack.contains(&sp)
+            || !sp.is_multiple_of(16)
+            || el != 1
+            || mask != 0x3c0
+            || tcr != self.tcr
+            || low != 0
+            || high != self.root
+            || mair != self.mair
+            || ctl & self.enable != self.enable
+        {
+            return None;
+        }
+        u32::try_from(target).ok()
+    }
+}
