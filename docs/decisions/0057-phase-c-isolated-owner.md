@@ -22,9 +22,11 @@
 
 ## Decision outcome
 
-Choose option 1. A single non-generic atomic claim lives outside all managers. Bootstrap issues at most 16 weak compare-exchanges. A used claim and exhausted attempts return distinct errors. Nothing releases a successful claim, even on construction failure or drop. The claim provides exclusion only. The existing owner publishes the initialized state. Test-only stores for disjoint simulated machines use separate identities and cannot be constructed in production.
+Choose option 1. A single non-generic atomic claim lives outside all managers. Bootstrap issues at most 16 weak compare-exchanges. A used claim and exhausted attempts return distinct errors. Nothing releases a successful claim, even on construction failure or drop. Exhaustion means all 16 attempts reported the free state. An observed used state ends retry immediately. Relaxed ordering suffices because the claim provides exclusion only. The existing owner publishes the initialized state. Test-only stores for disjoint simulated machines use separate identities and cannot be constructed in production.
 
-Keep exact registration, root and capability checks. Require the isolated driver to report the actual generation of the constructed space. Reject zero and non-increasing generations within the store. Retire the software object only after the driver completes the detach and full sweep protocol for that registration. Preserve the inventory until successful retirement. Return expected PMM errors through the guard before stopping. This adds no new user interface, hardware scope or restart mechanism.
+Keep exact registration, root and capability checks. Require the isolated driver to report the actual generation of the constructed space. Reject zero and non-increasing generations within the store. Advance the high-water mark only on committed registration and never wrap.
+
+Resolve the exact live registration, capability and arena object before calling the private driver for retirement. Require all leaves removed and bind the operation to that root, generation and current closed command. The driver must collect every admitted CPU’s empty-root acknowledgement, perform full maintenance and collect the matching post-sweep synchronization reports. Recheck sticky failure before consuming either software identity. A rejected completion preserves the registration. A failure after an irreversible hardware change remains terminal. Preserve the inventory until successful retirement. Return expected PMM errors through the guard before stopping. This adds no new user interface, hardware scope or restart mechanism.
 
 ### Simulation
 
@@ -38,7 +40,7 @@ Keep exact registration, root and capability checks. Require the isolated driver
 
 ### Verification mapping
 
-[T-084](../analysis/tasks/phase-c/T-084-complete-cross-core-memory-protocol.md) maps steps 1–2 to forced claim outcomes and inspection of linked debug and release code. Its isolated host tests cover steps 3–5. The [owner](../../bsp-qemu-virt/src/mmu/shared/owner.rs) and [memory matrix](../../tools/test-memory.py) exercise detach, full sweep and physical reissue under UNSAFE-2026-0049. Fake reports cannot establish hardware completion.
+[T-084](../analysis/tasks/phase-c/T-084-complete-cross-core-memory-protocol.md) maps steps 1–2 to forced claim outcomes and inspection of linked debug and release code. Its isolated host tests cover steps 3–5. The [owner](../../bsp-qemu-virt/src/mmu/shared/owner.rs) and [memory matrix](../../tools/test-memory.py) exercise detach, full sweep and physical reissue under UNSAFE-2026-0049. Check wrong identities and rejected completion without consuming the registration. Check that expected PMM errors propagate past guard release. Fake reports cannot establish hardware completion.
 
 ### Dependency chain
 
