@@ -74,6 +74,7 @@ impl CapRights {
 
     /// Construct an empty flag set.
     #[must_use]
+    #[inline]
     pub const fn empty() -> Self {
         Self::EMPTY
     }
@@ -99,6 +100,7 @@ impl CapRights {
 
     /// Return `true` if every flag in `other` is set in `self`.
     #[must_use]
+    #[inline]
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
     }

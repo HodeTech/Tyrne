@@ -478,6 +478,7 @@ impl CapabilityTable {
     // ----- internals -----
 
     /// Return a reference to the slot entry after validating the handle.
+    #[inline]
     fn entry_of(&self, handle: CapHandle) -> Result<&SlotEntry, CapError> {
         self.entries
             .get(handle.slot_id())
