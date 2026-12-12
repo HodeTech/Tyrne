@@ -475,10 +475,12 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
             !cap_table.is_null(),
             "add_user_task: cap_table must be non-null (the task's capability table)",
         );
-        // No error can be returned after the new task is queued.
-        self.ready
-            .enqueue(handle)
-            .map_err(|_| SchedError::QueueFull)?;
+        // Check capacity without publishing a task before its context is
+        // initialized. This exclusive registration cannot race with another
+        // enqueue between this check and publication below.
+        if self.ready.len() == TASK_ARENA_CAPACITY {
+            return Err(SchedError::QueueFull);
+        }
         // SAFETY: the checks establish both stack tops' geometry. The caller
         // guarantees backing, reachability and lifetime per the # Safety doc.
         // Forwarding to the BSP's init_user_context, which seeds the context's
@@ -492,6 +494,9 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
                 VirtAddr(kernel_stack_top as usize),
             );
         }
+        self.ready
+            .enqueue(handle)
+            .map_err(|_| SchedError::QueueFull)?;
         self.task_states[idx] = TaskState::Ready;
         self.task_handles[idx] = Some(handle);
         self.task_address_space_handles[idx] = Some(address_space_handle);
@@ -1993,6 +1998,36 @@ mod tests {
     fn add_user_task_rejects_misaligned_user_stack() {
         let mut stack = AlignedStack::<512>::new();
         assert_invalid_stack_rejected(stack.top(), 0x0080_2001, SchedError::InvalidUserStack);
+    }
+
+    #[test]
+    fn add_user_task_rejects_a_full_queue_without_initializing_the_context() {
+        let cpu = FakeCpu::new();
+        let mut sched: Scheduler<FakeCpu> = Scheduler::new();
+        let mut stack = AlignedStack::<512>::new();
+        let mut table = CapabilityTable::new();
+        let handle = task_handle(0);
+        for _ in 0..crate::obj::TASK_ARENA_CAPACITY {
+            sched.ready.enqueue(handle).unwrap();
+        }
+
+        // SAFETY: the kernel stack and table remain valid for this call,
+        // and the fake only records the synthetic EL0 addresses.
+        let result = unsafe {
+            sched.add_user_task(
+                &cpu,
+                handle,
+                BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                0x0080_0000,
+                0x0080_2000,
+                stack.top(),
+                core::ptr::from_mut(&mut table),
+            )
+        };
+        assert_eq!(result, Err(SchedError::QueueFull));
+        assert!(!sched.contexts[0].is_user);
+        assert!(sched.task_handles[0].is_none());
+        assert_eq!(sched.ready.len(), crate::obj::TASK_ARENA_CAPACITY);
     }
 
     #[test]
