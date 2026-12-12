@@ -3,39 +3,35 @@
 The live pointer to selected work, task states and review triggers. Dated banners and earlier live-state/Notes snapshots are preserved in [current-archive.md](current-archive.md); the full plan is in [phases/](phases/).
 
 <!-- current-state:start -->
-## Live state — 2026-10-16
+## Live state — 2026-12-12
 
 - **Active phase:** [B.2 — Consolidation & Hardening](phases/phase-b2.md), mandatory whole-phase gate before C/D under [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md). Phase C and D remain gated.
-- **Selected track:** B.2-2 is Done under the approved [13-step plan](../analysis/reports/2026-10-12-phase-b2-track2-preflight-and-plan.md), including reviewed ADR-0044 maintenance. All twelve tasks T-045–T-056 are Done after PR49 merge and explicit maintainer completion authorization.
-- **Active task:** None. [Post-merge verification](../analysis/reviews/business-reviews/2026-10-16-phase-b2-track2-completion.md) binds merged source `52fa323`, first-main CI and completed criteria. HIGH T-038 is the next Ready candidate; it has not started.
+- **Selected track:** B.2-3 correctness and robustness. Step 1 of the [remaining-work plan](../analysis/reports/2026-12-12-phase-b2-remaining-preflight-and-plan.md) is active under [ADR-0045](../decisions/0045-phase-b2-reviewed-delivery.md).
+- **Active task:** [T-038](../analysis/tasks/phase-b2/T-038-console-write-x2-clobber.md) — In Progress, grouped with T-041, T-042 and T-044 for review.
 - **Working branch:** development, as requested by the maintainer.
 - **Last completed work:** Track B.2-2 / T-045–T-056, Done on 2026-10-16 (Europe/Istanbul) after [PR49](https://github.com/HodeTech/Tyrne/pull/49) merge at `52fa323`, verified first-main gates and explicit authorization. Track B.2-1 / T-030–T-037 remains Done after PR48.
 - **Historical completion:** [T-029](../analysis/tasks/phase-b/T-029-perf-microbench.md), Phase 1 [PR #44](https://github.com/HodeTech/Tyrne/pull/44) and Phase 2 [PR #45](https://github.com/HodeTech/Tyrne/pull/45), both merged 2026-06-01. Its recovered dated banner is in the archive.
 - **Last completed milestone:** B6 / Phase B, closed by [PR #43](https://github.com/HodeTech/Tyrne/pull/43) on 2026-06-01 at `ca932ac`; b6-closure is merged and retired. No Phase B closure review remains pending.
-- **In review:** none. **In progress:** none. **Phase inventory:** 46 tasks — 20 Done, 19 Ready, 0 In Review, 0 In Progress, 7 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
+- **In review:** none. **In progress:** T-038, T-041, T-042, T-044. **Phase inventory:** 46 tasks — 20 Done, 15 Ready, 0 In Review, 4 In Progress, 7 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
 
 ### Selected task states
 
 | Task | Status |
 |------|--------|
-| [T-045](../analysis/tasks/phase-b2/T-045-docs-overview-taskloader-arch-index.md) | Done |
-| [T-046](../analysis/tasks/phase-b2/T-046-docs-subsystem-chapters-refresh.md) | Done |
-| [T-047](../analysis/tasks/phase-b2/T-047-roadmap-state-and-phase-index-sync.md) | Done |
-| [T-048](../analysis/tasks/phase-b2/T-048-phase-b-task-corpus-sync.md) | Done |
-| [T-049](../analysis/tasks/phase-b2/T-049-review-indices-sync.md) | Done |
-| [T-050](../analysis/tasks/phase-b2/T-050-entry-docs-and-glossary-sync.md) | Done |
-| [T-051](../analysis/tasks/phase-b2/T-051-contributing-and-security-status.md) | Done |
-| [T-052](../analysis/tasks/phase-b2/T-052-standards-docs-reality-sync.md) | Done |
-| [T-053](../analysis/tasks/phase-b2/T-053-standards-docs-mechanical-fixes.md) | Done |
-| [T-054](../analysis/tasks/phase-b2/T-054-adr-ledger-renumbering-cascade.md) | Done |
-| [T-055](../analysis/tasks/phase-b2/T-055-adr-append-only-corrections.md) | Done |
-| [T-056](../analysis/tasks/phase-b2/T-056-docs-consistency-automation.md) | Done |
+| [T-037](../analysis/tasks/phase-b2/T-037-userland-bare-metal-cfg-gate.md) | Done |
+| [T-038](../analysis/tasks/phase-b2/T-038-console-write-x2-clobber.md) | In Progress |
+| [T-039](../analysis/tasks/phase-b2/T-039-console-write-bounded-spin-and-length-cap.md) | Draft |
+| [T-040](../analysis/tasks/phase-b2/T-040-mapperflush-asid-discriminant.md) | Draft |
+| [T-041](../analysis/tasks/phase-b2/T-041-blockmappedmmu-already-mapped.md) | In Progress |
+| [T-042](../analysis/tasks/phase-b2/T-042-pmm-defensive-validation.md) | In Progress |
+| [T-043](../analysis/tasks/phase-b2/T-043-user-access-hardening.md) | Ready |
+| [T-044](../analysis/tasks/phase-b2/T-044-bootstrap-as-handle-invariant.md) | In Progress |
 
 ### Next work and review triggers
 
-- **Next work:** HIGH [T-038 — console_write x2 clobber](../analysis/tasks/phase-b2/T-038-console-write-x2-clobber.md), Ready and unstarted. Its unsafe Amendment, separate security review and userland/QEMU evidence remain required. No new ADR is required for its existing contract.
-- **Next review trigger:** T-038 implementation and required code/security rounds when explicitly started. B.2-2 implementation, integrated reviews and all three maintenance units are complete; [post-merge retrospective](../analysis/reviews/business-reviews/2026-10-16-phase-b2-track2-completion.md) records actual closure. Whole-phase readiness/closure remains at T-074/T-075.
-- **Following correctness work:** [T-038 — console_write x2 clobber](../analysis/tasks/phase-b2/T-038-console-write-x2-clobber.md) is Ready/HIGH and has not started. T-037 is Done; the documentation track does not clear this checkpoint. Eventual whole-phase closure reviews belong to [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md); all B.2 exit gates still apply to C/D.
+- **Next work:** Step 2, T-039 and T-043, after Step 1 verification and both independent review rounds.
+- **Next review trigger:** committed Step 1 implementation with source-bound verification, followed by separate code and security review.
+- **Following correctness work:** complete the bounds and user-copy step, then T-040 and the ADR-0040 scope checkpoint. Whole-phase readiness and closure remain T-074 and T-075.
 
 ### Active decisions
 
