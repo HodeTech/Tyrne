@@ -3,11 +3,11 @@
 //! Architecture- and board-agnostic kernel core for Tyrne.
 //!
 //! This crate defines the capability system, scheduler, IPC primitives, memory
-//! management, and interrupt dispatch. It depends on [`tyrne_hal`] for every
-//! operation that touches hardware, and contains no architecture- or
-//! board-specific code — see
-//! [ADR-0006][adr-0006] and
-//! [architectural principle P6][p6].
+//! management and the kernel side of the syscall boundary. Its hardware
+//! operations go through [`tyrne_hal`]. The BSP handles asynchronous
+//! interrupts and trap entry. The cooperative kernel can mask interrupts
+//! through the HAL, as the scheduler does with [`tyrne_hal::IrqGuard`].
+//! See [ADR-0006][adr-0006] and [architectural principle P6][p6].
 //!
 //! Host-side unit tests wire in [`tyrne_test_hal`] as a `[dev-dependency]`.
 //! `#![cfg_attr(not(test), no_std)]` disables `std` for production builds
@@ -48,17 +48,9 @@
 //! [T-021]: https://github.com/HodeTech/Tyrne/blob/main/docs/analysis/tasks/phase-b/T-021-syscall-dispatch.md
 
 #![cfg_attr(not(test), no_std)]
-// Kernel-specific stricter lints — these layer onto `[workspace.lints]`
-// (Cargo.toml `unsafe_op_in_unsafe_fn` / `missing_docs` /
-// `undocumented_unsafe_blocks` / `missing_safety_doc` /
-// `alloc_instead_of_core` / `pedantic` / `todo`). Do NOT re-state the
-// workspace denies here; only add kernel-tighter ones the workspace
-// cannot enforce (e.g. `clippy::panic` is too aggressive for
-// `tyrne-test-hal` which builds host-test fakes that legitimately
-// panic). Per docs/standards/error-handling.md +
-// docs/standards/unsafe-policy.md. `clippy::todo` was lifted from
-// here to workspace lints in the 2026-05-09 B2 closure-trio cleanup
-// (closes B1 §Adjustments item Track J §J-OBS1).
+// Additional kernel-specific lints layer onto [workspace.lints] in the
+// root Cargo.toml. See docs/standards/error-handling.md and
+// docs/standards/unsafe-policy.md.
 #![deny(clippy::panic)]
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::expect_used)]

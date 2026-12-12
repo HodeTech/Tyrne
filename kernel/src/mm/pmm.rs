@@ -217,7 +217,7 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
         extent: PhysFrameRange,
         reserved: &[PhysFrameRange],
     ) -> Result<Self, PmmError> {
-        // Validation (i): extent page-aligned.
+        // Validation 1: the extent is page-aligned and non-inverted.
         if !extent.is_aligned() {
             return Err(PmmError::MisalignedAddress);
         }
@@ -227,7 +227,7 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
 
         let total_frames = extent.frame_count();
 
-        // The bitmap must cover the extent. `N * 8` bits should be
+        // Validation 2: the bitmap must cover the extent. `N * 8` bits should be
         // ≥ total_frames; if a BSP picks too small an N for its
         // extent that's an init-time programming error, surfaced
         // here as OutOfRange (rather than a silent buffer
@@ -236,16 +236,16 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
             return Err(PmmError::OutOfRange);
         }
 
-        // Validation (iii): reserved-list capacity. Done before the
+        // Validation 3: reserved-list capacity. Done before the
         // per-range range-bounds check so a too-long list fails
         // fast without iterating.
         if reserved.len() > R {
             return Err(PmmError::TooManyReservedRanges);
         }
 
-        // Validation (ii): every reserved range fits inside
+        // Validation 4: every reserved range fits inside
         // `[extent.start, extent.end)` AND each range's bounds are
-        // page-aligned (otherwise the per-range bit-set loop below
+        // page-aligned and ordered (otherwise the per-range bit-set loop below
         // would compute non-integer frame indices).
         for range in reserved {
             if !range.is_aligned() {
@@ -259,7 +259,7 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
             }
         }
 
-        // Validation (iv): pairwise overlap check. Two non-empty half-open
+        // Validation 5: pairwise overlap check. Two non-empty half-open
         // ranges `[a, b)` and `[c, d)` overlap iff `a < d && c <
         // b`. O(R²) but R ≤ 8 in v1 → ≤ 28 comparisons; trivial cost
         // and prevents the bitmap-vs-counter drift PR #26 review-
@@ -423,7 +423,7 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
         // step; computing it first and bailing via `?` on `None` makes
         // the "bit set, no handle handed out → permanent leak" window
         // structurally impossible rather than merely currently
-        // unreachable. Validation (i) on `extent` at `Pmm::new` time
+        // unreachable. Validation 1 on `extent` at `Pmm::new` time
         // guarantees `extent.start` is page-aligned and `idx *
         // PAGE_SIZE` preserves alignment, so `from_aligned` is
         // provably-`Some` today; the `?` is the fail-safe a future
@@ -597,19 +597,11 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
     ///
     /// # Purpose
     ///
-    /// Used by callers that hold an external pointer and need to prove
-    /// it cannot alias a future `alloc_frame()` return. The task
-    /// loader (see
-    /// [`obj::task_loader::load_image`][crate::obj::task_loader::load_image])
-    /// uses this query to discharge
-    /// [UNSAFE-2026-0027][unsafe-27]'s "source and destination do not
-    /// overlap" invariant at runtime rather than via BSP memory-layout
-    /// discipline (ADR-0027 + ADR-0035). The check treats
-    /// `pa_range`'s endpoints as physical addresses — correct under
-    /// v1's identity-mapped post-bootstrap kernel AS per
-    /// [ADR-0027 §Decision outcome (a)][adr-0027]; a future high-half
-    /// migration (ADR-0033 placeholder) introduces a `virt_to_phys`
-    /// helper at the loader's call site.
+    /// The task [loader][crate::obj::task_loader::load_image] uses this
+    /// query to check the source and destination disjointness required by
+    /// [UNSAFE-2026-0027][unsafe-27]. Since the ADR-0033 high-half migration,
+    /// the loader uses [`tyrne_hal::kernel_va_to_phys`] to convert its
+    /// direct-mapped image address before checking the physical range.
     ///
     /// # Conservatism (over-approximation)
     ///
@@ -661,7 +653,6 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
     /// walk; the `could_yield_pa_overlapping_interval_equals_perframe`
     /// host test pins that the two formulations agree on every input.
     ///
-    /// [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
     /// [unsafe-27]: https://github.com/HodeTech/Tyrne/blob/main/docs/audits/unsafe-log.md
     #[must_use]
     pub fn could_yield_pa_overlapping(&self, pa_range: core::ops::Range<PhysAddr>) -> bool {

@@ -1,10 +1,10 @@
-//! `Task` kernel object — v1 skeleton.
+//! `Task` kernel object for a scheduled execution context.
 //!
 //! A `Task` is the kernel's representation of a scheduled execution
 //! context. Per [ADR-0016][adr-0016], v1 stores tasks in a per-type
-//! [`Arena`][super::arena::Arena] with a typed [`TaskHandle`]; scheduler
-//! state and the context-save frame arrive in Milestone A5 as layered
-//! additions.
+//! [`Arena`][super::arena::Arena] with a typed [`TaskHandle`].
+//! [`Scheduler`][crate::sched::Scheduler] keeps task state and saved
+//! contexts in its own arrays indexed by the task slot.
 //!
 //! [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
 

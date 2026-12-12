@@ -673,7 +673,8 @@ fn task_a() -> ! {
 
     // Send to Task B. Because the scheduler adds B before A, B has already
     // called ipc_recv_and_yield and is in RecvWaiting state. The send delivers
-    // immediately (Delivered) and ipc_send_and_yield yields to B.
+    // immediately and makes B ready. The first EL0 task is ahead of B in the
+    // FIFO, so it runs and exits before B collects the message.
     //
     // SAFETY: per ADR-0021 — same raw-pointer discipline as task_b.
     // Audit: UNSAFE-2026-0014.

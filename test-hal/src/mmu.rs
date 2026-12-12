@@ -619,7 +619,7 @@ unsafe impl Mmu for BlockMappedMmu {
         // block and cannot serve a 4 KiB leaf, so translate surfaces
         // `BlockMapped` (checked on the page base so any in-page offset
         // does too). Non-blocked VAs delegate to the inner `FakeMmu`.
-        let page_base = VirtAddr(va.0 & !(tyrne_hal::PAGE_SIZE - 1));
+        let page_base = VirtAddr(va.0 & !(PAGE_SIZE - 1));
         if self.is_blocked(page_base) {
             return Err(MmuError::BlockMapped);
         }

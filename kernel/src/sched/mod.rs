@@ -177,9 +177,8 @@ pub enum SchedError {
     /// The ready queue is full.
     ///
     /// Produced at registration by [`Scheduler::add_task`] and
-    /// [`Scheduler::add_user_task`], where the
-    /// enqueue runs before dispatch and is not invariant-guaranteed (a BSP
-    /// can register more tasks than fit). The bridge entry points
+    /// [`Scheduler::add_user_task`] before initializing the task context.
+    /// The bridge entry points
     /// ([`yield_now`] / [`ipc_send_and_yield`] / [`ipc_recv_and_yield`])
     /// never surface this: their re-enqueues are infallible by the
     /// no-double-enqueue invariant and route through
@@ -369,7 +368,8 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     ///
     /// [`SchedError::QueueFull`] if the ready queue is already at capacity
     /// (cannot happen when `TASK_ARENA_CAPACITY` slots exist and only one
-    /// task occupies each slot).
+    /// task occupies each slot). This leaves the context and registration
+    /// unchanged.
     ///
     /// # Safety
     ///
@@ -384,6 +384,11 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
         entry: fn() -> !,
         stack_top: *mut u8,
     ) -> Result<(), SchedError> {
+        // As in add_user_task, check capacity before writing any state.
+        // The exclusive borrow keeps the check valid until enqueue.
+        if self.ready.len() == TASK_ARENA_CAPACITY {
+            return Err(SchedError::QueueFull);
+        }
         let idx = handle.slot().index() as usize;
         // SAFETY: caller guarantees stack_top validity per the # Safety doc.
         // Forwarding to the BSP's init_context which writes lr and sp into
@@ -391,8 +396,7 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
         unsafe {
             cpu.init_context(&mut self.contexts[idx], entry, stack_top);
         }
-        // Enqueue before writing task_states / task_handles so that a
-        // QueueFull error leaves no partial registration in those arrays.
+        // Publish the task after its context is initialized.
         self.ready
             .enqueue(handle)
             .map_err(|_| SchedError::QueueFull)?;
@@ -780,6 +784,7 @@ pub unsafe fn register_idle<C: ContextSwitch + Cpu>(
     entry: fn() -> !,
     stack_top: *mut u8,
 ) {
+    debug_assert!(!sched.is_null(), "register_idle requires a scheduler");
     // SAFETY: caller satisfies the Shared safety contract for `sched`; the
     // `&mut` is contained to this block and dropped before return.
     // Rejected alternatives match `add_task`'s shape (`&mut self` on the
@@ -851,6 +856,7 @@ pub unsafe fn register_idle<C: ContextSwitch + Cpu>(
 /// callers) can take a fresh momentary `&mut` afterwards without
 /// violating the non-aliasing rule.
 unsafe fn start_prelude<C: ContextSwitch + Cpu>(sched: *mut Scheduler<C>) -> usize {
+    debug_assert!(!sched.is_null(), "dispatch requires a scheduler");
     // SAFETY: caller satisfies the Shared safety contract; the `&mut` is
     // contained to this block. Rejected alternatives match `start`'s
     // original block (`&mut self` reintroduces UNSAFE-2026-0012; ADR-0021
@@ -872,7 +878,7 @@ unsafe fn start_prelude<C: ContextSwitch + Cpu>(sched: *mut Scheduler<C>) -> usi
         Some(h) => h,
         None => match s.idle {
             Some(idle_h) => idle_h,
-            None => panic!("scheduler start called with empty ready queue and no idle task"),
+            None => panic!("scheduler dispatch called with empty ready queue and no idle task"),
         },
     };
     let next_idx = next_handle.slot().index() as usize;
@@ -1098,6 +1104,7 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
     cpu: &C,
     activate_address_space: impl FnOnce(AddressSpaceHandle),
 ) -> Result<(), SchedError> {
+    debug_assert!(!sched.is_null(), "yield_now requires a scheduler");
     // Pre-switch work — momentary &mut Scheduler, dropped before the switch.
     let (current_idx, next_idx, next_as) = {
         // SAFETY: caller contract — `sched` is valid, exclusively-owned for
@@ -1270,6 +1277,16 @@ pub unsafe fn ipc_send_and_yield<C: ContextSwitch + Cpu>(
     transfer: Option<CapHandle>,
     activate_address_space: impl FnOnce(AddressSpaceHandle),
 ) -> Result<SendOutcome, SchedError> {
+    debug_assert!(!sched.is_null(), "ipc_send_and_yield requires a scheduler");
+    debug_assert!(
+        !ep_arena.is_null(),
+        "ipc_send_and_yield requires an endpoint arena"
+    );
+    debug_assert!(!queues.is_null(), "ipc_send_and_yield requires IPC queues");
+    debug_assert!(
+        !caller_table.is_null(),
+        "ipc_send_and_yield requires a caller table"
+    );
     // Pre-switch work — momentary &muts, dropped before the switch.
     // SAFETY: caller contract — all four pointers are valid, distinct, and
     // exclusively-owned for the duration of this inner block. Distinctness is
@@ -1378,6 +1395,16 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
     ep_cap: CapHandle,
     activate_address_space: impl FnOnce(AddressSpaceHandle),
 ) -> Result<RecvOutcome, SchedError> {
+    debug_assert!(!sched.is_null(), "ipc_recv_and_yield requires a scheduler");
+    debug_assert!(
+        !ep_arena.is_null(),
+        "ipc_recv_and_yield requires an endpoint arena"
+    );
+    debug_assert!(!queues.is_null(), "ipc_recv_and_yield requires IPC queues");
+    debug_assert!(
+        !caller_table.is_null(),
+        "ipc_recv_and_yield requires a caller table"
+    );
     // Pre-Phase-1 guard: verify a current task exists *before* Phase 1
     // mutates endpoint state (Idle → RecvWaiting). If we deferred this
     // check to Phase 2 (as the original code did), a NoCurrentTask
@@ -1710,6 +1737,15 @@ mod tests {
         TaskHandle::from_slot(SlotId::from_parts(index, 0))
     }
 
+    fn fill_ready_queue(sched: &mut Scheduler<FakeCpu>) {
+        // A full registration queue is simulated directly. Normal callers
+        // register each live task exactly once.
+        for index in 0..crate::obj::TASK_ARENA_CAPACITY {
+            let handle = task_handle(u16::try_from(index).unwrap());
+            sched.ready.enqueue(handle).unwrap();
+        }
+    }
+
     fn ep_handle(index: u16) -> EndpointHandle {
         EndpointHandle::from_slot(SlotId::from_parts(index, 0))
     }
@@ -2001,18 +2037,54 @@ mod tests {
     }
 
     #[test]
+    fn add_task_rejects_a_full_queue_without_initializing_the_context() {
+        let cpu = FakeCpu::new();
+        let mut sched: Scheduler<FakeCpu> = Scheduler::new();
+        let mut stack = AlignedStack::<512>::new();
+        fill_ready_queue(&mut sched);
+        let context_before = sched.contexts[0].clone();
+        // SAFETY: the stack is aligned, has 512 live bytes, and the fake
+        // never runs the task. Exercising the real registration path is
+        // necessary to observe a partial context write. Audit: UNSAFE-2026-0009.
+        let result = unsafe {
+            sched.add_task(
+                &cpu,
+                task_handle(0),
+                BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                spin_entry(),
+                stack.top(),
+            )
+        };
+        assert_eq!(result, Err(SchedError::QueueFull));
+        assert_eq!(sched.contexts[0], context_before);
+        assert_eq!(sched.task_states[0], TaskState::Idle);
+        assert!(sched.task_handles[0].is_none());
+        assert!(sched.task_address_space_handles[0].is_none());
+        assert_eq!(sched.ready.len(), crate::obj::TASK_ARENA_CAPACITY);
+    }
+
+    #[test]
+    #[should_panic(expected = "ready queue full on infallible enqueue")]
+    fn enqueue_ready_panics_if_the_queue_is_full() {
+        let mut sched: Scheduler<FakeCpu> = Scheduler::new();
+        fill_ready_queue(&mut sched);
+        sched.enqueue_ready(task_handle(0));
+    }
+
+    #[test]
     fn add_user_task_rejects_a_full_queue_without_initializing_the_context() {
         let cpu = FakeCpu::new();
         let mut sched: Scheduler<FakeCpu> = Scheduler::new();
         let mut stack = AlignedStack::<512>::new();
         let mut table = CapabilityTable::new();
         let handle = task_handle(0);
-        for _ in 0..crate::obj::TASK_ARENA_CAPACITY {
-            sched.ready.enqueue(handle).unwrap();
-        }
+        fill_ready_queue(&mut sched);
+        let context_before = sched.contexts[0].clone();
 
         // SAFETY: the kernel stack and table remain valid for this call,
-        // and the fake only records the synthetic EL0 addresses.
+        // and the fake only records the synthetic EL0 addresses. The direct
+        // call covers registration and context initialization together.
+        // Audit: UNSAFE-2026-0032.
         let result = unsafe {
             sched.add_user_task(
                 &cpu,
@@ -2025,8 +2097,12 @@ mod tests {
             )
         };
         assert_eq!(result, Err(SchedError::QueueFull));
-        assert!(!sched.contexts[0].is_user);
+        assert_eq!(sched.contexts[0], context_before);
+        assert_eq!(sched.task_states[0], TaskState::Idle);
         assert!(sched.task_handles[0].is_none());
+        assert!(sched.task_address_space_handles[0].is_none());
+        assert!(sched.task_cap_tables[0].is_none());
+        assert!(sched.task_user_windows[0].is_none());
         assert_eq!(sched.ready.len(), crate::obj::TASK_ARENA_CAPACITY);
     }
 
@@ -2923,6 +2999,30 @@ mod tests {
     // Refs: ADR-0026, T-014, [B1 smoke regression mini-retro].
     //
     // [B1 smoke regression mini-retro]: https://github.com/HodeTech/Tyrne/blob/main/docs/analysis/reviews/business-reviews/2026-05-06-B1-smoke-regression.md
+
+    #[test]
+    #[should_panic(expected = "register_idle called twice")]
+    fn register_idle_rejects_a_second_registration() {
+        let cpu = FakeCpu::new();
+        let mut sched: Scheduler<FakeCpu> = Scheduler::new();
+        let mut first_stack = AlignedStack::<512>::new();
+        let mut second_stack = AlignedStack::<512>::new();
+        for (index, stack) in [(0, first_stack.top()), (1, second_stack.top())] {
+            // SAFETY: the scheduler is exclusively owned and the aligned
+            // stacks remain live without any dispatch. The actual bridge
+            // entry point enforces single registration. Audit: UNSAFE-2026-0014.
+            unsafe {
+                register_idle(
+                    core::ptr::from_mut(&mut sched),
+                    &cpu,
+                    task_handle(index),
+                    BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                    spin_entry(),
+                    stack,
+                );
+            }
+        }
+    }
 
     #[test]
     fn register_idle_stores_handle_in_idle_slot_and_not_in_ready_queue() {

@@ -31,7 +31,7 @@ use crate::GIC;
 
 /// PPI 27 — the EL1 virtual generic-timer interrupt on QEMU virt's
 /// `GICv2`. Mirrors the constant in `cpu.rs::arm_deadline`; kept here
-/// because the IRQ-dispatch dispatch table is the natural home for
+/// because the IRQ-dispatch table is the natural home for
 /// recogniser constants.
 const TIMER_IRQ_ID: u32 = 27;
 

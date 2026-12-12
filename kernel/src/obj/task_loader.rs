@@ -465,6 +465,12 @@ pub enum LoadError {
 /// Every variant of [`LoadError`]. See per-variant doc-comments for
 /// when each fires and whether rollback runs.
 ///
+/// # Panics
+///
+/// On bare metal, the image that reaches the physical backing check must
+/// start in the kernel's high-half direct-map window. An address outside
+/// that window causes [`tyrne_hal::kernel_va_to_phys`] to panic.
+///
 /// # Rollback discipline
 ///
 /// On any `Err` from step 6 or 7 the function unwinds *every*

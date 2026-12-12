@@ -274,6 +274,10 @@ impl IpcQueues {
         &mut self.states[idx]
     }
 
+    /// Read a live endpoint's state without changing that state.
+    ///
+    /// This takes `&mut self` to reset a stale-generation slot before the
+    /// first read for its new endpoint.
     fn peek_state(&mut self, handle: EndpointHandle) -> &EndpointState {
         let idx = self.reset_if_stale_generation(handle);
         &self.states[idx]
@@ -326,9 +330,8 @@ pub fn ipc_send(
         .get(ep_handle.slot())
         .ok_or(IpcError::StaleHandle)?;
 
-    // Pre-flight: queue-full check. Peek state non-destructively before any
-    // cap manipulation so that a QueueFull return leaves both the endpoint
-    // state and caller_table unchanged.
+    // Pre-flight: peek before any cap manipulation. A QueueFull return
+    // preserves the live endpoint's state and the caller's capability table.
     if matches!(
         queues.peek_state(ep_handle),
         EndpointState::SendPending { .. } | EndpointState::RecvComplete { .. }
@@ -682,7 +685,9 @@ mod tests {
     };
     use crate::cap::{CapHandle, CapObject, CapRights, Capability, CapabilityTable};
     use crate::obj::arena::SlotId;
-    use crate::obj::endpoint::{create_endpoint, Endpoint, EndpointArena, EndpointHandle};
+    use crate::obj::endpoint::{
+        create_endpoint, destroy_endpoint, Endpoint, EndpointArena, EndpointHandle,
+    };
     use crate::obj::notification::{
         create_notification, destroy_notification, Notification, NotificationArena,
     };
@@ -872,6 +877,93 @@ mod tests {
         assert_eq!(msg, test_msg(1));
         // The transferred cap should now exist in the receiver's table.
         assert!(recv_table.lookup(recv_cap_h).is_ok());
+    }
+
+    #[test]
+    fn send_can_transfer_the_sending_endpoint_capability() {
+        let mut sender = CapabilityTable::new();
+        let mut receiver = CapabilityTable::new();
+        let mut arena = EndpointArena::default();
+        let mut queues = IpcQueues::new();
+        let rights = CapRights::SEND | CapRights::TRANSFER;
+        let (endpoint, sender_cap) = setup_ep(&mut sender, &mut arena, rights);
+        let object = CapObject::Endpoint(endpoint);
+        let receiver_cap = receiver
+            .insert_root(Capability::new(CapRights::RECV, object))
+            .unwrap();
+        let message = test_msg(7);
+        assert_eq!(
+            ipc_send(
+                &mut arena,
+                &mut queues,
+                sender_cap,
+                &mut sender,
+                message,
+                Some(sender_cap)
+            ),
+            Ok(SendOutcome::Enqueued),
+        );
+        assert!(sender.lookup(sender_cap).is_err());
+        let RecvOutcome::Received {
+            msg,
+            cap: Some(moved_cap),
+        } = ipc_recv(&mut arena, &mut queues, receiver_cap, &mut receiver).unwrap()
+        else {
+            panic!("expected a message with its transferred endpoint capability");
+        };
+        assert_eq!(msg, message);
+        let cap = receiver.lookup(moved_cap).unwrap();
+        assert_eq!(cap.object(), object);
+        assert_eq!(cap.rights(), rights);
+    }
+
+    #[test]
+    fn drained_transfer_allows_clean_endpoint_slot_reuse() {
+        let mut table = CapabilityTable::new();
+        let mut arena = EndpointArena::default();
+        let mut queues = IpcQueues::new();
+        let (old, endpoint_cap) =
+            setup_ep(&mut table, &mut arena, CapRights::SEND | CapRights::RECV);
+        let other = create_endpoint(&mut arena, Endpoint::new(1)).unwrap();
+        let other_object = CapObject::Endpoint(other);
+        let transferred = table
+            .insert_root(Capability::new(CapRights::TRANSFER, other_object))
+            .unwrap();
+        let message = test_msg(12);
+        assert_eq!(
+            ipc_send(
+                &mut arena,
+                &mut queues,
+                endpoint_cap,
+                &mut table,
+                message,
+                Some(transferred)
+            ),
+            Ok(SendOutcome::Enqueued),
+        );
+        let RecvOutcome::Received {
+            msg,
+            cap: Some(received),
+        } = ipc_recv(&mut arena, &mut queues, endpoint_cap, &mut table).unwrap()
+        else {
+            panic!("expected the pending transfer to drain");
+        };
+        assert_eq!(msg, message);
+        assert_eq!(table.lookup(received).unwrap().object(), other_object);
+        table.cap_drop(endpoint_cap).unwrap();
+        destroy_endpoint(&mut arena, old).unwrap();
+
+        let (fresh, fresh_cap) = setup_ep(&mut table, &mut arena, CapRights::RECV);
+        assert_eq!(fresh.slot().index(), old.slot().index());
+        assert_ne!(fresh.slot().generation(), old.slot().generation());
+        assert_eq!(
+            ipc_recv(&mut arena, &mut queues, fresh_cap, &mut table),
+            Ok(RecvOutcome::Pending),
+        );
+        assert_eq!(
+            queues.slot_generations[usize::from(fresh.slot().index())],
+            fresh.slot().generation()
+        );
     }
 
     // ── capability transfer (receiver first) ──────────────────────────────────

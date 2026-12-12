@@ -1,10 +1,9 @@
-//! `Endpoint` kernel object — v1 skeleton for synchronous-rendezvous IPC.
+//! `Endpoint` kernel object for synchronous-rendezvous IPC.
 //!
 //! Per [ADR-0016][adr-0016], v1 stores endpoints in a per-type
-//! [`Arena`][super::arena::Arena] with a typed [`EndpointHandle`]. The
-//! IPC wait/wake queues are reserved here as zero-sized placeholders;
-//! Milestone A4 populates them with real waiter lists when `send` /
-//! `recv` / `reply_recv` arrive.
+//! [`Arena`][super::arena::Arena] with a typed [`EndpointHandle`].
+//! [`IpcQueues`][crate::ipc::IpcQueues] keeps the wait and message state
+//! for each endpoint alongside the arena.
 //!
 //! [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
 
@@ -13,8 +12,8 @@ use super::ENDPOINT_ARENA_CAPACITY;
 
 /// The v1 `Endpoint` kernel object — an IPC rendezvous point.
 ///
-/// The waiter queues are added in A4. v1 carries only an identifier so
-/// tests can distinguish endpoints during creation / destruction flows.
+/// Stores the endpoint identifier. [`IpcQueues`][crate::ipc::IpcQueues]
+/// tracks pending sends and waiting receivers.
 #[derive(Debug)]
 pub struct Endpoint {
     id: u32,

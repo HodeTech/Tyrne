@@ -441,8 +441,8 @@ fn resolve_address_space_cap(
 ///
 /// Per [ADR-0028 §Simulation row 1][adr-0028]. The wrapper:
 ///
-/// 1. Resolves `parent_cap_handle` via [`resolve_address_space_cap`];
-///    in v1 the kernel-init holds an "ambient" AS cap on slot 0
+/// 1. Looks up `parent_cap_handle` in the capability table and checks its
+///    kind. In v1 the kernel-init holds an AS cap on slot 0
 ///    (the bootstrap AS) that grants creation authority. Future
 ///    B4+ work introduces an `Untyped`-style frame ownership
 ///    discipline; v1 adopts the simplest "any AS cap grants AS
@@ -605,6 +605,7 @@ pub fn cap_create_address_space<M: Mmu>(
     // frame is no longer at risk of leaking.
     let root = pmm.alloc_frame().ok_or(AddressSpaceError::OutOfFrames)?;
 
+    // Step 5: materialise the BSP's address-space value.
     // SAFETY: FrameProvider transferred an initialized, page-aligned root
     // with exclusive backing for this address space's lifetime. No reference
     // to its memory was made before ownership passed to the arena. Numeric

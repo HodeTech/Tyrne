@@ -1,10 +1,10 @@
-//! `Notification` kernel object — v1 skeleton for asynchronous signals.
+//! `Notification` kernel object for asynchronous signals.
 //!
 //! Per [ADR-0016][adr-0016], v1 stores notifications in a per-type
 //! [`Arena`][super::arena::Arena] with a typed [`NotificationHandle`].
-//! The v1 state is the single saturating 64-bit word that Milestone A4's
-//! `notify` / `wait` operations will OR bits into and read back; the
-//! waiter list arrives in A4.
+//! [`ipc_notify`][crate::ipc::ipc_notify] ORs bits into the object's
+//! 64-bit word. The object can consume and clear the accumulated bits.
+//! Blocking notification wait remains planned.
 //!
 //! [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
 

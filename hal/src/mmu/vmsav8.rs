@@ -243,13 +243,18 @@ pub const SCTLR_EL1_MMU_ENABLE_MASK: u64 = (1 << 0) | (1 << 2) | (1 << 12);
 // ── Descriptor field bit positions ─────────────────────────────────────────────
 
 const DESC_VALID_BIT: u64 = 1 << 0;
-/// Bit 1: discriminates table from block/page. The semantic *changes*
-/// with level:
-/// - L0/L1/L2 with bit1=1 → table descriptor (points at next level)
-/// - L0/L1 with bit1=0 → block descriptor (huge page)
-/// - L2 with bit1=0 → 2 MiB block descriptor
-/// - L3 with bit1=1 → page descriptor (4 KiB)
-/// - L3 with bit1=0 → reserved (translation fault)
+/// Descriptor type for Tyrne's 4 KiB granule, 48-bit virtual addresses
+/// and VMSAv8-64 format with LPA2 disabled. For entries with bit 0 set:
+///
+/// - L0–L2, bit 1 set: a table descriptor for the next level.
+/// - L1, bit 1 clear: a 1 GiB block descriptor.
+/// - L2, bit 1 clear: a 2 MiB block descriptor.
+/// - L3, bit 1 set: a 4 KiB page descriptor.
+/// - L0 or L3, bit 1 clear: a reserved encoding that faults translation.
+///
+/// See Arm DDI 0487B.a §D4.3.1–2 and [ADR-0027][adr-0027].
+///
+/// [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
 const DESC_TABLE_OR_PAGE_BIT: u64 = 1 << 1;
 const DESC_AF_BIT: u64 = 1 << 10;
 const DESC_NG_BIT: u64 = 1 << 11;

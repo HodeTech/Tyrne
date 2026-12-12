@@ -3,8 +3,8 @@
 //! `Arena<T, N>` is a fixed-size array of slots, each either empty or
 //! holding a `T`. Slot identity is captured by a [`SlotId`] — a pair of
 //! `(index, generation)` that survives slot reuse by matching both
-//! parts; a stale id fails lookup even if the underlying slot has been
-//! refilled.
+//! parts. A stale id fails lookup after the slot is refilled until the
+//! generation counter cycles.
 //!
 //! Shape and rationale: [ADR-0016][adr-0016]. Kernel-object stores and
 //! the [`CapabilityTable`][`crate::cap::CapabilityTable`] share this
@@ -15,14 +15,18 @@
 /// Index into an [`Arena`]'s backing array.
 type Index = u16;
 
-/// Generation counter; bumped on every free to make stale ids detectable.
+/// Generation counter, incremented on every successful free.
+///
+/// A slot can reuse a generation after 2³² frees. V1 retains fixed capacity
+/// and wrapping generations as documented in ADR-0016 and ADR-0014.
 type Generation = u32;
 
 /// Identifier of a slot within an arena.
 ///
 /// A `SlotId` is valid as long as the slot it names still holds the
 /// value that was allocated with that id. Once the slot is freed and
-/// reused, the slot's generation advances and the old id fails lookup.
+/// reused, the slot's generation advances and the old id fails lookup
+/// until the generation counter cycles.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct SlotId {
     index: Index,
@@ -93,26 +97,25 @@ impl<T, const N: usize> Arena<T, N> {
     /// Construct an empty arena with every slot threaded into the free
     /// list. The first allocation returns index `0`.
     ///
-    /// Invariant: `N <= u16::MAX` so that every slot index fits in the
-    /// [`Index`] type. The `const` assertion inside the body catches
-    /// violation at compile time.
+    /// Every slot index must fit in `u16`, so the capacity can be at most
+    /// `u16::MAX + 1`. The `const` assertion rejects larger capacities
+    /// at compile time.
     #[must_use]
     pub fn new() -> Self {
         const {
             assert!(
-                N <= Index::MAX as usize,
-                "arena capacity exceeds Index::MAX"
+                N <= (Index::MAX as usize) + 1,
+                "arena capacity exceeds the number of representable slot indices"
             );
         }
 
         let slots: [Slot<T>; N] = core::array::from_fn(|i| {
             let next = i.wrapping_add(1);
             let next_free = if next < N {
-                // Bounded by `N <= Index::MAX`; checked by the const
-                // assertion above.
+                // next < N and N <= Index::MAX + 1, so next fits.
                 #[allow(
                     clippy::cast_possible_truncation,
-                    reason = "bounded by N <= Index::MAX"
+                    reason = "next is below N, so it is at most Index::MAX"
                 )]
                 Some(next as Index)
             } else {
@@ -135,6 +138,7 @@ impl<T, const N: usize> Arena<T, N> {
     /// that refers to the allocation until it is freed.
     ///
     /// Returns `None` when every slot is in use.
+    #[must_use]
     pub fn allocate(&mut self, value: T) -> Option<SlotId> {
         let head = self.free_head?;
         debug_assert!((head as usize) < N, "free_head out of bounds");
@@ -151,6 +155,7 @@ impl<T, const N: usize> Arena<T, N> {
 
     /// Free the slot named by `id`, returning the stored value.
     ///
+    /// The slot's `u32` generation advances and wraps after 2³² frees.
     /// Returns `None` if the id is stale (generation mismatch) or
     /// points at an already-free slot.
     pub fn free(&mut self, id: SlotId) -> Option<T> {
