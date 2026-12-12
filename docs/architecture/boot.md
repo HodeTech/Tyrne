@@ -15,8 +15,8 @@ The QEMU virt BSP enters at a low physical address, migrates to a shared high-ha
 1. **Loader/reset.** QEMU loads the ELF at its physical load addresses and enters `_start_phys`. The literal first instruction masks DAIF. Nonzero affinity parks before stack or BSS access. EL2 drops to non-VHE EL1h; EL1 continues; unsupported ELs halt.
 2. **Assembly initialization.** Set SP, enable FP/SIMD through CPACR_EL1, zero BSS, then branch to Rust `kernel_entry` with MMU off.
 3. **Translation migration.** Emit the early low-address UART marker, install low vectors, enable identity translation, build/activate TTBR1 and rebase PC/SP/VBAR high. `kernel_main_high` disables/nulls TTBR0 and flushes low translations.
-4. **Privileged setup.** Construct persistent high-address console/CPU, capture the boot timestamp, initialize PMM and wrap the bootstrap root as an AddressSpace. Load the real embedded hello image into its own AS. Configure GIC and report timer readiness; no deadline is armed by the default demo.
-5. **EL0 task bring-up.** Resolve loaded AS capability, create Task capability, resolve the Task, create its separate table and seed DebugConsole/CONSOLE_WRITE only with the debug-console feature, then publish that table and the empty fail-closed table before registration/dispatch. Register EL1 B, EL1 A, EL0 hello and separate idle fallback; publish the scheduler, admit the configured CPU set, then keep DAIF masked through first dispatch.
+4. **Privileged setup.** Construct persistent high-address console/CPU, capture the boot timestamp, initialize PMM and wrap the bootstrap root as an AddressSpace. Initialize the management and empty fail-closed tables before loading the embedded hello image into its own AS. Configure GIC and report timer readiness; no deadline is armed by the default demo.
+5. **EL0 task bring-up.** Resolve loaded AS capability, create Task capability, resolve the Task, create its separate table and seed DebugConsole/CONSOLE_WRITE only with the debug-console feature, then preflight the binding and publish the hello caller table before registration. Register EL1 B, EL1 A, EL0 hello and separate idle fallback; publish the scheduler, admit the configured CPU set, then keep DAIF masked through first dispatch.
 6. **Dispatch.** Start with B. When hello is selected, activate its TTBR0, restore initial context and ERET to EL0. Hello attempts console output and exits through two SVCs in both profiles. The remaining EL1 exchange completes; Task A prints completion/elapsed and spins. Exit does not reclaim the old Task/AS/table/frames.
 
 ### Bootstrap ownership
@@ -55,9 +55,10 @@ sequenceDiagram
     B->>B: low UART, vectors, identity MMU
     B->>B: TTBR1 on; PC/SP/VBAR high; TTBR0 off
     B->>B: high console/CPU, timestamp, PMM, bootstrap AS
-    B->>B: load hello; initialize GIC and timer support
-    B->>B: resolve AS, mint/resolve Task, publish caller table
-    B->>B: publish USER_TASK_TABLE and FAILCLOSED_TABLE
+    B->>B: initialize management and FAILCLOSED_TABLE storage
+    B->>B: load hello, initialize GIC and timer support
+    B->>B: resolve AS, mint/resolve Task, prepare caller grants
+    B->>B: preflight binding and publish USER_TASK_TABLE
     B->>S: register B/A/hello/idle, publish
     B->>B: admit configured cores and start masked
     S->>U: activate user TTBR0, restore context, ERET

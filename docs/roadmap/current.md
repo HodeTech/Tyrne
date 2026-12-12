@@ -25,6 +25,8 @@ Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local exec
 
 ### Last reviews
 
+T-085 completed both local [code and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-integration.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-c-integration.md) rounds. See the [phase summary](../analysis/reviews/business-reviews/2026-12-12-phase-c-integration.md) and [performance review](../analysis/reviews/performance-optimization-reviews/2026-12-12-phase-c-integration.md).
+
 [C5 milestone](../analysis/reviews/business-reviews/2026-12-12-phase-c5.md), [implementation and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-memory.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-c-memory.md) cover T-084.
 
 [C4 milestone](../analysis/reviews/business-reviews/2026-12-12-phase-c4.md), [implementation and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-remote.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-c-remote.md) cover T-083.

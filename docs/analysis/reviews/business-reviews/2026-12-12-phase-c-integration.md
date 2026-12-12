@@ -32,6 +32,9 @@ tyrne: boot-to-end elapsed = 9992992 ns
 
 ### Delivery record
 
+- `94ac20d` · 2026-12-12 · T-085 · Bind the first integration corrections to their rerun.
+- `41d1697` · 2026-12-12 · T-085 · Order pending probes and pin the boot comparison.
+
 - `4cb5913` · 2026-12-12 · T-085 · Bind integrated verification and the hardware handoff.
 - `35bd4e6` · 2026-12-12 · T-085 · Keep registrations private and verify switch rejection.
 

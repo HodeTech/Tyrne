@@ -1,7 +1,7 @@
 # Security review 2026-12-12 — Phase C integration
 
 - **Change:** [T-085](../../tasks/phase-c/T-085-verify-phase-c-integration.md) integrates T-077 through T-084 on `35bd4e610b34194a928a155ecab2bee84c5cc20f`.
-- **Reviewer:** Codex implementation checklist for independent review.
+- **Reviewer:** integration_r1_security at `4cb5913`, rechecked at `35bd4e6`. Fresh integration_r2_security at `35bd4e6`. [Ordinary review](../code-reviews/2026-12-12-phase-c-integration.md).
 - **Risk class:** Security-sensitive. Scope limited to the in-tree, fixed QEMU workloads.
 - **Unsafe audit cross-reference:** [UNSAFE-2026-0001 through 0049](../../../audits/unsafe-log.md) and [source reconciliation](../../reports/2026-12-12-phase-c-verification.md#stack-audit-and-design-checks).
 
@@ -39,4 +39,6 @@ The [security model](../../../architecture/security-model.md) and [project limit
 
 ## Verdict
 
-Pending independent review of the combined scope.
+**Approve** the local fixed-workload scope. R1 requested changes to registration formatting and the scope of the rollback and console claims. The R1 reviewers withdrew an initial concern about the readback stop path after following `cpu::park` and checking the private guests. Common routing already covered all released run images. The correction removed duplicate dispatch, omitted registration formatting and clarified failed removal, boot diagnostics and the fixed SMP boundary.
+
+Fresh R2 approved the reviewed source and the tooling recheck at `41d1697`. CPU 0 stays masked while the peer issues its reverse probe. Every actual IAR still requires the original full EOIR. The delayed probe has no acknowledgement before park. CPU 1 completes the forward probe, disables its timer and wakes on the exact stop token. Management identities remain relative to one retained store. The owner must bind identities to the issuing domain before supporting multiple stores or domain restart.

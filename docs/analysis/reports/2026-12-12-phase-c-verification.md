@@ -4,7 +4,7 @@
 
 ## Review map
 
-Compare the [B.2 merge](2026-12-12-pr50-merged-source.md) `ad62fcad9c2e32721e55745b757413b25b05d5e3` to `35bd4e610b34194a928a155ecab2bee84c5cc20f`, tree `6079a8d417cec096a32a2d25154f7d1b180065da`. The results below cover the clean rerun after R1 corrections. The first pass on `ad9b8f6` remains separately archived. The [task index](../tasks/phase-c/README.md) carries the full acceptance checklists and simulation mappings. The [phase ledger](../../roadmap/phases/phase-c.md#adr-ledger-for-phase-c) resolves the five decisions accepted before implementation. ADR-0053 and ADR-0054 later superseded only the admitted SGIR and isolated shared-tree clauses of ADR-0051. The [59 dispositions](../../roadmap/phases/phase-c.md#phase-c-readiness-index) preserve the differences from historical proposals.
+Compare the [B.2 merge](2026-12-12-pr50-merged-source.md) `ad62fcad9c2e32721e55745b757413b25b05d5e3` to `35bd4e610b34194a928a155ecab2bee84c5cc20f`, tree `6079a8d417cec096a32a2d25154f7d1b180065da`. The 14 local groups cover the clean candidate at that revision, including the host retry below. A [tooling-only follow-up](#second-round-recheck) binds the final observer and timing reports to their own revision. The first pass on `ad9b8f6` remains separately archived. The [task index](../tasks/phase-c/README.md) carries the full acceptance checklists and simulation mappings. The [phase ledger](../../roadmap/phases/phase-c.md#adr-ledger-for-phase-c) resolves the five decisions accepted before implementation. ADR-0053 and ADR-0054 later superseded only the admitted SGIR and isolated shared-tree clauses of ADR-0051. The [59 dispositions](../../roadmap/phases/phase-c.md#phase-c-readiness-index) preserve the differences from historical proposals.
 
 | Milestone and review | Task | Decision or implementation commits, inclusive | Integrated disposition |
 |---|---|---|---|
@@ -16,7 +16,7 @@ Compare the [B.2 merge](2026-12-12-pr50-merged-source.md) `ad62fcad9c2e32721e557
 | C3 | T-082 | `8ee2ed6` → `efd31a3` | Pinned EL0 rotation, yield, exit, idle, abort and real T-067 rejection evidence. |
 | [C4](../reviews/business-reviews/2026-12-12-phase-c4.md) | T-083 | `7db3e38` → `2c2c93f`, `9f90c5d` → `9d6c69e` | ADR-0053, owner-bound IPC, directed work and stop, sealed receiver retirement. |
 | [C5](../reviews/business-reviews/2026-12-12-phase-c5.md) | T-084 | `244334e` → `20b6471`, `501bdfc` → `ad9b8f6` | ADR-0054, complete membership, access drain, translation completion, retirement and reuse. |
-| Integration | T-085 | `4cb5913` → `35bd4e6` plus evidence records | [Business](../reviews/business-reviews/2026-12-12-phase-c-integration.md), [security](../reviews/security-reviews/2026-12-12-phase-c-integration.md) and [performance](../reviews/performance-optimization-reviews/2026-12-12-phase-c-integration.md) on the same candidate. |
+| Integration | T-085 | `4cb5913` → `35bd4e6`, `94ac20d`, `41d1697` and review records | [Code and evidence](../reviews/code-reviews/2026-12-12-phase-c-integration.md), [business](../reviews/business-reviews/2026-12-12-phase-c-integration.md), [security](../reviews/security-reviews/2026-12-12-phase-c-integration.md) and [performance](../reviews/performance-optimization-reviews/2026-12-12-phase-c-integration.md) on the same candidate. |
 
 ## Source and local gates
 
@@ -81,15 +81,24 @@ The [stack tool](../../../tools/reproduce-svc-stack-budget.py) compared executab
 
 The [nine chapters](../../architecture/README.md) were rechecked together against startup and linker reservations, caller authority, context assembly and IRQ ownership, pinned scheduler and IPC, MMU retirement and loader cleanup. The [unsafe log](../../audits/unsafe-log.md) contains 49 identifiers. `audit-report.py` matched 458 source references in both directions with no unmatched ID across Rust, assembly, linker, shell and Python sources. It excludes documentation and the deliberately invalid metadata fixture. Occurrences include tests and comments. The separate docs checker reconciles active annotations with 48 Active entries and rejects live references to the single Removed entry (0012). The [security assessment](../reviews/security-reviews/2026-12-12-phase-c-integration.md) and milestone reviews supply the invariant checks beyond this inventory.
 
+## Second round recheck
+
+On `41d169702da847d1c632463d3f839a626b9e1a46`, tree `3ee686a8b4e486781f9cf917b7ed77e53bf2b6ba`, only documentation, the remote private fixture and observer, the performance harness and its test differ from `35bd4e6`. Production source is identical. The original verifier rejected a legal stopped state when the reverse probe had been sent but CPU 0 was masked. The disposable image now forces that order. The old verdict fails on this schedule (`prior/delay.patch` on `94ac20d`, `prior/85-race.log`). The corrected test requires both sends, zero reverse acknowledgements on CPU 0, a completed forward probe, the sleeping CPU 1 and its exact stop acknowledgement, the single initiating cause and the full terminal set. The pending condition follows from send and acknowledgement evidence under masks.
+
+Replayed 50 remote IPC and 56 combined memory guests with the corrected tooling and matched all eight profile/console text comparisons. Both retained a maximum compiled bound of 4,304 bytes. A simultaneous local invocation of two `git write-tree` commands initially prevented memory export. No guest ran on that failed invocation. The unchanged command passed separately on the same index. See `memory-concurrent-index`, `retry` and `retry-log`. The CI job runs the suites sequentially.
+
+Twelve performance harness fixtures, 75 QEMU argument cases, ShellCheck and the docs check passed. The [one-CPU baseline](perf-baseline-2026-12-12-phase-c-41d1697.md) overrides a conflicting environment setting and records the effective topology. Use the [R2 comparison](../reviews/performance-optimization-reviews/2026-12-12-phase-c-integration.md) for boot timings.
+
 ## Evidence recovery
 
-Local evidence lives beside the repository under `../Tyrne-review-evidence/2026-12-12-phase-c/` in accordance with [ADR-0044](../../decisions/0044-review-evidence-retention.md). No raw payload is in Git or published. Fresh extraction verified each manifest. Use the first archive for the current results, including both paired comparisons. The older two integration archives retain the original run and C2 comparison.
+Local evidence lives beside the repository under `../Tyrne-review-evidence/2026-12-12-phase-c/` in accordance with [ADR-0044](../../decisions/0044-review-evidence-retention.md). No raw payload is in Git or published. Fresh extraction verified each manifest. Use the first archive for all 14 groups, including both release comparisons. Use the second for the R2 fixture, focused reruns and explicit boot topology. The older two integration archives retain the original run and C2 comparison.
 
 A separate clean development copy at `4cb5913` ran the workflow's serial QEMU shell steps in 332.6 s locally before R1 corrections. This excludes tool installation, cache management, upload and hosted infrastructure. It provides an ordering check only. The actual PR must confirm the ten-minute hosted budget with the additional readback controls.
 
 | Archive | Payload files | SHA-256 |
 |---|---:|---|
 | `integration-35bd4e6.tar.gz` | 575 | `a54944911005257d8be02072f1ced55030c6bdbbb22190525f0f9e58f4ff4984` |
+| `integration-41d1697.tar.gz` | 91 | `642fa6d2962b8f9af4b67bc7c60258c6ae8b23a7b749cca63ac4b1d5be82ac75` |
 | `serial-4cb5913.tar.gz` | 277 | `f7b5f2cd4de84b10b5f17ad3edd05631a7b974aaf3545c6df7188e9cd1f25bee` |
 | `integration-ad9b8f6.tar.gz` | 434 | `177cf99adf4737ec0137ae5b04e63c18e538803847b13921213fc6d202604d60` |
 | `integration-c2-ad9b8f6.tar.gz` | 48 | `cf3a47e9fd3ba71e5c38f98b04e55a76357e2265c948f2a43db41c7ba8c7c54f` |

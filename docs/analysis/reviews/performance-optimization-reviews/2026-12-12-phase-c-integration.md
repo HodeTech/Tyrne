@@ -39,7 +39,7 @@ For each comparison use `tools/build-userland.sh --release` and `cargo kernel-bu
 | C2 → first candidate | Switch | 184.5 (181–192) | 195 (187–199) | +5.7% |
 | C2 → first candidate | IPC | 538.5 (525–561) | 587 (568–615) | +9.0% |
 
-The first candidate ELF itself changed speed between batches. Compare within each pair series. The later changes stayed within the predeclared diagnostic band, though the 9% IPC increase merits continued measurement. [C2 results](../business-reviews/2026-12-12-phase-c2.md) already showed measurable switching and IPC costs. These runs cannot separate compiler layout, host activity and the individual implementation changes.
+Measurements of the same first-candidate ELF varied between batches. Compare within each pair series. The later changes stayed within the predeclared diagnostic band, though the 9% IPC increase merits continued measurement. [C2 results](../business-reviews/2026-12-12-phase-c2.md) already showed measurable switching and IPC costs. These runs cannot separate compiler layout, host activity and the individual implementation changes.
 
 Separate `memory-check` observations from the first integrated source follow. These are medians of virtual ticks pooled across console and profile configurations, with overlapping intervals. They are useful for identifying the workload and do not predict latency or scaling on hardware.
 
@@ -73,6 +73,12 @@ The corresponding 28 combined guests produced these overlapping counter medians.
 | 1 | 4 | 257531.0 | 4750.5 | 8218.5 |
 | 2 | 12 | 881250.0 | 152811.0 | 260437.0 |
 | 4 | 12 | 1752718.5 | 212063.5 | 493592.5 |
+
+### Explicit one-CPU comparison on `41d1697`
+
+The earlier harness inherited `QEMU_SMP` and recorded no core count. Use this repeat for boot comparison. The [updated harness](../../../../tools/perf-harness.sh) passes `--smp 1` and records the count. Both runs deliberately set `QEMU_SMP=2` to exercise precedence. [The current report](../../reports/perf-baseline-2026-12-12-phase-c-41d1697.md) identifies the clean revision and the exact same debug-console ELF as `35bd4e6`. The opening export used the corrected harness with its original runner and the archived PR 50 debug-console ELF from the second comparison. See `boot-run`, `opening.md` and `candidate.md` in the R2 archive.
+
+Both sets of 20 passed with no trimming. Opening and candidate p10 / p50 / p90 in ms were **4.435 / 4.792 / 5.425** and **6.984 / 7.616 / 8.818**, with population standard deviations of 0.435 and 0.883 ms. Median change was +58.9%. The elapsed interval begins after high-half entry and includes the additional startup checks and UART work. Release microbenchmarks already passed `-smp 1` explicitly. The reporting fix has no effect on them.
 
 ## Regression check
 
