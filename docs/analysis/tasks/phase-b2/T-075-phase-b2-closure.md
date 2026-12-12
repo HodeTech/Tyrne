@@ -7,7 +7,7 @@
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** every Phase B.2 task except the two optional polish tasks — [T-030](T-030-ci-release-profile-gate.md) to [T-035](T-035-ci-hygiene-tail.md), [T-037](T-037-userland-bare-metal-cfg-gate.md) to [T-055](T-055-adr-append-only-corrections.md), [T-057](T-057-typed-addresses-phys-virt.md) to [T-074](T-074-phase-c-readiness-sweep.md), [T-076](T-076-v1-boot-audit-and-irq-comments.md), and every task numbered T-077 or later opened in `docs/analysis/tasks/phase-b2/` (an open-ended clause for IDs that do not exist yet, which mechanical checks such as T-056's must exempt; for example items pulled forward by T-074, which adds each one to this list when it opens it); [T-036](T-036-ci-arm64-host-check-job.md) and [T-056](T-056-docs-consistency-automation.md) are optional and, if still open, become recorded carry-forwards
 - **Informs:** Phase C (opens when this task is `Done`)
-- **ADRs required:** [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) (a closing revision note is appended) and [ADR-0045](../../../decisions/0045-phase-b2-reviewed-delivery.md) (reviewed candidate and post-merge split)
+- **ADRs required:** [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) (closing revision note), [ADR-0045](../../../decisions/0045-phase-b2-reviewed-delivery.md) (reviewed delivery), [ADR-0048](../../../decisions/0048-svc-fp-state-preservation.md) (integrated SVC register-state finding)
 
 ---
 
@@ -25,6 +25,7 @@ Opened under [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md
 - [ ] The **full gate matrix** is run on the final tree and recorded verbatim: `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy`, userland clippy, `cargo host-test`, `cargo +stable test`, `cargo test --release`, **`cargo miri test --workspace --exclude tyrne-bsp-qemu-virt` on an arm64 host**, `tools/build-userland.sh`, `cargo kernel-build` (debug and release), `tools/smoke.sh --int`, `cargo llvm-cov`; each compared with the baseline in Context, with any difference explained.
 - [ ] A **consolidated security review** of Phase B.2's security-relevant changes (at least the `x2` shim fix, `console_write` bounding, `MapperFlush` discriminant, copy-user hardening and de-duplication, the `CapabilityTable`/resolve refactors, trap-frame `offset_of!` pins, the `alloc_frame` contract, the `debug-console` gate if landed, and the BSP context extraction) is filed under `docs/analysis/reviews/security-reviews/` using the [`perform-security-review`](../../../../.agents/skills/perform-security-review/SKILL.md) skill, with a verdict.
 - [ ] A **performance regression check** compares the SVC/`console_write` path and boot-to-end with the pre-B.2 baseline using `tools/perf-harness.sh` and the same-host control ([master plan](../../reviews/performance-optimization-reviews/master-plan.md)).
+- [ ] Close the verified synchronous FP/SIMD mismatch from integrated review. Verify the complete linked save and restore, general frame pointer, aligned stack use, normal SVC returns in both feature states and the paired cost. Route asynchronous preservation to C3 and physical validation to Phase D.
 - [ ] A **business review / retrospective** is filed under `docs/analysis/reviews/business-reviews/` following the [business master plan](../../reviews/business-reviews/master-plan.md), including what was learned about the plan-outruns-execution pattern and whether the ADR-0040 scope checkpoint was used; the closure-batch index sweep is done (all four review-family README indices list the new artefacts).
 - [ ] The unsafe log is consistent: audit tags in code and log cross-checked in both directions with **zero orphans**, entry/amendment counts recorded against the baseline of 33 entries and 48 amendments (`grep -c '\*\*Amendment (20' docs/audits/unsafe-log.md`, the count T-069 uses).
 - [ ] Roadmap pointers are restored: `current.md` names Phase C as the active phase and B.2 as the last closed phase; `phases/README.md`, `phase-b2.md` (status Closed), `phase-c.md` (status banner removed), `README.md` and `CLAUDE.md` status sentences are updated; ADR-0040 gets an append-only closing revision note; unfinished polish tasks are listed as carry-forwards.
@@ -34,7 +35,7 @@ Opened under [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md
 ## Out of scope
 
 - Opening Phase C milestones or tasks (that follows this task; the groundwork is [T-074](T-074-phase-c-readiness-sweep.md)).
-- Any new code change other than fixes the regression check forces.
+- Runtime changes outside confirmed correctness and integration findings in the final Phase B.2 verification.
 
 ## Approach
 
