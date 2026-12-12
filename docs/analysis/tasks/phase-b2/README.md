@@ -31,7 +31,7 @@ Each step follows the maintainer's requested cycle: implement → run applicable
 
 Stay on `development`; negative probes use disposable copies, never alternate branches or deliberately broken commits. Push clean step commits to `development` for hosted verification. Open the final PR after the sequence and integrated documentation/verification pass. Before that PR is reviewed and merged, tasks stay `In Review`: neither a local pass nor an agent verdict substitutes for maintainer authorisation of `Done`. Checks specific to the PR, the first merged `main` run and default-branch workflow registration are recorded when they actually occur, rather than reported as pre-merge evidence.
 
-The scope includes release kernel clippy and release EL0 smoke now. The current hello program ignores a rejected console call and exits cleanly, so release smoke can require the greeting's absence plus task exit/completion without changing userland or the syscall gate. T-065 later re-keys these expectations to its explicit console feature; T-067 remains the separate adversarial-image task. No release runtime coverage is claimed until the actual local and hosted runs pass.
+The scope includes release kernel clippy and release EL0 smoke now. The current hello program ignores a rejected console call and exits cleanly, so release smoke can require the greeting's absence plus task exit/completion without changing userland or the syscall gate. T-065 later re-keys these expectations to its explicit console feature; T-067 adds required host rejection evidence and synthetic smoke parser checks. No release runtime coverage is claimed until the actual local and hosted runs pass.
 
 **Sequence completion status (2026-10-12):** Steps 1–8 are Done after the maintainer merged [PR #48](https://github.com/HodeTech/Tyrne/pull/48) at `c16997e003fbd1726d1205734380394781c52002` and authorized T-030–T-037 promotion, date_done 2026-10-12. Each step was committed and reviewed twice by fresh independent agents. First merged-main [CI 38217531542](https://github.com/HodeTech/Tyrne/actions/runs/38217531542) passes all seven jobs, including native ARM/Miri and debug/release guests; [performance dispatch 38217799773](https://github.com/HodeTech/Tyrne/actions/runs/38217799773) passes on clean main with 20 valid/0 failed samples. Six required app-bound checks remain live and the complete versioned policy matches read-back. The [post-merge retrospective](../../reviews/business-reviews/2026-10-12-phase-b2-track1-completion.md) and [exact-byte main report](../../reports/perf-baseline-2026-10-12-t035-main-dispatch-check.md) retain permanent evidence. This completes Track B.2-1 and prerequisite T-037, without closing other tracks or Phase B.2.
 
@@ -90,7 +90,7 @@ All work stays on development. The maintainer explicitly authorized combined pub
 | [T-064](T-064-tyrne-user-api-polish.md) | Polish the `tyrne-user` API (CapWord, error decode, docs) | B.2-4 (+B.2-5) | In Review | T-063, T-037, T-038 |
 | [T-065](T-065-debug-console-feature-flag.md) | Gate `console_write` on a dedicated `debug-console` feature | B.2-4 | In Review | T-030 |
 | [T-066](T-066-bsp-syscall-context-extraction.md) | Extract the BSP syscall-context selection into a host-testable function | B.2-4 | In Review | — |
-| [T-067](T-067-adversarial-el0-smoke-image.md) | Verify EL0 boundary checks and smoke evidence | B.2-4 | In Progress | T-034, T-037 |
+| [T-067](T-067-adversarial-el0-smoke-image.md) | Verify EL0 boundary checks and smoke evidence | B.2-4 | In Progress | T-034, T-037, T-065, T-066 |
 | [T-068](T-068-kernel-tests-and-nits-bundle.md) | Close kernel test gaps and clean up nits | B.2-4 | Ready | — |
 | [T-069](T-069-unsafe-log-corrections.md) | Correct the unsafe audit log entries | B.2-5 | Ready | — |
 | [T-070](T-070-trap-frame-offset-assertions.md) | Pin trap-frame layouts with `offset_of!` assertions | B.2-5 | In Review | — |
@@ -126,7 +126,9 @@ flowchart LR
     T037 --> T036[T-036 arm64 CI]
     T037 --> T064[T-064 tyrne-user API]
     T038 --> T064
-    T037 --> T067[T-067 adversarial image]
+    T037 --> T067[T-067 EL0 evidence]
+    T065 --> T067
+    T066 --> T067
     T033[T-033 smp/timeout] --> T034[T-034 qemu-smoke job]
     T030[T-030 release gate] --> T034
     T034 --> T035[T-035 CI tail]

@@ -45,3 +45,12 @@ The original [Phase B.2 item](../../../roadmap/phases/phase-b2.md) asked for an 
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
 | 2026-12-12 | Delegated design decision | Use intact host rejection cases, ordinary guest integration and synthetic trace negatives. Preserve the image pipeline. |
+
+| 2026-12-12 | Implementing agent | `5dc666c` wires the exact host tests and ordered serial markers. The 52 synthetic traces, all four host checks and both default-off release guards passed. |
+
+### Local evidence
+
+- The named guard ran `console_write_out_of_range_buffer_faults_without_output`, `console_write_cap_ok_but_non_user_page_emits_nothing`, `console_write_multipage_second_page_unmapped_emits_nothing` and `send_with_dropped_cap_handle_returns_stale_handle`. The kernel error enum supplies the typed fault or stale-handle outcome. The console fixtures capture submitted bytes and require an empty sink.
+- All four ordinary QEMU guests built from `10ca6cf` delivered two EL0-origin SVCs and reached task exit followed by completion. The two console-enabled guests printed one exact greeting before exit. The two default-off guests printed zero greetings. The independent interrupt traces showed only the two SVC exceptions in each guest.
+- The embedded artifacts match T-065. Debug retained 117 bytes and SHA-256 `05816ccb9be5caea862dbe3e0fc45fc2068ff06cd049f2dda3459492d0ef7d88`. Release retained 69 bytes and SHA-256 `b2fad7cb8f0f9269a712c0eceba9d12d1e54e1e157022583d56e5393add61a0c`.
+- The host checks cover rejection shapes. The ordinary guests cover the real trap, ordinary mapped read and exit. The synthetic traces exercise parser diagnostics independently.

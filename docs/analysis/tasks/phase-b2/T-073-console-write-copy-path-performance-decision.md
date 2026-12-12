@@ -49,9 +49,8 @@ Profile first; the review's own recommendation is "profile first". If the measur
 ## Design notes
 
 - **Location re-verification (2026-10-11, HEAD `400dec0`):** the `console_write` probe and chunk loop in `dispatch.rs` (lines 252-300) and the probe and pass-2 translate in `user_access.rs` (lines 140-218) match the tree. `probe_user_pages` is also the function [T-043](T-043-user-access-hardening.md) hardens (its zero-length case), so land T-043 first or rebase carefully.
-- **Open decisions:** implement vs defer, per item.
-- Status is `Draft` because the outcome depends on the measurement.
-- This is the only task whose "done" may legitimately contain no code change.
+- **Decision:** reuse the full console probe and preserve generic two-pass validation. See the measured decision below.
+- The optimization decision depends on measured cost and preservation of the copy invariants.
 
 ## Review history
 
@@ -63,3 +62,9 @@ Profile first; the review's own recommendation is "profile first". If the measur
 **Measurement hypothesis.** A whole-range probe followed by retranslation at each chunk can remove one walk per 256-byte chunk. Estimate 20–40% lower dispatch time for the full page cases and 10–30% for one byte in this controlled-sink benchmark. Standalone user-copy work should stay within baseline variation. Preserve the full probe, the chunk range check and the immediate translation and permission recheck.
 
 The measurement-only baseline at `03626ae` gave aligned-page copy and dispatcher medians of 1,210 and 7,660 ns in debug, and 946 and 3,208 ns in release. Across seven QEMU runs per profile, the controlled dispatch measurement consistently exceeded standalone copying. Evaluate a console-only path that reuses the complete probe already performed by the dispatcher. It keeps the per-chunk range check, performs a fresh per-page translation and checks all leaf permissions immediately before reading. The standalone helpers retain their original full-range probe and recheck contract.
+
+### Measured decision — 2026-12-12
+
+- **Item 1, implement.** [The paired performance review](../../reviews/performance-optimization-reviews/2026-12-12-phase-b2-user-copy.md) records a controlled dispatch median reduction of 19–39% in debug and 23–29% in release across the four workloads. The full request is probed before output, and each copied page is translated and permission-checked immediately before the read. The later-page regression asserts zero output even when the first full chunk is readable.
+- **Item 2, defer.** The largest two-page checked read measured 2,832 ns in debug and 2,335 ns in release on the controlled host. Keep both generic passes and the immediate permission checks. The next decision is required before the first production syscall that carries a real, non-console buffer. The trigger is in [the copy module](../../../../kernel/src/syscall/user_access.rs) and belongs in the [closure carry-forward](T-075-phase-b2-closure.md).
+- The first release comparison was affected by different timing-loop inlining. The final matched call boundary and the deterministic guest-clock check are recorded in the review.
