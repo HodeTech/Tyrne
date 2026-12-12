@@ -6,26 +6,31 @@ The live pointer to selected work, task states and review triggers. Dated banner
 ## Live state — 2026-12-12
 
 - **Active phase:** [B.2 — Consolidation & Hardening](phases/phase-b2.md), mandatory whole-phase gate before C/D under [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md). Phase C and D remain gated.
-- **Selected track:** B.2-3 correctness and robustness. Steps 1 through 3 passed both independent rounds under [ADR-0045](../decisions/0045-phase-b2-reviewed-delivery.md).
-- **Active task:** None. Next planned [T-057](../analysis/tasks/phase-b2/T-057-typed-addresses-phys-virt.md).
+- **Selected track:** B.2-4 structural cleanup. Step 4 also includes T-070 from B.2-5.
+- **Active task:** [T-057](../analysis/tasks/phase-b2/T-057-typed-addresses-phys-virt.md) — In Progress, grouped with T-062 and T-070.
 - **Working branch:** development, as requested by the maintainer.
 - **Last completed work:** Track B.2-2 / T-045–T-056, Done on 2026-10-16 (Europe/Istanbul) after [PR49](https://github.com/HodeTech/Tyrne/pull/49) merge at `52fa323`, verified first-main gates and explicit authorization. Track B.2-1 / T-030–T-037 remains Done after PR48.
 - **Historical completion:** [T-029](../analysis/tasks/phase-b/T-029-perf-microbench.md), Phase 1 [PR #44](https://github.com/HodeTech/Tyrne/pull/44) and Phase 2 [PR #45](https://github.com/HodeTech/Tyrne/pull/45), both merged 2026-06-01. Its recovered dated banner is in the archive.
 - **Last completed milestone:** B6 / Phase B, closed by [PR #43](https://github.com/HodeTech/Tyrne/pull/43) on 2026-06-01 at `ca932ac`; b6-closure is merged and retired. No Phase B closure review remains pending.
-- **In review:** T-038–T-044. **Phase inventory:** 46 tasks — 20 Done, 14 Ready, 7 In Review, 5 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
+- **In review:** T-038–T-044. **Phase inventory:** 46 tasks — 20 Done, 11 Ready, 7 In Review, 3 In Progress, 5 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
 
 ### Selected task states
 
 | Task | Status |
 |------|--------|
-| [T-037](../analysis/tasks/phase-b2/T-037-userland-bare-metal-cfg-gate.md) | Done |
-| [T-038](../analysis/tasks/phase-b2/T-038-console-write-x2-clobber.md) | In Review |
-| [T-039](../analysis/tasks/phase-b2/T-039-console-write-bounded-spin-and-length-cap.md) | In Review |
-| [T-040](../analysis/tasks/phase-b2/T-040-mapperflush-asid-discriminant.md) | In Review |
-| [T-041](../analysis/tasks/phase-b2/T-041-blockmappedmmu-already-mapped.md) | In Review |
-| [T-042](../analysis/tasks/phase-b2/T-042-pmm-defensive-validation.md) | In Review |
-| [T-043](../analysis/tasks/phase-b2/T-043-user-access-hardening.md) | In Review |
-| [T-044](../analysis/tasks/phase-b2/T-044-bootstrap-as-handle-invariant.md) | In Review |
+| [T-057](../analysis/tasks/phase-b2/T-057-typed-addresses-phys-virt.md) | In Progress |
+| [T-058](../analysis/tasks/phase-b2/T-058-capability-table-on-arena.md) | Ready |
+| [T-059](../analysis/tasks/phase-b2/T-059-capability-resolve-typed-primitive.md) | Ready |
+| [T-060](../analysis/tasks/phase-b2/T-060-user-access-walk-helper-dedup.md) | Ready |
+| [T-061](../analysis/tasks/phase-b2/T-061-mechanical-dedup-bundle.md) | Ready |
+| [T-062](../analysis/tasks/phase-b2/T-062-linker-and-boot-consistency-checks.md) | In Progress |
+| [T-063](../analysis/tasks/phase-b2/T-063-syscall-error-taxonomy-polish.md) | Ready |
+| [T-064](../analysis/tasks/phase-b2/T-064-tyrne-user-api-polish.md) | Ready |
+| [T-065](../analysis/tasks/phase-b2/T-065-debug-console-feature-flag.md) | Draft |
+| [T-066](../analysis/tasks/phase-b2/T-066-bsp-syscall-context-extraction.md) | Ready |
+| [T-067](../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) | Draft |
+| [T-068](../analysis/tasks/phase-b2/T-068-kernel-tests-and-nits-bundle.md) | Ready |
+
 
 ### Next work and review triggers
 

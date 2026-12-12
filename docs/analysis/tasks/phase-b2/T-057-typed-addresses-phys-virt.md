@@ -2,12 +2,12 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** Ready
+- **Status:** In Progress
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-042](T-042-pmm-defensive-validation.md), [T-043](T-043-user-access-hardening.md)
 - **Informs:** [T-060](T-060-user-access-walk-helper-dedup.md), [T-061](T-061-mechanical-dedup-bundle.md)
-- **ADRs required:** none
+- **ADRs required:** Accepted clarification riders on [ADR-0009](../../../decisions/0009-mmu-trait.md) and [ADR-0037](../../../decisions/0037-el0-entry-context.md)
 
 ---
 
@@ -70,3 +70,4 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated design decision | Use all three `VirtAddr` HAL arguments and preserve the scheduler input pointer and stack checks. Round up rejects invalid alignment and overflow. No raw direct-map alternative. |
