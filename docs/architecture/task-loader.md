@@ -81,7 +81,7 @@ Raw flat carries no section metadata, so the loader cannot give `.rodata` and `.
 
 ## Embedded image content (real hello)
 
-[`userland/hello/src/main.rs`](../../userland/hello/src/main.rs) is a freestanding Rust program whose `_start` begins at offset zero, linked at `0x0080_0000` by [`hello.ld`](../../userland/hello/hello.ld). It attempts `console_write` through the seeded debug-console capability and then calls `task_exit(0)`. The console result is intentionally ignored: in normal release, number 5 returns `BadSyscallNumber`, and the task still exits normally. Its panic handler exits with code 101.
+[`userland/hello/src/main.rs`](../../userland/hello/src/main.rs) is a freestanding Rust program whose `_start` begins at offset zero, linked at `0x0080_0000` by [`hello.ld`](../../userland/hello/hello.ld). It attempts `console_write` and calls `task_exit(0)`. It ignores the console status. With `debug-console` enabled the BSP seeds its capability. The default feature-disabled build rejects syscall 5 and the task still exits. Its panic handler exits with code 101.
 
 [ADR-0039](../decisions/0039-userland-build-pipeline.md)'s pipeline is `cargo build` for `aarch64-unknown-none` → pinned `rust-objcopy` → ignored `userland/hello/hello.bin` → BSP `include_bytes!`. [`tools/build-userland.sh`](../../tools/build-userland.sh) must run before building the BSP; [`tools/smoke.sh`](../../tools/smoke.sh) does this automatically for the matching profile when no explicit ELF is supplied. Debug and release share the `.bin` output path, so build/run those profiles sequentially.
 

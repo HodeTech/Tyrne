@@ -202,6 +202,17 @@ jobs:
         run: cargo +"$NIGHTLY_PIN" kernel-clippy
       - name: Debug-console kernel clippy
         run: cargo +"$NIGHTLY_PIN" clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features debug-console -- -D warnings
+      - name: Reject a mismatched BSP console feature graph
+        shell: bash
+        run: |
+          LOG="$RUNNER_TEMP/bsp-console-feature-mismatch.log"
+          if cargo +"$NIGHTLY_PIN" check --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console > "$LOG" 2>&1; then
+            echo "FAIL: BSP accepted a kernel-only debug-console feature"
+            exit 1
+          fi
+          cat "$LOG"
+          grep -Fq 'error[E0080]' "$LOG"
+          grep -Fq 'BSP and kernel debug-console features must match' "$LOG"
       - name: BSP panic-family negative regression probe (isolated)
         run: tools/test-ci-gates.sh --bsp
       - name: Bare-metal userland clippy

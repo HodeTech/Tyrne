@@ -135,6 +135,13 @@ const PL011_UART_BASE: usize = 0x0900_0000;
 #[cfg(all(target_arch = "aarch64", target_os = "none"))]
 const _: () = assert!(KERNEL_HIGH_HALF_OFFSET as u64 == memory_layout::KERNEL_LINK_OFFSET);
 
+// Cargo can enable dependency features directly. Keep decoding and boot's
+// capability grant in agreement with the declared BSP build intent.
+const _: () = assert!(
+    tyrne_kernel::syscall::SyscallNumber::decode(5).is_some() == cfg!(feature = "debug-console"),
+    "BSP and kernel debug-console features must match; use the BSP debug-console feature"
+);
+
 // ─── StaticCell ───────────────────────────────────────────────────────────────
 //
 // Task entry functions are `fn() -> !` — they cannot capture environment.
@@ -443,10 +450,9 @@ static EP_CAP_B: StaticCell<CapHandle> = StaticCell::new();
 /// [ADR-0014]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0014-capability-representation.md
 static FAILCLOSED_TABLE: StaticCell<tyrne_kernel::syscall::FailClosedTable> = StaticCell::new();
 
-/// The first EL0 userspace task's **own** capability table (T-028). Seeded with
-/// a single `DebugConsole` capability at the root slot (index 0, generation 0 —
-/// the handle `tyrne_user::HELLO_CONSOLE_CAP = 0` the `hello` program names),
-/// bound to the task via `add_user_task` so `syscall_entry` resolves the task's
+/// The first EL0 userspace task's own capability table (T-028). An enabled
+/// `debug-console` feature seeds the hello capability at slot 0, generation 0.
+/// `add_user_task` binds this table so `syscall_entry` resolves the task's
 /// `console_write` against **its own** caps (gate #3 / T-026). BSP-owned; the
 /// scheduler only records the `*mut` per [ADR-0021]. Distinct from the
 /// kernel-side `BOOTSTRAP_AS_TABLE` (which holds the AS + Task management caps).

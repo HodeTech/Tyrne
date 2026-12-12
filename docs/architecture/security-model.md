@@ -142,7 +142,7 @@ Reset, firmware handoff and the BSP are trusted before the kernel's protections 
 ## Invariants
 
 - Object-naming EL0 IPC/debug-console operations check the bound caller's local kind/right before their described effects; own-task controls use complete trusted binding.
-- Console copies validate the entire range and USER translations before output; release rejects syscall 5 during decode.
+- Console copies validate the entire range and USER translations before output; feature-disabled builds reject syscall 5 during decode.
 - Table copy/derive do not widen rights; generic derive still trusts new_object correlation.
 - Transfer moves one leaf value and full receiver tables preserve pending authority.
 - User/kernel translation permissions and initial entry scrub implement specific boundaries; fault supervision, complete teardown, DMA/SMP and full trap-state isolation are not implied.

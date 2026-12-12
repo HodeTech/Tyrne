@@ -49,7 +49,7 @@ The current BSP uses QEMU `virt` with GICv2, PL011 and the aarch64 generic timer
 
 The running userspace program is a trusted, BSP-embedded `hello` image, built from [`userland/hello/`](../../userland/hello/) under [ADR-0039](../decisions/0039-userland-build-pipeline.md). It has its own image/stack mappings, a kernel-owned capability table and a per-task EL1 kernel stack. The `Task` object holds identity and an address-space handle; execution context is held separately by the scheduler. No multi-threaded process model is exposed.
 
-The BSP seeds a debug-console capability for this task. `hello` attempts `console_write` and then exits; the greeting appears only in debug builds. It is not an init service and does not spawn drivers. Init, service graphs, supervisors, general shared-memory grants and an untrusted image-loading interface are planned. No `MemoryRegionCap`-based mapping interface is exposed to EL0 today.
+`hello` attempts `console_write` and then exits. The enabled `debug-console` feature grants the dedicated capability and allows the greeting. It is not an init service and does not spawn drivers. Init, service graphs, supervisors, general shared-memory grants and an untrusted image-loading interface are planned. No `MemoryRegionCap`-based mapping interface is exposed to EL0 today.
 
 ### Boot flow
 
@@ -67,7 +67,7 @@ sequenceDiagram
     BSP->>BSP: install vectors, enable bootstrap identity MMU
     BSP->>BSP: activate TTBR1, move PC/SP/VBAR high, disable TTBR0
     BSP->>BSP: initialize PMM, wrap bootstrap AS, load hello
-    BSP->>BSP: configure GIC/timer, mint Task, seed caller table
+    BSP->>BSP: configure GIC/timer, mint Task, publish caller table
     BSP->>S: register EL1 B/A, EL0 hello and idle fallback; start
     S->>U: activate task TTBR0, restore prepared context, ERET
     U->>BSP: attempt console_write, then task_exit (SVCs)
@@ -126,7 +126,7 @@ The v1 register ABI uses `x8` for the number, `x0`–`x5` for arguments, and `x0
 | 4 | `task_exit` | Terminates the current caller without returning; no capability argument. Fails closed without a current task. |
 | 5 | `console_write` | Recognized only with the `debug-console` feature; requires `DebugConsole` / `CONSOLE_WRITE`, then validates the user range and USER mappings before output. |
 
-Number 5 is rejected as `BadSyscallNumber` in normal release builds before capability lookup or output. The other internal task, address-space, capability and IRQ APIs are not additional syscalls. BSP binding obtains the registered table/window from the current scheduler slot and generation-resolves its AddressSpace handle. Missing table/window or failed AS resolution selects an empty table/window and disables current-task control effects. This path relies on trusted scheduler registration and lifetimes; it does not separately validate the current Task generation or table-pointer identity.
+Number 5 is rejected as `BadSyscallNumber` in builds without the feature before capability lookup or output. The other internal task, address-space, capability and IRQ APIs are not additional syscalls. BSP binding obtains the registered table/window from the current scheduler slot and generation-resolves its AddressSpace handle. Missing table/window or failed AS resolution selects an empty table/window and disables current-task control effects. This path relies on trusted scheduler registration and lifetimes; it does not separately validate the current Task generation or table-pointer identity.
 
 The syscall input checks do not contain arbitrary EL0 execution faults: a non-SVC synchronous fault currently panics the whole kernel. `task_exit` removes the task from scheduling but does not reclaim all Task/AS/capability resources. These limits matter before untrusted userspace or repeated task creation is introduced; see [SECURITY.md](../../SECURITY.md).
 
@@ -137,7 +137,7 @@ These claims describe the current bounded paths, not a general assurance certifi
 - Endpoint operations validate object identity, capability kind and the required `SEND` / `RECV` right before message state changes.
 - Capability tables remain kernel-owned; `Capability` cannot be duplicated through Rust `Copy` / `Clone`.
 - The real `hello` image executes at EL0 with its own low mappings, while exception handling remains in the privileged high half.
-- Debug-console output requires both recognition of syscall 5 and its capability/buffer checks; normal release rejects that number.
+- Debug-console output requires both recognition of syscall 5 and its capability/buffer checks; feature-disabled builds reject that number.
 - User-buffer copying uses checked USER mappings rather than directly dereferencing an unchecked userspace pointer.
 - Scheduling is single-core and cooperative; IRQ delivery alone does not preempt the current task.
 - No proprietary binary firmware or driver is linked into the kernel.
