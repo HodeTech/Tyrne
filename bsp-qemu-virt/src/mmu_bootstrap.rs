@@ -37,6 +37,8 @@ use tyrne_hal::mmu::vmsav8::{
 };
 use tyrne_hal::{MappingFlags, KERNEL_HIGH_HALF_OFFSET};
 
+use crate::memory_layout::{PMM_EXTENT_END, PMM_EXTENT_START};
+
 // Linker symbols for the four bootstrap page-table frames. The Rust
 // type `[u64; 512]` mirrors the actual storage shape (one 4 KiB frame
 // = 512 × 8 B descriptors) so casting `addr_of!(...)` to `*mut u64`
@@ -62,7 +64,26 @@ extern "C" {
 const ENTRIES_PER_TABLE: usize = 512;
 
 /// L2 block-descriptor stride in bytes (2 MiB).
-const BLOCK_2MIB: u64 = 2 * 1024 * 1024;
+const BLOCK_2MIB: usize = 2 * 1024 * 1024;
+
+// The low identity layout gives RAM one complete L2 table at L1[1].
+const RAM_L1_INDEX: usize = 1;
+const L2_TABLE_SPAN: usize = ENTRIES_PER_TABLE * BLOCK_2MIB;
+const RAM_BLOCKS: usize = PMM_EXTENT_END.saturating_sub(PMM_EXTENT_START) / BLOCK_2MIB;
+const _: () = {
+    assert!(
+        PMM_EXTENT_START == RAM_L1_INDEX * L2_TABLE_SPAN,
+        "the RAM extent must start at the base of L1[1]"
+    );
+    assert!(
+        PMM_EXTENT_END > PMM_EXTENT_START && PMM_EXTENT_END <= (RAM_L1_INDEX + 1) * L2_TABLE_SPAN,
+        "the RAM extent must be nonempty and fit in its L2 table"
+    );
+    assert!(
+        PMM_EXTENT_END.is_multiple_of(BLOCK_2MIB),
+        "the RAM extent must end on a 2 MiB block boundary"
+    );
+};
 
 /// Activate the MMU.
 ///
@@ -84,11 +105,9 @@ const BLOCK_2MIB: u64 = 2 * 1024 * 1024;
 ///   `_start` BSS-zero loop (the linker script places `.boot_pt`
 ///   inside the `[__bss_start, __bss_end)` range — see
 ///   [`linker.ld`][linker]).
-/// - The kernel image must already live at PA `0x4008_0000` and be
-///   identity-covered by the `L2_high` block range `[0x4000_0000,
-///   0x4800_0000)` this routine populates — without that, the next
-///   instruction-fetch after `SCTLR.M = 1` faults (per ADR-0027
-///   §Simulation §Step 3).
+/// - The kernel image must already live in the configured RAM extent.
+///   The linker checks this bound, and this routine maps that same extent
+///   before enabling instruction fetch through the translation regime.
 ///
 /// [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
 /// [linker]: https://github.com/HodeTech/Tyrne/blob/main/bsp-qemu-virt/linker.ld
@@ -132,9 +151,8 @@ pub unsafe fn mmu_bootstrap() {
         // L1[0] → L2_low (covers 0x0000_0000 .. 0x4000_0000;
         //                 we'll only populate the device-MMIO portion)
         core::ptr::write_volatile(l1.add(0), table_descriptor(l2_low as u64));
-        // L1[1] → L2_high (covers 0x4000_0000 .. 0x8000_0000;
-        //                  we'll populate 0x4000_0000..0x4800_0000)
-        core::ptr::write_volatile(l1.add(1), table_descriptor(l2_high as u64));
+        // L1[1] → the L2 table whose first entry maps the start of RAM.
+        core::ptr::write_volatile(l1.add(RAM_L1_INDEX), table_descriptor(l2_high as u64));
 
         // L2_low[64..73] = 9 × 2 MiB device blocks for
         //   GIC distributor + GIC CPU interface + PL011 UART
@@ -152,26 +170,20 @@ pub unsafe fn mmu_bootstrap() {
         while idx < (0x0920_0000_u64 >> 21) as usize {
             let entry = block_descriptor(va, device_bits);
             core::ptr::write_volatile(l2_low.add(idx), entry);
-            va += BLOCK_2MIB;
+            va += BLOCK_2MIB as u64;
             idx += 1;
         }
 
-        // L2_high[0..64] = 64 × 2 MiB normal-cached blocks covering
-        //   0x4000_0000..0x4800_0000 (kernel image + RAM).
-        //
-        // The VA bits 38..30 = 1 (because L1[1] covers
-        // 0x4000_0000..0x8000_0000); the L2 index is therefore
-        // (va >> 21) & 0x1FF, which for VA = 0x4000_0000 is 0 and
-        // grows to 63 at VA = 0x47E0_0000.
+        // Fill the shared RAM table from its first slot. The compile-time
+        // extent checks bound RAM_BLOCKS by the number of entries in the table.
         let ram_flags = MappingFlags::WRITE | MappingFlags::EXECUTE | MappingFlags::GLOBAL;
         let ram_bits = flags_to_descriptor_bits(ram_flags);
         let mut idx: usize = 0;
-        let mut pa: u64 = 0x4000_0000;
-        while idx < ENTRIES_PER_TABLE / 8 {
-            // ENTRIES_PER_TABLE / 8 == 64 — the 128 MiB RAM range.
+        let mut pa = PMM_EXTENT_START as u64;
+        while idx < RAM_BLOCKS {
             let entry = block_descriptor(pa, ram_bits);
             core::ptr::write_volatile(l2_high.add(idx), entry);
-            pa += BLOCK_2MIB;
+            pa += BLOCK_2MIB as u64;
             idx += 1;
         }
     }
@@ -324,7 +336,7 @@ pub unsafe fn high_half_activate() {
     // KERNEL_HIGH_HALF_OFFSET choice is the single source of truth).
     let off = KERNEL_HIGH_HALF_OFFSET as u64;
     let va_dev = off + 0x0800_0000; // GIC + UART device window base
-    let va_ram = off + 0x4000_0000; // RAM (kernel image) window base
+    let va_ram = off + PMM_EXTENT_START as u64; // RAM (kernel image) window base
     let l0_idx = ((va_ram >> 39) & 0x1FF) as usize; // 511
     let l1_idx_dev = ((va_dev >> 30) & 0x1FF) as usize; // 508
     let l1_idx_ram = ((va_ram >> 30) & 0x1FF) as usize; // 509

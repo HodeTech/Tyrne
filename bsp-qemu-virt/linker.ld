@@ -116,11 +116,18 @@ SECTIONS {
     _start_phys = _start - KERNEL_HH_OFFSET;
     ASSERT(_start_phys == KERNEL_IMAGE_PHYS_BASE,
         "kernel: physical entry must match the configured image base")
+    ASSERT(LOADADDR(.text) + (_start - ADDR(.text)) == KERNEL_IMAGE_PHYS_BASE,
+        "kernel: physical load address of entry must match the configured image base")
+    ASSERT(SIZEOF(.rodata) == 0 || LOADADDR(.rodata) == ADDR(.rodata) - KERNEL_HH_OFFSET,
+        "kernel: .rodata load address must match the high-half offset")
+    ASSERT(SIZEOF(.data) == 0 || LOADADDR(.data) == ADDR(.data) - KERNEL_HH_OFFSET,
+        "kernel: .data load address must match the high-half offset")
+    ASSERT(LOADADDR(.bss) == ADDR(.bss) - KERNEL_HH_OFFSET,
+        "kernel: .bss load address must match the high-half offset")
     ASSERT(KERNEL_IMAGE_PHYS_BASE >= PMM_EXTENT_START,
         "kernel: image starts below the PMM RAM window")
     ASSERT(ALIGN(__stack_top - KERNEL_HH_OFFSET, 4096) <= PMM_EXTENT_END,
         "kernel: image and page-rounded boot stack exceed the PMM RAM window")
-
 
     /DISCARD/ : {
         *(.comment)
