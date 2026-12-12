@@ -116,7 +116,7 @@ QEMU_SMP=1 tools/run-qemu.sh --smp 1
 tools/smoke.sh --smp 1 --timeout 5
 ```
 
-For a four-core verification run use `tools/smoke.sh --smp 4 --timeout 10`. The SMP helper selects TCG, GICv2, secure off and virtualization off, enables exception tracing, and checks a stopped QMP snapshot against the linked ELF. It needs Python 3 and the pinned LLVM tools. The primary prints one ready record per CPU, then runs the ordinary workload. A parked peer remains powered on. The range and measurement images require one CPU.
+For a four-core verification run use `tools/smoke.sh --smp 4 --timeout 10`. The SMP helper selects TCG, GICv2, secure off and virtualization off, enables exception tracing, and checks a stopped QMP snapshot against the linked ELF. It needs Python 3 and the pinned LLVM tools. Use `--int` to include unimplemented operations. The observer gives a silent guest the specified execution budget, then allows up to two seconds for stopped register diagnostics. A timeout always fails. The primary prints one ready record per CPU, then runs the ordinary workload. A parked peer remains powered on. The range and measurement images require one CPU.
 
 A startup failure before admission may print `tyrne: unsupported CPU topology` or `tyrne: secondary startup failed`. No scheduler marker should follow. A trap can park without UART output. Inspect the retained smoke log and the reported PC, stack and EL against the matching ELF. See [boot](../architecture/boot.md#secondary-startup).
 

@@ -108,6 +108,7 @@ if [[ "$SMP" != 1 ]]; then
     OBSERVER="$(cd "$(dirname "$0")" && pwd)/check-smp.py"
     CHECK=(python3 "$OBSERVER" --smp "$SMP" --timeout "$TO")
     if [[ "$DEBUG_CONSOLE" == on ]]; then CHECK+=(--debug-console); fi
+    if [[ ${#INT_FLAGS[@]} -ne 0 ]]; then CHECK+=(--unimp); fi
     "${CHECK[@]}" "$KERNEL" 2>&1 | tee "$LOG"
     exit $?
 fi

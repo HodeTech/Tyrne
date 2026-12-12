@@ -309,21 +309,21 @@ jobs:
         run: |
           python3 tools/test-smp.py
           elf=target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt
-          for n in 1 2 4; do
-            python3 tools/check-smp.py --debug-console --smp "$n" "$elf" | tee "$SMOKE_EVIDENCE/debug/smp-$n.log"
+          for n in 1 2 3 4; do
+            python3 tools/check-smp.py --debug-console --smp "$n" "$elf" 2>&1 | tee "$SMOKE_EVIDENCE/debug/smp-$n.log"
           done
-          python3 tools/check-smp.py --smp 2 --el2 --unsupported "$elf"
-          python3 tools/check-smp.py --smp 5 --unsupported "$elf"
+          python3 tools/check-smp.py --smp 2 --el2 --unsupported "$elf" 2>&1 | tee "$SMOKE_EVIDENCE/debug/smp-reject-el2.log"
+          python3 tools/check-smp.py --smp 5 --unsupported "$elf" 2>&1 | tee "$SMOKE_EVIDENCE/debug/smp-reject-count.log"
           cargo +"$NIGHTLY_PIN" kernel-build --features smp-bad-token --target-dir target/token-control
-          python3 tools/check-smp.py --smp 2 --bad-token target/token-control/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt
+          python3 tools/check-smp.py --smp 2 --bad-token target/token-control/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/debug/smp-reject-bad-token.log"
       - name: Build matching release userland and kernel
         run: |
           tools/build-userland.sh --release
           cargo +"$NIGHTLY_PIN" kernel-build-release
       - name: Check release peer entry and masks
         run: |
-          for n in 1 2 4; do
-            python3 tools/check-smp.py --smp "$n" target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt | tee "$SMOKE_EVIDENCE/release/smp-$n.log"
+          for n in 1 2 3 4; do
+            python3 tools/check-smp.py --smp "$n" target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/release/smp-$n.log"
           done
       - name: Verify linked SVC FP/SIMD preservation (debug and release)
         run: |

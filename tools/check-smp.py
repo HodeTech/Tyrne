@@ -15,6 +15,7 @@ import time
 OFFSET = 0xFFFFFFFF00000000
 HVC = "Taking exception 11 [Hypervisor Call] on CPU 0"
 SVC = "Taking exception 2 [SVC] on CPU 0"
+POWERED = "tyrne: rejected CPU 1 powered on"
 FAILED = "tyrne: secondary startup failed"
 UNSUPPORTED = "tyrne: unsupported CPU topology"
 DISPATCH = "tyrne: starting cooperative scheduler"
@@ -30,7 +31,8 @@ def require(ok, why):
 
 
 def linked(elf):
-    lib = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], text=True).strip())
+    root = Path(__file__).resolve().parents[1]
+    lib = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], cwd=root, text=True).strip())
     llvm = lib.parent / "bin"
     listing = subprocess.check_output([llvm / "llvm-nm", "-n", elf], text=True)
     symbols = {name: int(addr, 16) for addr, name in
@@ -58,7 +60,7 @@ def linked(elf):
                "msr ttbr1_el1", "isb", "dsb", "tlbi vmalle1", "dsb", "isb", "msr sctlr_el1", "isb", "br x1"]),
         (upper, ["msr vbar_el1", "isb", "msr tcr_el1", "msr ttbr0_el1, xzr", "isb", "tlbi vmalle1",
                  "dsb", "isb", "ldar w5", "cmp w19, w5", "b.hs", "ldaxr w9", "stlxr w10",
-                 "cbz w10", "mov sp, x1", "bl "]),
+                 "cbz w10", "subs w8, w8, #0x1", "b.ne", "clrex", "stlr w7, [x4]", "mov sp, x1", "bl "]),
     ]:
         remaining = iter(seq)
         for prefix in prefixes:
@@ -96,18 +98,21 @@ def traces(log, trace, count, console, symbols, cpus, failure=None):
     events = [line for line in trace.splitlines() if line.startswith("Taking exception")]
     calls = 0 if count == 1 else 3 * count + 1
     if failure:
-        require(lines.count(failure) == 1 and not records and DISPATCH not in log
+        require([line for line in lines if line in (FAILED, UNSUPPORTED)] == [failure]
+                and not records and DISPATCH not in log
                 and EXIT not in log and COMPLETE not in log and HELLO not in log, "failure admitted work")
-        calls = 0 if failure == UNSUPPORTED else 3 + count + 1
+        require(lines.count(POWERED) == int(failure == FAILED), "wrong power observation")
+        calls = 0 if failure == UNSUPPORTED else 3 + count + 2
         require(events == [HVC] * calls, "unexpected failure exception sequence")
         check_park(cpus[0], symbols["tyrne_reject_wait"])
         if failure == FAILED:
+            require(count == 2 and lines.index(POWERED) < lines.index(FAILED), "missing failed-peer witness")
             check_park(cpus[1], symbols["tyrne_reject_wait"] - OFFSET)
     else:
         require(events == [HVC] * calls + [SVC, SVC], "wrong firmware or EL0 exception sequence")
         require(trace.count(SVC + "\n...from EL0 to EL1") == 2, "wrong SVC origin")
         require(len(records) == count, "missing or duplicate CPU report")
-        require(FAILED not in log and UNSUPPORTED not in log, "failure mixed with success")
+        require(FAILED not in log and UNSUPPORTED not in log and POWERED not in log, "failure mixed with success")
         require(log.count(HELLO) == int(console), "unexpected greeting count")
         markers = records + [DISPATCH] + ([HELLO] if console else []) + [EXIT, COMPLETE]
         previous = -1
@@ -157,7 +162,7 @@ def run(args):
         machine = "virt,gic-version=2,virtualization=" + ("on" if args.el2 else "off") + ",secure=off"
         command = ["qemu-system-aarch64", "-accel", "tcg", "-M", machine, "-cpu", "cortex-a72",
                    "-m", "128M", "-smp", str(args.smp), "-display", "none", "-monitor", "none",
-                   "-serial", f"file:{uart}", "-d", "int", "-D", str(trace), "-qmp", "stdio", "-S",
+                   "-serial", f"file:{uart}", "-d", "int,unimp" if args.unimp else "int", "-D", str(trace), "-qmp", "stdio", "-S",
                    "-kernel", str(args.elf)]
         digest = hashlib.sha256(Path(args.elf).read_bytes()).hexdigest()
         q = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -180,8 +185,17 @@ def run(args):
             require(len(request("query-cpus-fast")) == args.smp, "wrong vCPU count")
             symbols = linked(args.elf)
             request("cont")
+            # A silent trap is still a failed boot. Reserve a separate,
+            # bounded interval to collect the stopped registers for triage.
+            deadline = time.monotonic() + args.timeout
+            signal.alarm(args.timeout + 2)
             while True:
                 require(q.poll() is None, "early emulator exit")
+                if time.monotonic() >= deadline:
+                    request("stop")
+                    print("deadline registers", request("human-monitor-command",
+                                                       **{"command-line": "info registers -a"}))
+                    expired()
                 text = uart.read_text(errors="replace")
                 if any(marker in text for marker in (FAILED, UNSUPPORTED, "boot-to-end elapsed", "panic")):
                     break
@@ -213,13 +227,16 @@ def main():
     parser.add_argument("--smp", required=True, type=int, choices=range(1, 9))
     parser.add_argument("--timeout", type=int, default=10)
     parser.add_argument("--debug-console", action="store_true")
+    parser.add_argument("--unimp", action="store_true", help="also trace unimplemented operations")
     parser.add_argument("--el2", action="store_true")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--bad-token", dest="failure", action="store_const", const=FAILED)
     modes.add_argument("--unsupported", dest="failure", action="store_const", const=UNSUPPORTED)
     args = parser.parse_args()
-    if not 0 < args.timeout <= 2147483647 or args.failure == FAILED and args.smp < 2:
-        parser.error("positive timeout and a peer for the bad-token control are required")
+    if not 0 < args.timeout <= 2147483645:
+        parser.error("timeout must be in 1..2147483645")
+    if args.failure == FAILED and (args.smp != 2 or args.el2):
+        parser.error("bad-token control requires exactly two CPUs at EL1 reset")
     try:
         run(args)
     except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as error:

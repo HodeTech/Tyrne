@@ -1227,8 +1227,8 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
         // discarded it; B6 runs it.)
 
         // Program the controller now. IRQ admission follows object setup.
-        // SAFETY: GIC was published before PMM initialization. `init` performs the boot-time
-        // MMIO programming sequence per its doc; DAIF still masked, so no
+        // SAFETY: GIC was published before PMM initialization. CPU 0 alone
+        // initializes the distributor, then its local bank. DAIF is masked so no
         // IRQ can fire mid-init. Audit: UNSAFE-2026-0019.
         let target = unsafe {
             let gic_ref = GIC.get(&here);

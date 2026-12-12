@@ -97,6 +97,8 @@ for invalid in 0 abc -1 1.5 '' --int; do
     check_run 2 tools/smoke.sh --timeout "$invalid" "$ELF"
     grep -q -- '--timeout' "$PROBE_DIR/output"
 done
+check_smp 2 tools/smoke.sh --smp 2 --int "$ELF"
+grep -Fxq int,unimp "$QEMU_TEST_ARGS"
 check_smp 1 tools/smoke.sh --timeout 1 --int "$ELF"
 check_smp 1 env QEMU_TEST_GREETING=1 tools/smoke.sh --release --debug-console "$ELF"
 check_smp 1 tools/run-qemu.sh --release --int-log "$ELF"

@@ -1,6 +1,6 @@
 # Security model
 
-Tyrne aims to isolate mutually distrustful tasks through small privileged mechanisms, capability authority and explicit memory boundaries. The current pre-alpha implements a bounded single-core system with a trusted embedded EL0 image, capability-gated IPC/debug console and separate user translation. This chapter distinguishes those mechanisms from the hostile-workload, fault-supervision, resource-lifecycle and hardware protections that remain future work.
+Tyrne aims to isolate mutually distrustful tasks through small privileged mechanisms, capability authority and explicit memory boundaries. The current pre-alpha implements single-core task dispatch with a trusted embedded EL0 image, capability-gated IPC/debug console and separate user translation. On [QEMU virt](../decisions/0050-qemu-secondary-start.md), C1 trusts the emulated PSCI conduit and up to three additional privileged CPUs. They establish private stacks and local interfaces, publish records, and park masked. They have no runnable task or user address space. This chapter distinguishes those mechanisms from the hostile-workload, fault-supervision, resource-lifecycle and hardware protections that remain future work.
 
 > **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 

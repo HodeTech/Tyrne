@@ -92,12 +92,8 @@ tyrne_secondary_high:
 .Labort:
     clrex
     add x4, x4, #4
-    mov w7, #{aborted}
-.Labort_phase:
-    ldaxr w9, [x4]
-    cbnz w9, tyrne_rejected
-    stlxr w10, w7, [x4]
-    cbnz w10, .Labort_phase
+    mov w7, #1
+    stlr w7, [x4]
     b tyrne_rejected
 .Lclaimed:
     adrp x1, __secondary_stacks

@@ -21,6 +21,7 @@ enum Fault {
     Expired,
     ExpiredAfterRead,
     Duplicate,
+    LateDuplicate,
     DuplicateTarget,
     WrongTarget,
     BadRecord,
@@ -79,7 +80,7 @@ impl Platform for Model {
                 return 0;
             }
             Fault::Expired => self.ticks.set(self.ticks.get().wrapping_add(10)),
-            Fault::Duplicate => self.boot.phase.store(ABORTED, Ordering::Release),
+            Fault::Duplicate => self.boot.rejected.store(1, Ordering::Release),
             _ => {}
         }
         // Firmware may return *after* the guest has already published.
@@ -103,6 +104,7 @@ impl Platform for Model {
         if id != 0 {
             assert_eq!(self.boot.slots[id as usize].load(Ordering::Acquire), READY);
             match self.fault {
+                Fault::LateDuplicate => self.boot.rejected.store(1, Ordering::Release),
                 Fault::ExpiredAfterRead => self.ticks.set(self.ticks.get().wrapping_add(10)),
                 Fault::BadRecord => return None,
                 Fault::DuplicateTarget => return Some(1),
@@ -243,5 +245,24 @@ fn reject_wrong_stack_affinity_or_live_registers() {
         let mut invalid = report;
         invalid[slot] = value;
         assert_eq!(layout.target(1, invalid), None);
+    }
+}
+
+#[test]
+fn last_acquire_decides_admission_even_after_a_valid_ready() {
+    for n in [2, 4] {
+        let failed = Model::new(Fault::LateDuplicate);
+        assert!(!failed.run(n));
+        assert_eq!(failed.calls.get(), 1);
+        assert_eq!(failed.boot.slots[1].load(Ordering::Acquire), READY);
+        assert_eq!(failed.boot.phase.load(Ordering::Acquire), ABORTED);
+        assert!(!failed.run(n));
+
+        let completed = Model::new(Fault::None);
+        assert!(completed.run(n));
+        completed.boot.rejected.store(1, Ordering::Release);
+        assert!(!completed.run(n));
+        assert_eq!(completed.boot.phase.load(Ordering::Acquire), 1);
+        assert_eq!(completed.boot.slots[1].load(Ordering::Acquire), READY);
     }
 }

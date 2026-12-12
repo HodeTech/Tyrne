@@ -24,7 +24,7 @@ global_asm!(include_str!("secondary.s"),
     tcr_high = const TCR_EL1_VALUE_HIGH_HALF >> 32,
     epd0 = const TCR_EL1_EPD0_BIT, requested = const protocol::REQUESTED,
     entering = const protocol::ENTERING, ready = const protocol::READY,
-    aborted = const protocol::ABORTED, invalid_token = const cfg!(feature="smp-bad-token") as usize,
+    invalid_token = const cfg!(feature="smp-bad-token") as usize,
 );
 
 #[unsafe(no_mangle)]
@@ -239,6 +239,15 @@ pub(crate) fn launch(count: u32, hz: u64, target: u32, console: &crate::Pl011Uar
         old=out(reg) saved, park=in(reg) core::ptr::addr_of!(tyrne_park_vectors), options(nostack));
     }
     if !TYRNE_BOOT.admit(&Board, count, hz, 50_000_000) {
+        // The invalid-token control requires a powered-on witness separate
+        // from the stopped PC. Never issue this query before a real request.
+        #[cfg(feature = "smp-bad-token")]
+        if count == 2
+            && TYRNE_BOOT.slots[1].load(Ordering::Acquire) == protocol::REQUESTED
+            && Board.probe(protocol::AFFINITY_INFO, 1) == 0
+        {
+            tyrne_hal::Console::write_bytes(console, b"tyrne: rejected CPU 1 powered on\n");
+        }
         return false;
     }
     // SAFETY: Restore the stable high primary vector saved above, after

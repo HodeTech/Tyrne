@@ -57,6 +57,20 @@ class WitnessTests(unittest.TestCase):
                 self.check()
             self.cpus[1] = original
 
+    def test_rejection_classes_and_power(self):
+        pc = self.sym["tyrne_reject_wait"]
+        cpus = {0: {"PC": pc, "PSTATE": 0x3c5}, 1: {"PC": pc - observer.OFFSET, "PSTATE": 0x3c5}}
+        wrong = observer.UNSUPPORTED
+        failed = observer.POWERED + "\n" + observer.FAILED
+        firmware = self.trace.split(observer.SVC)[0]
+        for log, events, mode in [(wrong, "", observer.UNSUPPORTED), (failed, firmware, observer.FAILED)]:
+            observer.traces(log, events, 2, False, self.sym, cpus, mode)
+            for mixed in [log + "\n" + observer.FAILED, log + "\n" + wrong, log + "\n" + observer.POWERED]:
+                with self.assertRaises(ValueError):
+                    observer.traces(mixed, events, 2, False, self.sym, cpus, mode)
+        with self.assertRaises(ValueError):
+            observer.traces(observer.FAILED, firmware, 2, False, self.sym, cpus, observer.FAILED)
+
     def test_incomplete_cpu_set(self):
         with self.assertRaises(ValueError):
             observer.stopped_cpus("CPU#0\n PC=40080000\nPSTATE=3c5\n", 2)

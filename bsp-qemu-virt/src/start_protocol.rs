@@ -19,14 +19,20 @@ pub(crate) const AFFINITY_INFO: u64 = 0xc400_0004;
 #[repr(C)]
 pub(crate) struct Rendezvous {
     pub(crate) count: AtomicU32,
-    pub(crate) phase: AtomicU32,
+    pub(crate) rejected: AtomicU32,
     pub(crate) slots: [AtomicU32; MAX],
+    pub(crate) phase: AtomicU32,
 }
 
 const _: () = {
+    assert!(MAX == 4);
     assert!(core::mem::size_of::<AtomicU32>() == 4);
     assert!(core::mem::align_of::<AtomicU32>() == 4);
-    assert!(core::mem::offset_of!(Rendezvous, phase) == 4);
+    assert!(core::mem::size_of::<Rendezvous>() == 28);
+    assert!(core::mem::align_of::<Rendezvous>() == 4);
+    assert!(core::mem::offset_of!(Rendezvous, count) == 0);
+    assert!(core::mem::offset_of!(Rendezvous, rejected) == 4);
+    assert!(core::mem::offset_of!(Rendezvous, phase) == 24);
     assert!(core::mem::offset_of!(Rendezvous, slots) == 8);
     assert!(ENTERING == 2 && REQUESTED == 1 && STARTING == 0);
 };
@@ -50,25 +56,29 @@ impl Rendezvous {
         Self {
             count: AtomicU32::new(0),
             phase: AtomicU32::new(STARTING),
+            rejected: AtomicU32::new(0),
             slots: [const { AtomicU32::new(0) }; MAX],
         }
     }
 
     /// Only the primary may call this, once, after global initialization.
-    /// Every error competes with admission on the same terminal phase.
+    /// CPU 0 alone writes count, requests and terminal phase. Lost peer
+    /// claims can only set rejected. No unbounded exclusive retry here.
     pub(crate) fn admit(&self, hw: &impl Platform, count: u32, hz: u64, polls: u32) -> bool {
-        let valid = self.phase.load(Ordering::Acquire) == STARTING
-            && (1..=4).contains(&count)
-            && self
-                .count
-                .compare_exchange(0, count, Ordering::Release, Ordering::Relaxed)
-                .is_ok()
-            && self.prepare(hw, count, hz, polls);
-        let end = if valid { COMPLETE } else { ABORTED };
+        if self.phase.load(Ordering::Acquire) != STARTING {
+            return false;
+        }
+        let valid = (1..=4).contains(&count)
+            && self.count.load(Ordering::Relaxed) == 0
+            && {
+                self.count.store(count, Ordering::Release);
+                self.prepare(hw, count, hz, polls)
+            }
+            // Admission linearizes here. A later rejection cannot revoke it.
+            && self.rejected.load(Ordering::Acquire) == 0;
         self.phase
-            .compare_exchange(STARTING, end, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-            && valid
+            .store(if valid { COMPLETE } else { ABORTED }, Ordering::Release);
+        valid
     }
 
     fn prepare(&self, hw: &impl Platform, count: u32, hz: u64, polls: u32) -> bool {
@@ -92,13 +102,12 @@ impl Rendezvous {
         }
         for id in 1..count {
             let slot = &self.slots[id as usize];
-            if self.phase.load(Ordering::Acquire) != STARTING
-                || slot
-                    .compare_exchange(0, REQUESTED, Ordering::Release, Ordering::Relaxed)
-                    .is_err()
-            {
+            if self.rejected.load(Ordering::Acquire) != 0 || slot.load(Ordering::Acquire) != 0 {
                 return false;
             }
+            // No peer can claim Empty. A concurrent rejection can overlap
+            // this authorized request, but still wins before admission.
+            slot.store(REQUESTED, Ordering::Release);
             let start = hw.now();
             if hw.start(id) != 0 {
                 return false;
@@ -106,8 +115,7 @@ impl Rendezvous {
             let mut seen = false;
             for _ in 0..polls {
                 let state = slot.load(Ordering::Acquire);
-                if self.phase.load(Ordering::Acquire) != STARTING
-                    || hw.now().wrapping_sub(start) >= hz
+                if self.rejected.load(Ordering::Acquire) != 0 || hw.now().wrapping_sub(start) >= hz
                 {
                     return false;
                 }
