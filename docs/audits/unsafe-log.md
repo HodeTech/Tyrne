@@ -150,6 +150,10 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
   **Amendment (2026-12-12, commit `77b5799`): initialize the syscall fallback in shared boot (T-066).** The `FAILCLOSED_TABLE` write now takes place during shared high-half initialization before normal or benchmark dispatch. The wrapper contains one freshly initialized empty capability table. Exclusive boot ownership and write-once publication govern the access. Constructing an empty table per fallback would put a full table on the SVC stack. Shared static storage permits a short borrow and one initialization. UNSAFE-2026-0010 is the canonical static-cell coordinate for this write.
 
+**Amendment (2026-12-12, commit `03626ae`): Read the published measurement address space.** The paired perf-bench and debug-console build reads MMU and AS_ARENA inside existing startup exclusivity in `perf_bench::run`. Boot populated both cells before this branch, and the generation-checked handle belongs to the freshly loaded measurement task. No task is running and no borrow crosses a context switch. The probe and sink operate locally before task dispatch.
+
+- **Reviewed by:** implementing agent. Independent security review required before merge.
+
 ### UNSAFE-2026-0011 — `unsafe impl Sync for TaskStack`
 
 - **Introduced:** 2026-04-21, T-004 / A5 BSP bootstrap.
@@ -794,6 +798,14 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, `7554d78`): Put byte backing on the copying caller.** `copy_from_user`, `copy_to_user` and `SyscallCaller::bound` now expose the remaining initialization, backing, aliasing and mapping lifetime obligations. The BSP selects the active task's PMM-backed image and stack and holds the proof for one interrupts-masked dispatch. The empty fallback has no copying authority. The two raw memory moves remain direction-specific and follow the same range and flag validation.
 
 - **Reviewed by:** implementing agent, following `b2step7_r1_code` and `b2step7_r1_security`. Independent second security reviewer required before merge.
+
+**Amendment (2026-12-12, commit `03626ae`): Measure only valid, backed user reads.** `bsp-qemu-virt/src/perf_user_copy.rs:run` borrows the live address space of the freshly loaded measurement workload, with two initialized normal USER pages. The boot stack buffer is outside PMM's allocation pool. The measurement caller creates a local console-only capability and uses a sink without UART effects. The task cannot change tables or backing during the startup measurement. All calls use the validated copy and dispatcher paths. The measurement call boundary in `10ca6cf` and `dfb0e61` samples an ordinary checked read with a by-value copy of the same MMU root descriptor. The owner and its table backing remain live throughout. Neither benchmark closure retains a root or hands an authority token to the EL0 task. Trying to infer performance from bare physical copies would skip the validation whose cost this diagnostic isolates.
+
+- **Reviewed by:** implementing agent. Independent security review required before merge.
+
+**Amendment (2026-12-12, commit `5b06f0a`): Reuse one complete initial console probe.** `kernel/src/syscall/user_access.rs:copy_from_probed_user` owns the existing directional read byte move. The general wrapper uses it after its own complete probe. The console caller validates authority, length, the full range and every page before emission, checks each chunk's window and calls the shared read helper. The helper still translates and checks USER and DEVICE before each actual memory read. The window, disjointness, backing and no-interleaving proofs hold over the complete single-core masked operation. This removes a duplicate probe and retains both raw copy directions.
+
+- **Reviewed by:** implementing agent. Independent security review required before merge.
 
 ### UNSAFE-2026-0031 — boot-time high-half migration trampoline + `TTBR0_EL1` free
 
