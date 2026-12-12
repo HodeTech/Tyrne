@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2 readiness (exit-gating: [T-075](T-075-phase-b2-closure.md) depends on it; consumes Polish items)
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-033](T-033-qemu-tooling-smp-and-timeout.md), [T-034](T-034-ci-qemu-smoke-job.md), [T-047](T-047-roadmap-state-and-phase-index-sync.md), [T-054](T-054-adr-ledger-renumbering-cascade.md)
@@ -57,3 +57,6 @@ Read `phase-c.md` §§1–4 and "Polish & excellence (SMP prep)" in full, then b
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
+| 2026-12-12 | Delegated readiness decision | Keep Phase C runtime work in C. Pull forward only the two v1 source-documentation findings as [T-076](T-076-v1-boot-audit-and-irq-comments.md), under the existing B.2-5 track. No single-core feature switch or constant. Use the readiness index as the cross-subsystem inventory. Do not run a second whole-tree master review. The current independent review rounds, readiness sweep and final consolidated gates recheck the changed source and the interfaces that Phase C will inherit. |
+
+The single-core mode marker would describe a build choice without enforcing synchronization, lifetime or core-local IRQ ownership. C1/C2 must establish those contracts at each owner. The IPC commit arm remains with C3 because returning a typed error after accepting a transfer requires a coordinated state and ownership rollback or serialization. The v1 path has exclusive, noninterleaved execution. Both entry gates remain prerequisites to bringing a secondary core online.

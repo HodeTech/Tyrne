@@ -504,6 +504,8 @@ None of these are live bugs; all are cheap-now, expensive-later hygiene: newtype
 
 ## Track B.2-5 — Unsafe-audit & doc-comment hygiene
 
+The readiness sweep added [T-076](../../analysis/tasks/phase-b2/T-076-v1-boot-audit-and-irq-comments.md) to this track for two v1 audit and assembly-comment corrections. The [opening plan counts](../../analysis/tasks/phase-b2/README.md#coverage) still cover 141 items.
+
 Separate from Track B.2-2's architecture-level documentation, this track is the code-level counterpart: `docs/audits/unsafe-log.md` entries whose Location/Invariants fields no longer match their call sites, and rustdoc/doc-comments in source files that describe a state of the world Phase B has since moved past. Several of these discharge security-relevant invariants (the PMM's `could_yield_pa_overlapping`, the copy-user path's `FrameProvider::alloc_frame` contract) — leaving them stale risks a future maintainer reasoning from a wrong premise.
 
 ### Sub-breakdown

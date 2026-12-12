@@ -6,30 +6,23 @@ The live pointer to selected work, task states and review triggers. Dated banner
 ## Live state — 2026-12-12
 
 - **Active phase:** [B.2 — Consolidation & Hardening](phases/phase-b2.md), mandatory whole-phase gate before C/D under [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md). Phase C and D remain gated.
-- **Selected track:** B.2-4 structural cleanup. Steps 4 through 10 passed both independent rounds.
-- **Active task:** None. The kernel cleanup group is in review.
+- **Selected track:** B.2-5 v1 audit references, grouped with Phase C readiness.
+- **Active task:** [T-076](../analysis/tasks/phase-b2/T-076-v1-boot-audit-and-irq-comments.md) — In Progress, grouped with the [T-074 readiness sweep](../analysis/tasks/phase-b2/T-074-phase-c-readiness-sweep.md).
 - **Working branch:** development, as requested by the maintainer.
 - **Last completed work:** Track B.2-2 / T-045–T-056, Done on 2026-10-16 (Europe/Istanbul) after [PR49](https://github.com/HodeTech/Tyrne/pull/49) merge at `52fa323`, verified first-main gates and explicit authorization. Track B.2-1 / T-030–T-037 remains Done after PR48.
 - **Historical completion:** [T-029](../analysis/tasks/phase-b/T-029-perf-microbench.md), Phase 1 [PR #44](https://github.com/HodeTech/Tyrne/pull/44) and Phase 2 [PR #45](https://github.com/HodeTech/Tyrne/pull/45), both merged 2026-06-01. Its recovered dated banner is in the archive.
 - **Last completed milestone:** B6 / Phase B, closed by [PR #43](https://github.com/HodeTech/Tyrne/pull/43) on 2026-06-01 at `ca932ac`; b6-closure is merged and retired. No Phase B closure review remains pending.
-- **In review:** T-038–T-044, T-057–T-073. **Phase inventory:** 46 tasks — 20 Done, 24 In Review, 2 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
+- **In review:** T-038–T-044, T-057–T-073. **Phase inventory:** 47 tasks — 20 Done, 24 In Review, 2 In Progress, 1 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
 
 ### Selected task states
 
 | Task | Status |
 |------|--------|
-| [T-057](../analysis/tasks/phase-b2/T-057-typed-addresses-phys-virt.md) | In Review |
-| [T-058](../analysis/tasks/phase-b2/T-058-capability-table-on-arena.md) | In Review |
-| [T-059](../analysis/tasks/phase-b2/T-059-capability-resolve-typed-primitive.md) | In Review |
-| [T-060](../analysis/tasks/phase-b2/T-060-user-access-walk-helper-dedup.md) | In Review |
-| [T-061](../analysis/tasks/phase-b2/T-061-mechanical-dedup-bundle.md) | In Review |
-| [T-062](../analysis/tasks/phase-b2/T-062-linker-and-boot-consistency-checks.md) | In Review |
-| [T-063](../analysis/tasks/phase-b2/T-063-syscall-error-taxonomy-polish.md) | In Review |
-| [T-064](../analysis/tasks/phase-b2/T-064-tyrne-user-api-polish.md) | In Review |
-| [T-065](../analysis/tasks/phase-b2/T-065-debug-console-feature-flag.md) | In Review |
-| [T-066](../analysis/tasks/phase-b2/T-066-bsp-syscall-context-extraction.md) | In Review |
-| [T-067](../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) | In Review |
-| [T-068](../analysis/tasks/phase-b2/T-068-kernel-tests-and-nits-bundle.md) | In Review |
+| [T-069](../analysis/tasks/phase-b2/T-069-unsafe-log-corrections.md) | In Review |
+| [T-070](../analysis/tasks/phase-b2/T-070-trap-frame-offset-assertions.md) | In Review |
+| [T-071](../analysis/tasks/phase-b2/T-071-unsafe-contract-hardening.md) | In Review |
+| [T-072](../analysis/tasks/phase-b2/T-072-doc-comment-hygiene.md) | In Review |
+| [T-076](../analysis/tasks/phase-b2/T-076-v1-boot-audit-and-irq-comments.md) | In Progress |
 
 ### Next work and review triggers
 

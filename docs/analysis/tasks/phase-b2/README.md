@@ -97,12 +97,13 @@ All work stays on development. The maintainer explicitly authorized combined pub
 | [T-071](T-071-unsafe-contract-hardening.md) | Make unsafe preconditions enforceable (`FrameProvider::alloc_frame`, `add_user_task`) | B.2-5 | In Review | — |
 | [T-072](T-072-doc-comment-hygiene.md) | Correct stale doc comments across kernel, HAL, and BSP | B.2-5 | In Review | T-042, T-062 |
 | [T-073](T-073-console-write-copy-path-performance-decision.md) | Decide the `console_write` copy-path performance items | B.2-6 | In Review | T-039 |
-| [T-074](T-074-phase-c-readiness-sweep.md) | Run the Phase C readiness sweep | readiness | Draft | T-033, T-034, T-047, T-054 |
+| [T-074](T-074-phase-c-readiness-sweep.md) | Run the Phase C readiness sweep | readiness | In Progress | T-033, T-034, T-047, T-054 |
 | [T-075](T-075-phase-b2-closure.md) | Close Phase B.2 | closure | Draft | all non-polish tasks |
+| [T-076](T-076-v1-boot-audit-and-irq-comments.md) | Correct v1 boot audit tags and IRQ comments | B.2-5 | In Progress | T-069, T-072 |
 
 ## Coverage
 
-Every plan item of [`phase-b2.md`](../../../roadmap/phases/phase-b2.md) is accounted for: 139 by a single owning task, one split between two tasks (T-047 and T-048) and one already fixed by the ADR-0040 kickoff (see below). The counts below are plan items (the review's finding counts), not tasks.
+Every plan item of [`phase-b2.md`](../../../roadmap/phases/phase-b2.md) is accounted for: 139 by a single owning task, one split between two tasks (T-047 and T-048) and one already fixed by the ADR-0040 kickoff (see below). The counts below describe the 141 opening plan items. T-076 was added by the readiness sweep and covers two v1 source-documentation items outside those counts.
 
 | Track | Items | Owning tasks (items each) and items already done |
 |-------|------:|---------------------------|

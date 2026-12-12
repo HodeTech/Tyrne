@@ -6,7 +6,7 @@
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-042](T-042-pmm-defensive-validation.md), [T-062](T-062-linker-and-boot-consistency-checks.md)
-- **Informs:** none
+- **Informs:** [T-076](T-076-v1-boot-audit-and-irq-comments.md)
 - **ADRs required:** none
 
 ---
