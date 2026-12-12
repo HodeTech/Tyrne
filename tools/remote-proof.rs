@@ -60,12 +60,18 @@ fn on_busy(here: &Local) -> bool {
     false
 }
 
-// Arm the common readback witness just before the first client root.
-// CPU 1 must already be waiting for that client with its timer off.
+// Delay CPU 1's startup probe until CPU 0 is masked in the first client
+// activation. It must stay pending on the failed CPU. The opposite probe
+// still reaches CPU 1 before the timer-disabled sleep.
+fn before_probe(here: &Local) {
+    if case() == 11 && here.id() == 1 {
+        wait(here, || crate::mmu::TYRNE_READBACK.load(Acquire) == 1);
+    }
+}
 pub(super) fn before_activation(here: &Local, slot: usize) {
     if case() == 11 && here.id() == 0 && slot == CLIENT_SLOT {
-        wait_for_sleep(here);
         crate::mmu::TYRNE_READBACK.store(1, Release);
+        wait_for_sleep(here);
     }
 }
 

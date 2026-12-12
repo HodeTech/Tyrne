@@ -106,3 +106,7 @@ fresh harness run when a non-trivial perf-relevant change lands; see
 ## Methodology correction on 2026-12-12
 
 The original counter explanation above was incorrect. This run used the default virtual clock with no `-icount`. Host time while the VM runs affects the samples. See the [counter caveat](../../standards/infrastructure.md#counter-caveat). The original report in the archive and all recorded samples are unchanged.
+
+## Input clarification on 2026-12-12
+
+The BSP converts ticks using the cached counter frequency in hertz. The rounded resolution is a separate value. This historical report predates explicit CPU-count metadata. See the [performance review](../reviews/performance-optimization-reviews/2026-12-12-phase-c-integration.md) for the single-CPU rerun.

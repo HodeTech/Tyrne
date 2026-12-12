@@ -102,3 +102,7 @@ Single-run boot-to-end claims in PR bodies should be replaced with a
 fresh harness run when a non-trivial perf-relevant change lands; see
 [`docs/standards/infrastructure.md`](../../standards/infrastructure.md)
 §"Performance harness".
+
+## Input clarification on 2026-12-12
+
+The BSP converts ticks using the cached counter frequency in hertz. The rounded resolution is a separate value. This historical report predates explicit CPU-count metadata. See the [performance review](../reviews/performance-optimization-reviews/2026-12-12-phase-c-integration.md) for the single-CPU rerun.

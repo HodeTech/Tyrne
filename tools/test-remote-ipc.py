@@ -58,6 +58,7 @@ def private(tree):
     finish
 7:""")
     for anchor, hook in [
+        ("        GIC.get(here).send(here, 0, Signal::Probe);", "        before_probe(here);"),
         ("    match preflight_pinned", "    before_check(here, args.number);"),
         ("        core::hint::spin_loop();", "        if on_busy(here) { break; }"),
         ("    mark(here.id(), 4);", """    if case() == 9 && r == 0 {
@@ -226,8 +227,13 @@ def verify(log, trace, n, console, symbols, cpus, case):
     stats = [state["OBS"][i*16:i*16+16] for i in range(n)]
     for i in range(n):
         require(sum(pairs[i].values()) == events.count(irq.IRQ + str(i)), "wrong IRQ count")
-        require(all(pairs[i][3 | (source << 10)] == int(i != source and (i == 0 or source == 0))
-                    for source in range(n)), "missing or duplicated transport probe")
+        for source in range(n):
+            # The readback control deliberately sends this one probe
+            # after CPU 0 has masked IRQs for the fatal root transition.
+            pending = case == "readback" and (source, i) == (1, 0)
+            delivered = i != source and (i == 0 or source == 0) and not pending
+            require(pairs[i][3 | (source << 10)] == int(delivered),
+                    "missing, premature or duplicated transport probe")
         require(all((raw & 1023) != 1 or {i, raw >> 10} == {0, 1} for raw in pairs[i]),
                 "work outside the actor pair")
         require(rows[i][5:] == [sum(v for raw, v in pairs[i].items() if raw & 1023 == line)
@@ -256,7 +262,7 @@ def verify(log, trace, n, console, symbols, cpus, case):
             require(state["REMOTE"][8:15] == before["REMOTE"][8:15] and
                     stats[1][0] == before["OBS"][16], "receiver made unexpected progress")
         if case == "readback":
-            require(state["READBACK"] == [2] and not any(state["COMPLETE"])
+            require(before["READBACK"] == [1] and state["READBACK"] == [2] and not any(state["COMPLETE"])
                     and not any(rows[0][:5]) and guest.SVC not in events,
                     "missing root rejection or resumed client")
         if case in ("panic", "fault", "readback"):

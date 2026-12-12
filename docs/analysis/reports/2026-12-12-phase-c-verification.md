@@ -20,7 +20,7 @@ Compare the [B.2 merge](2026-12-12-pr50-merged-source.md) `ad62fcad9c2e32721e557
 
 ## Source and local gates
 
-Main orchestrator started on a clean tree at 11:59:57 UTC, ended 12:05:31 UTC on Darwin 27 arm64. Rust nightly-2026-01-15 (`86a49fd71`), stable 1.98.0, LLVM 21.1.8 on nightly, ShellCheck 0.11.0, actionlint 1.7.12, QEMU 11.1.1 TCG virt Cortex-A72, 128 MiB. No hosted runner, timeout or QEMU 8.2 compatibility claim. The clean tracked tree at measurement time is recorded in the [boot baseline](perf-baseline-2026-12-12-phase-c-35bd4e6.md). The untracked report in the final archive status is the generated output. `paired/boot-after.md` is byte-identical to the new report. The opening and corrected harnesses differ only in the explanation of the default clock. See `harness-delta`.
+Main orchestrator started on a clean tree at 11:59:57 UTC, ended 12:05:31 UTC on Darwin 27 arm64. Rust nightly-2026-01-15 (`86a49fd71`), stable 1.98.0, LLVM 21.1.8 on nightly, ShellCheck 0.11.0, actionlint 1.7.12, QEMU 11.1.1 TCG virt Cortex-A72, 128 MiB. No hosted runner, timeout or QEMU 8.2 compatibility claim. The clean tracked tree at measurement time is recorded in the [boot baseline](perf-baseline-2026-12-12-phase-c-35bd4e6.md). The untracked report in the final archive status is the generated output. `paired/boot-after.md` is byte-identical to the generated report before its appended input clarification. The opening and corrected harnesses differ only in the explanation of the default clock. See `harness-delta`.
 
 | Local check | Passed, excluding doctests | Passed doctests | Opening result where comparable |
 |---|---:|---:|---|

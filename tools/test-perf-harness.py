@@ -31,6 +31,8 @@ if [[ "${1:-}" == --release ]]; then
     profile=release
     shift
 fi
+[[ "$1" == --smp && "$2" == 1 ]]
+shift 2
 input="$PERF_FIXTURE_TARGET/aarch64-unknown-none/$profile/tyrne-bsp-qemu-virt"
 [[ "$#" -eq 1 && "$1" != "$input" && "$(cat "$1")" == "synthetic $profile fixture, never executed" ]]
 count=0
@@ -85,6 +87,7 @@ esac
         return reports[0]
 
     def test_twenty_samples_metadata_and_band(self):
+        self.env["QEMU_SMP"] = "2"
         run = self.run_harness(20)
         self.assertEqual(run.returncode, 0, run.stderr)
         report = self.report().read_text()
@@ -96,6 +99,8 @@ esac
         self.assertIn("| Host OS / release / machine | `Darwin 27.0.0 arm64` |", report)
         self.assertIn("| Active toolchain | `nightly-fixture-aarch64-host` |", report)
         self.assertNotIn(self.env["PERF_PRIVATE_PATH"], report)
+        self.assertIn("| QEMU CPUs | 1 |", report)
+        self.assertIn("cached `CNTFRQ_EL0` frequency", report)
         self.assertIn("does not enable `-icount`", report)
         self.assertNotIn("based on emulated instructions", report)
         self.assertNotIn("overridden by", report)

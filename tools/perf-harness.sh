@@ -4,6 +4,7 @@
 # Wraps `tools/run-qemu.sh` in an iteration loop, parses the kernel's
 # `boot-to-end elapsed = <ns> ns` line out of each run's serial output, and
 # prints aggregate statistics (min, p10, p50, p90, p99, max, mean, stddev).
+# This comparison uses one CPU even when QEMU_SMP is set.
 # The harness is the canonical source for boot-to-end timing claims per
 # `docs/standards/infrastructure.md` §"Performance harness"; single-run
 # numbers in PR bodies are deprecated in favour of the bands this script
@@ -325,7 +326,7 @@ while [[ "$i" -le "$ITERATIONS" ]]; do
     # expected outcome on a *successful* iteration).
     OUTPUT=""
     set +e
-    OUTPUT=$(run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG "$SNAPSHOT_ELF" 2>&1)
+    OUTPUT=$(run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG --smp 1 "$SNAPSHOT_ELF" 2>&1)
     set -e
 
     # Keep the first timing sample and count exact ordinary-console greetings
@@ -587,6 +588,7 @@ if [[ -n "$REPORT_CONTEXT" ]]; then
         echo "| Iterations failed | ${FAIL_COUNT} |"
         echo "| Per-run timeout | ${TIMEOUT_S} s |"
         echo "| Build profile | ${PROFILE_LABEL} |"
+        echo "| QEMU CPUs | 1 |"
         echo "| Debug-console workload | ${CONSOLE_WORKLOAD} |"
         echo "| Kernel ELF | \`${ELF_REPORT_PATH}\` |"
         echo "| Kernel ELF SHA-256 | \`${KERNEL_SHA256}\` |"
@@ -608,7 +610,7 @@ if [[ -n "$REPORT_CONTEXT" ]]; then
         echo
         echo "Counter source: the kernel's \`now_ns()\` (\`hal::Timer\`) reads the EL1"
         echo "virtual generic-timer counter and converts to nanoseconds via the"
-        echo "cached \`CNTFRQ_EL0\` resolution. The runner does not enable \`-icount\`."
+        echo "cached \`CNTFRQ_EL0\` frequency. The runner does not enable \`-icount\`."
         echo "QEMU virtual time follows host time while the VM runs. Translation"
         echo "and host scheduling can affect the samples. These measurements"
         echo "cannot predict timings on physical hardware."
