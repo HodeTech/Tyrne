@@ -7,7 +7,7 @@
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-083](T-083-implement-cross-core-ipc.md)
 - **Informs:** [T-085](T-085-verify-phase-c-integration.md)
-- **ADRs required:** [ADR-C5-tlb-shootdown](../../../roadmap/phases/phase-c.md#adr-c5-tlb-shootdown) (stable planned identity; file and obtain Acceptance before dependent implementation)
+- **ADRs required:** [ADR-C5-tlb-shootdown](../../../roadmap/phases/phase-c.md#adr-c5-tlb-shootdown) filed as [ADR-0054](../../../decisions/0054-shared-translation-completion.md), requiring Acceptance before dependent implementation
 
 ---
 
@@ -50,10 +50,11 @@ Specify completion and ownership before selecting transport. Review architecture
 
 PC-04/05/08/10/11. Completion is a protocol boundary, not a promise to interrupt an arbitrary already-running peer before its next memory instruction.
 
-No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
+The proposal is filed as [ADR-0054](../../../decisions/0054-shared-translation-completion.md). [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
 
 ## Review history
 
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
+| 2026-12-12 | Codex | ADR-0054 simulation mapping in row order. 1 → host access-drain interleavings and real two-pass copy hold. 2 → late-entry and leaving-owner guest, stale generation host controls. 3 → actual low reads, user AT permission probes and retained-wrong-value negative. 4 → host flush recovery and real delayed and withheld acknowledgement. 5 → PMM reuse and stale handle rejection. Cover existing UNSAFE-2026-0023 through 0026, 0030, 0041 and planned shared lifecycle and maintenance entries. |
