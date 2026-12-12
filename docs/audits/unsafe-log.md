@@ -807,6 +807,10 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 - **Reviewed by:** implementing agent. Independent security review required before merge.
 
+**Amendment (2026-12-12, commit `e794132`): Give the EL1 measurement its own caller contract.** `SyscallCaller::diagnostic_console` exists only with both diagnostic features. It borrows the local console-only table and the exactly two initialized USER pages defined by the trusted benchmark image and stack. No task can change the backing before startup completes. The diagnostic has no running-task identity, so the dispatcher rejects yield and exit. Ordinary SVC retains the separate `bound` constructor and must select the actual task's table, window and address space. Using the running-task constructor for a local measurement would misstate which table carries authority and incorrectly enable control-plane effects.
+
+- **Reviewed by:** implementing agent, addressing `b2step9_r1_security`. Second independent security review required before merge.
+
 ### UNSAFE-2026-0031 — boot-time high-half migration trampoline + `TTBR0_EL1` free
 
 - **Introduced:** 2026-05-30, [T-022 — high-half kernel mapping](../analysis/tasks/phase-b/T-022-high-half-kernel-mapping.md) / [ADR-0033](../decisions/0033-kernel-high-half-migration.md). The boot-time migration that moves the running kernel from the low identity (`TTBR0_EL1`) to the high half (`TTBR1_EL1`), freeing `TTBR0_EL1` for per-task userspace.

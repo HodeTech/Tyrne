@@ -52,6 +52,10 @@ Under ADR-0045, prepare the integrated candidate once every dependency has reach
 - For decision-bearing tasks (T-035, T-039, T-040, T-065, T-067, T-073), an evidenced deferral satisfies phase-exit accounting only where that task explicitly permits it. A decision to implement requires the remaining implementation/verification criteria; a recorded "yes" alone does not complete the task. Neither route authorises an agent to mark it `Done` (ADR-0040 rule 3).
 - Status is `Draft` until the dependency set stabilises; promote to `Ready` once the last implementation prerequisite satisfies the reviewed dependency gate.
 
+## Carry-forwards
+
+- [T-073](T-073-console-write-copy-path-performance-decision.md) removed the duplicate console chunk probe. Generic translation caching stays open until the first production syscall carrying a real, non-console buffer. Its [controlled QEMU measurement](../../reviews/performance-optimization-reviews/2026-12-12-phase-b2-user-copy.md) puts the largest two-page read under 3 µs in both profiles. The future design must preserve full-range rejection and live page validation while deciding how to bound or store translations.
+
 ## Review history
 
 | Date | Reviewer | Note |

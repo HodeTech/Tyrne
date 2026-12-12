@@ -75,7 +75,8 @@ The CI matrix mirrors what a contributor should run locally before opening a PR:
 | `tools/build-userland.sh --release` + `cargo kernel-build-release` | `kernel-build`, after debug steps |
 | `cargo clippy --release --target aarch64-unknown-none -p tyrne-bsp-qemu-virt -- -D warnings` | `kernel-build`, after release image build |
 | `tools/build-userland.sh` + `cargo build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench` | `kernel-build`, restore debug image immediately before perf build |
-| `cargo clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench -- -D warnings` | `kernel-build`, last variant lint |
+| `cargo clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench -- -D warnings` | `kernel-build`, using the restored debug image |
+| Bare-metal build and Clippy with `--features perf-bench,debug-console` | `kernel-build`, with the matching image in each profile |
 | `tools/smoke.sh --debug-console --int` + `tools/smoke.sh --release --int` (matching images) | `qemu-smoke` |
 | `tools/check-el0-boundary-tests.sh` (named host rejection tests) | `lint-and-host-test` |
 | `tools/test-smoke-gates.sh` (synthetic traces) | `lint-and-host-test` and `qemu-smoke` |
@@ -97,7 +98,7 @@ The release guard requires both feature-disabled console tests to execute and pa
 
 The HAL and BSP deny `clippy::panic`, `clippy::unwrap_used` and `clippy::expect_used` at their crate roots. The `--hal` and `--bsp` probes inject a non-test `None` unwrap outside any allowed function, then require the exact `cargo host-clippy` / `cargo kernel-clippy` command to fail with `clippy::unwrap_used`. The BSP probe first builds its matching debug userland image inside the disposable copy; it never overwrites the checkout's shared image. Existing boot/demo/benchmark invariants and deliberate fatal aborts have narrow function-scoped exceptions with reasons, catalogued in [T-032](../analysis/tasks/phase-b2/T-032-panic-family-denies-hal-bsp.md). These three lints do not prohibit `assert!` or prove a panic-free kernel.
 
-The kernel job builds debug first, then release with its matching userland image, then restores the debug userland immediately before debug perf-bench build/lint. The separate `qemu-smoke` job boots matching debug and release ELFs; compilation alone does not establish guest behavior.
+The kernel job builds debug first, then release with its matching userland image. It restores the debug userland before the debug perf-bench build and lint. Both profiles also build and lint the paired console measurement feature set. The separate `qemu-smoke` job boots matching debug and release ELFs.
 
 ### Guest smoke and diagnostic artifacts
 
@@ -113,7 +114,7 @@ tools/smoke.sh --release --int target/aarch64-unknown-none/release/tyrne-bsp-qem
 tools/build-userland.sh
 ```
 
-The 20 synthetic trace fixtures cover both positive profiles, each missing required marker, all six panic/fault patterns in both profiles and the forbidden release greeting. With `--real`, three additional disposable kernels omit EL0 publication, omit completion or add a release greeting. Each actual negative must have the intended marker shape, no unrelated fault and the expected smoke rejection. The host-only harness requires Python 3; actual variants additionally need the same Rust/LLVM/QEMU prerequisites as the production guest. It copies current tracked source, uses private build/image paths and removes the copy on exit; no broken source commit or branch is needed.
+The 52 synthetic trace fixtures cover both console feature states in both profiles. They exercise missing, misleading, repeated and reordered markers, the six panic and CPU-fault patterns, and the forbidden greeting when the feature is disabled. With `--real`, three additional disposable kernels omit EL0 publication, omit completion or add a release greeting. Each actual negative must have the intended marker shape, no unrelated fault and the expected smoke rejection. The host-only harness requires Python 3. The guest variants also require the same Rust, LLVM and QEMU tooling as the ordinary guest, and build the tracked source in private temporary directories.
 
 ```sh
 tools/test-smoke-gates.sh

@@ -585,7 +585,11 @@ Separate from Track B.2-2's architecture-level documentation, this track is the 
 
 Two small, low-severity performance findings surfaced by the review land here. Both are explicitly framed by the review itself as deliberate safety-over-performance tradeoffs rather than defects, so neither blocks this phase's exit bar — they're tracked so they aren't lost, and so the review's own recommendation to fix them "once the first non-console/production syscall lands" has a durable home.
 
-### Sub-breakdown
+### Measured disposition
+
+[T-073](../../analysis/tasks/phase-b2/T-073-console-write-copy-path-performance-decision.md) reuses the full console request probe and keeps each chunk's live translation and permissions check. The [paired performance review](../../analysis/reviews/performance-optimization-reviews/2026-12-12-phase-b2-user-copy.md) measures the accepted dispatch benefit. The generic copy helpers retain both passes. Reconsider caching before the first production syscall that carries a real, non-console buffer, as recorded in the [closure carry-forwards](../../analysis/tasks/phase-b2/T-075-phase-b2-closure.md#carry-forwards).
+
+### Sub-breakdown at opening
 
 - **[⚪ LOW]** console_write's whole-range probe and per-chunk copy re-probe every page redundantly — `kernel/src/syscall/dispatch.rs:252-300`
   **Action:** This is a deliberate, documented safety-over-performance tradeoff, not an oversight — treat as low priority. Once Track B.2-3's length cap lands (bounding worst-case iterations), consider whether a single probed-then-trusted copy pass (skip the chunk-level re-probe once the whole range already passed Gate 3, keeping only the chunk-level re-validate) would meaningfully cut per-page `Mmu::translate` calls without weakening the all-or-nothing guarantee — profile first.
