@@ -1,6 +1,6 @@
 # PR 51 second corrective review
 
-On 2026-12-12 the review compared `fbd2ff229b48649e74c4bce7a5756dd43c94409a` with executable and tooling revision `ff81d4f5bcef4ec37104597507031d8abfa8c1ef`, tree `84f1bc4f5e1a56a49fbeee5c72e27ca420eceb6e`. The [PR](https://github.com/HodeTech/Tyrne/pull/51) base is `ad62fcad9c2e32721e55745b757413b25b05d5e3`. Later documentation records this evidence. [T-085](../tasks/phase-c/T-085-verify-phase-c-integration.md) still requires maintainer integration, the merged revision, its first main CI and explicit closure authorization. All nine tasks remain In Review.
+On 2026-12-12 the review compared `fbd2ff229b48649e74c4bce7a5756dd43c94409a` with executable and tooling revision `ff81d4f5bcef4ec37104597507031d8abfa8c1ef`, tree `84f1bc4f5e1a56a49fbeee5c72e27ca420eceb6e`. The [PR](https://github.com/HodeTech/Tyrne/pull/51) base is `ad62fcad9c2e32721e55745b757413b25b05d5e3`. The [ARM64 Miri follow-up](#arm64-miri-fixture-follow-up) covers the only subsequent code change, a host test at `791fc79`. [T-085](../tasks/phase-c/T-085-verify-phase-c-integration.md) still requires maintainer integration, the merged revision, its first main CI and explicit closure authorization. All nine tasks remain In Review.
 
 ## Review history
 
@@ -14,7 +14,7 @@ The three attached reports and inline review overlap. The register below groups 
 
 These names are orchestration attestations for separate fresh review sessions, without a signed session log or a claim of human approval. The reviewers checked the original actionlint addition at `43a62aa` as well as the correction series. The [two maintainer decisions](../tasks/phase-c/T-085-verify-phase-c-integration.md#pr-51-scope-decisions-2026-12-12) cover workflow lint from this review onward and private same-host storage for PR 51 only.
 
-The first combined run rejected recursive stack edges in four dedicated images at `8e75cdc`. Reading the admission phase directly avoids checked mask arithmetic in the panic path. The `efefcbe` run rejected an unquoted Rust identifier under strict Clippy. The corrected intermediate `3be30af` passed 17 local groups, [push CI](https://github.com/HodeTech/Tyrne/actions/runs/49004449096), [PR CI](https://github.com/HodeTech/Tyrne/actions/runs/49004454726) and [informational performance](https://github.com/HodeTech/Tyrne/actions/runs/49004449125). Read the PR checks for the later documentation head. The runs are revision-specific.
+The first combined run rejected recursive stack edges in four dedicated images at `8e75cdc`. Reading the admission phase directly avoids checked mask arithmetic in the panic path. The `efefcbe` run rejected an unquoted Rust identifier under strict Clippy. The corrected intermediate `3be30af` passed 17 local groups, [push CI](https://github.com/HodeTech/Tyrne/actions/runs/49004449096), [PR CI](https://github.com/HodeTech/Tyrne/actions/runs/49004454726) and [informational performance](https://github.com/HodeTech/Tyrne/actions/runs/49004449125). Read the PR checks for the current head. The runs are revision-specific.
 
 ## Decision register
 
@@ -74,6 +74,16 @@ Relative to C2, switch medians rose 6.99% and 8.51% in the fresh batches. Median
 
 Keep the ownership and mask checks. Compare the same workloads at the next handoff. The timing runs exclude general SMP scaling, physical latency and boot phases before high-half entry.
 
+## ARM64 Miri fixture follow-up
+
+At `a1e1418` the ARM64 Miri jobs in [PR CI](https://github.com/HodeTech/Tyrne/actions/runs/49006424147/job/150734981673) and [push CI](https://github.com/HodeTech/Tyrne/actions/runs/49006419411/job/150734967701) both rejected the wake integration test. All eight weak compare-exchange attempts can lose their reservation on a free lock. The test assumed that the first attempt to acquire a free lock always succeeds.
+
+The failure reproduced locally with elevated spurious failures. [The correction](https://github.com/HodeTech/Tyrne/commit/791fc794d069ddb6c671635307022f18a80e677c) changes only `kernel/tests/qemu_wake.rs`. The three expected-success sites allow up to 128 admission attempts each. Persistent failure panics. A `Busy` result precedes the operation and its notification, so retry cannot duplicate either. The held-lock rejection probe still runs once. The test still requires IRQ restoration and peer admission before signal injection. The limit bounds attempts without promising a wall-clock deadline.
+
+Two fresh review rounds (`wake_close_r1_code` and `wake_close_r1_evidence`, then `wake_close_r2_code` and `wake_close_r2_tests`) found no remaining issue in that scope. The four fixture tests passed on native debug and release, stable, Miri with the console off and on, and Miri targeting AArch64 Linux with the console on. All 16 directed Miri seeds passed the corrected ordering test at a weak compare-exchange failure rate of 0.85. They sample a subset of schedules.
+
+A separate Ubuntu 24.04 replay with QEMU 8.2.2 passed 108 checks on the unchanged `ff81d4f` images. It covered 24 startup and timer cases, four run rejection controls and 16 cases each for boot, IRQ, preemption, remote IPC and memory. The replay checked ELF digests against staged symbol maps. The primary QEMU 11.1.1 matrix above has broader coverage.
+
 ## Local recovery
 
 The [access and recovery procedure](2026-12-12-pr51-recheck.md#evidence-access-and-recovery) applies with the directory and digest below. The earlier 18 archives and 4,322 entries were rechecked in both copies. The intervening supplement is catalogued separately. The primary root is `../Tyrne-review-evidence/` and the second is `~/Library/Application Support/Tyrne/review-evidence/`. Both are on one host. Machine loss can destroy both copies. A fresh clone provides reproduction instructions and hashes only. No private packet was published. The workflow's separate 14-day diagnostic artifact remains subject to its normal GitHub access and expiry rules.
@@ -82,5 +92,8 @@ The [access and recovery procedure](2026-12-12-pr51-recheck.md#evidence-access-a
 |---|---:|---|
 | `2026-12-12-pr51-final/pr51-fbd2ff2.tar.gz` | 414 | `fe71a7016fc3921406465bd8480364ce6ecf0cf6ae747b3e8c9a78e7023abafc` |
 | `2026-12-12-pr51-second/pr51-ff81d4f.tar.gz` | 868 | `2edb7648d87b0a9331e04cbe90c86a27c0b713d04ea85e87d02ca273ce885a0b` |
+| `2026-12-12-pr51-wake/pr51-791fc79.tar.gz` | 12 | `b2634b26004c7178b0cdbd9cd3e6651fedb5b8874c54cbbd4720a2fe90058c37` |
 
-Both copies of the new 868-payload packet were independently extracted into empty directories. Every manifest entry and the total file count matched. The measurement replay on each restored packet matched the archived output. Start with `NOTES`, `source`, `execution-source`, `times`, `count-summary`, `earlier-rejections`, the individual logs and `benchmark/`. With the verified extraction directory in `dest`, run `python3 tools/check-phase-c-samples.py "$dest/benchmark"` and `python3 "$dest/benchmark/intervals.py" "$dest/benchmark"`.
+Both copies of the 12-file supplement passed independent extraction, manifest, total count and compatibility run count checks. Its `NOTES` file lists the targeted commands.
+
+Both copies of the 868-payload packet were independently extracted into empty directories. Every manifest entry and the total file count matched. The measurement replay on each restored packet matched the archived output. Start with `NOTES`, `source`, `execution-source`, `times`, `count-summary`, `earlier-rejections`, the individual logs and `benchmark/`. With the verified extraction directory in `dest`, run `python3 tools/check-phase-c-samples.py "$dest/benchmark"` and `python3 "$dest/benchmark/intervals.py" "$dest/benchmark"`.
