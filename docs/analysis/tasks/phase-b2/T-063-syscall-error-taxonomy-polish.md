@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** Ready
+- **Status:** In Progress
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -25,7 +25,7 @@ The same file encodes the Cap/Ipc blocks by OR-ing a per-variant literal into `C
 
 - [ ] `SyscallError::NoCurrentTask` exists in `kernel/src/syscall/error.rs` with a doc comment, and `as_status()` returns the next free top-level code (planned `4`; `1`-`3` are taken and the module-level table at `error.rs:17-22` says `1`-`3`, so verify and update that table).
 - [ ] `dispatch()` returns it from the `task_yield` and `task_exit` no-current-task arms instead of `Cap(InvalidHandle)`. The data-plane `console_write` fail-closed result (`Cap(InvalidHandle)` from the empty table) is unchanged. Stale wording is fixed: `dispatch.rs:105` (`has_current_task` field doc), `dispatch.rs:548`, `:615-616` (test comments) and `bsp-qemu-virt/src/syscall.rs:238`.
-- [ ] A compile-time guard in `error.rs`, in the style of `abi.rs:41-44`, fails the build if **any individual encoded status value** — each top-level code and each value produced by an arm of `cap_error_code` / `ipc_error_code` — does not fit below its block base (`0x100`). It does not rely on a hand-maintained maximum: each arm returns a named per-variant constant and the guard asserts those constants one by one (or iterates a single const array that the arms also use), so a new variant cannot receive a code the guard does not cover. The chosen form is recorded in Design notes.
+- [ ] A compile-time guard in `error.rs`, in the style of `abi.rs:41-44`, fails the build if **any individual encoded status value** — each top-level code and each value produced by an arm of `cap_error_code` / `ipc_error_code` — does not fit below its block base (`0x100`). It does not rely on a hand-maintained maximum: each per-variant mapping is emitted from a single status-and-name table that compiles an inline const check for its offset. The matching arms remain exhaustive. The chosen form is recorded in Design notes.
 - [ ] A `SyscallError -> &'static str` helper (and/or `Display`) lives in `error.rs`, matches exhaustively without a wildcard (same ABI-guard property as the encoders), and covers the composed `Cap(..)` / `Ipc(..)` variants.
 - [ ] Tests: `top_level_status_codes_are_stable` (`error.rs:172-177`) pins the new code; the `ok_status_is_zero_and_no_error_encodes_to_it` list (`error.rs:156-170`) includes it; `task_yield_with_no_current_task_fails_closed` (`dispatch.rs:546`), `task_exit_with_no_current_task_fails_closed` (`:576`) and the control-plane half of `incomplete_binding_context_fails_closed_on_both_planes` (`:607`) assert `NoCurrentTask` while the data-plane half still asserts `InvalidHandle`; one test asserts every variant's name string is non-empty and distinct.
 - [ ] ADR: an append-only `## Revision notes` section on [ADR-0030](../../../decisions/0030-syscall-abi.md) records the new variant, its status code, the rationale (no capability involved, defensive-only branch) and the guard; the ADR body is not edited.
@@ -64,3 +64,4 @@ Add the variant and its `as_status` arm, point the two dispatcher arms at it, an
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated design decision | Accept top-level code 4. Pair the static name and checked numeric offset in each mapping. Existing codes and data-plane fallback stay compatible. |
