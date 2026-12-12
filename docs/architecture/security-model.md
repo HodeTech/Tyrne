@@ -2,7 +2,7 @@
 
 Tyrne aims to isolate mutually distrustful tasks through small privileged mechanisms, capability authority and explicit memory boundaries. The current pre-alpha implements a bounded single-core system with a trusted embedded EL0 image, capability-gated IPC/debug console and separate user translation. This chapter distinguishes those mechanisms from the hostile-workload, fault-supervision, resource-lifecycle and hardware protections that remain future work.
 
-> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 

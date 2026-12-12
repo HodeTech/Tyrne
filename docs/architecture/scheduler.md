@@ -2,7 +2,7 @@
 
 Tyrne's scheduler is single-core, cooperative and FIFO. It owns per-slot saved contexts and registration bindings, dispatches EL1 demo tasks and a real EL0 task, and switches through a raw-pointer bridge whose temporary mutable references end before the architectural switch. This chapter describes that current composition, including idle fallback, address-space activation and non-reclaiming task exit.
 
-> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 

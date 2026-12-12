@@ -73,6 +73,7 @@ The ADR-0040 approval follow-up in this index is explicitly an independent appro
 | 2026-12-12 | B.2 Step 9 — EL0 checks and measured console probe reuse | [2026-12-12-phase-b2-step9.md](2026-12-12-phase-b2-step9.md) |
 | 2026-12-12 | B.2 Step 10 — kernel regressions and source documentation | [2026-12-12-phase-b2-step10.md](2026-12-12-phase-b2-step10.md) |
 | 2026-12-12 | B.2 Step 11 — Phase C readiness and v1 BSP annotations | [2026-12-12-phase-b2-step11.md](2026-12-12-phase-b2-step11.md) |
+| 2026-12-12 | B.2 Step 12 — integration and synchronous FP/SIMD repair | [2026-12-12-phase-b2-step12.md](2026-12-12-phase-b2-step12.md) |
 | 2026-12-12 | B.2 Step 6: capability resolution, syscall status and binding checks | [2026-12-12-phase-b2-step6.md](2026-12-12-phase-b2-step6.md) |
 
 ## Companion plans

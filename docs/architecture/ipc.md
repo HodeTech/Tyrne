@@ -2,7 +2,7 @@
 
 Tyrne's IPC primitives implement depth-one endpoint rendezvous and OR-bit notifications, mediated by [capabilities](../glossary.md). The primitives return immediately; separate EL1 scheduler bridges add receive blocking and selected yields. A message may move one capability through endpoint state into the receiver's table. This chapter explains those distinct contracts and the current transfer, generation and lifecycle limits.
 
-> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 

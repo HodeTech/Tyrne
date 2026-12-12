@@ -4,7 +4,7 @@ Tyrne is a [capability](../glossary.md)-based microkernel. This chapter introduc
 
 > **Status (2026-10-13).** Phase B closed on 2026-06-01. The kernel runs the first real EL0 `hello` task through the v1 syscall boundary alongside the EL1 two-task IPC demo. Phase B.2 is active; Phase C is next and remains gated by B.2's exit criteria. See [current focus](../roadmap/current.md).
 
-> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 

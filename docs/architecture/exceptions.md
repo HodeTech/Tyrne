@@ -2,7 +2,7 @@
 
 The QEMU BSP installs EL1 vectors, handles current-EL timer IRQs and dispatches live EL0 SVCs through the kernel's typed syscall boundary. Other synchronous execution faults remain panic-class. This chapter separates installed infrastructure from runtime evidence and distinguishes cooperative context preservation, initial EL0 scrubbing and the incomplete asynchronous FP/SIMD trap-state contract.
 
-> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 

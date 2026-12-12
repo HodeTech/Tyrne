@@ -119,7 +119,7 @@ const _: () = assert!(
 ///
 /// Number 0 decodes to `BadSyscallNumber` **before** any capability is touched
 /// (no cap lookup, no yield, no log), so each `svc` is the *pure* fixed
-/// round-trip overhead (trap + 272-byte frame save + decode + return) with no
+/// round-trip overhead (trap, 800 bytes of saved state, decode and return) with no
 /// side effect — and the task never switches away, so `syscall_entry` sees
 /// back-to-back entries until the kernel forces termination after N.
 #[rustfmt::skip]

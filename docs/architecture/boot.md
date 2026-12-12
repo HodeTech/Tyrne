@@ -2,7 +2,7 @@
 
 The QEMU virt BSP takes a low physical ELF entry to a shared high-half EL1 kernel, builds a trusted EL0 image and its caller bindings, then starts cooperative scheduling. This chapter follows the actual reset assembly, linker layout and Rust setup rather than a future portable boot protocol. The EL1 IPC demo and EL0 hello interleave; the one-round completion path ends in Task A's busy-spin.
 
-> **Last verified against:** 2026-12-12; source c3b9a194b880f3cebe589ba25ffb0c8917cc1082; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
+> **Last verified against:** 2026-12-12; source 24b3a74b99276d485b191fcd90781b3663709d9c; owner [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md).
 
 ## Context
 

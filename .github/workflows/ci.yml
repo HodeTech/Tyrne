@@ -309,6 +309,12 @@ jobs:
         run: |
           tools/build-userland.sh --release
           cargo +"$NIGHTLY_PIN" kernel-build-release
+      - name: Verify linked SVC FP/SIMD preservation (debug and release)
+        run: |
+          python3 tools/check-svc-fp-state.py \
+            target/aarch64-unknown-none/debug/tyrne-bsp-qemu-virt \
+            target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt \
+            2>&1 | tee "$SMOKE_EVIDENCE/svc-fp-state.log"
       - name: Release EL0 smoke (actual guest)
         run: TMPDIR="$SMOKE_EVIDENCE/release" tools/smoke.sh --release --int target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/release.output.log"
       - name: Expected-failure smoke probes (isolated actual guests + fixtures)
