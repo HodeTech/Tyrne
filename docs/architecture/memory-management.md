@@ -84,7 +84,7 @@ The capability wrappers keep the target live and discharge the token before retu
 
 A bulk operation can use `ignore()` for each token and perform a single full invalidation before relying on changed mappings or releasing frames. Review still checks the MMU instance, token lifetime, and bulk ordering. Keep tokens within the current lifetime of their root. Phase C Milestone C5 owns cross-core invalidation and completion.
 
-The mapper allocates intermediate tables through a kernel `FrameProvider`, returns typed failures and keeps existing roots and intermediate tables after leaf unmap.
+The mapper allocates intermediate tables through a kernel `FrameProvider`, returns typed failures and keeps existing roots and intermediate tables after leaf unmap. [ADR-0047](../decisions/0047-frame-provider-ownership-contract.md) assigns initialized backing and frame ownership to the provider contract. PMM setup requires exclusive ownership of the unreserved direct-mapped RAM, and reclamation requires all uses and invalidations to complete.
 
 ### Boot-time MMU activation sequence
 
