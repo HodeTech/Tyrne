@@ -4,7 +4,7 @@
 
 [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md) separates **E0–E3 on QEMU** from **device integration after D8**. The [execution guide](../execution.md) covers the normal D1 review and the recorded exception for a blocked D1. No task here is active.
 
-**Across E0–E6**, apply the [C exposure gates](phase-c.md#execution-order-and-exposure-gates) at the first relevant change. Before broader image trust, user buffers or authority, repeat [T-067](../../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) evidence with the real EL0 image and BSP. Reassess revocation and privileged aliases. Apply the lifecycle table below even when the change occurs before E3.
+**Across E0–E6**, apply the [C exposure gates](phase-c.md#execution-order-and-exposure-gates) at the first relevant change. Before broader image trust, user buffers or authority, repeat [T-067](../../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) evidence with the real EL0 image and BSP. Reassess revocation and privileged aliases. Apply the [ADR-0023 triggers](../../decisions/0023-cross-table-capability-revocation-policy.md#why-deferred-the-conditions-for-reopening) before relying on revocation across task tables. Apply the lifecycle table below even when the change occurs before E3.
 
 ## Milestone E0 — Fixed userspace services
 
@@ -24,7 +24,9 @@ Start with a finite scripted request and an observable reply. By E3, provide a r
 | What capacity remains? | `memory` | Named totals, units and an explicit truncation or unavailable indication. |
 | Did recovery succeed? | `services` | Ready, starting, stopped or degraded with a bounded restart count. |
 
-Exercise empty, invalid, long and repeated requests. Bound parsing, response length and wait time. Document how to exit or reconnect. Input requires separate authority and a transport decision. The output-only [Console](../../../hal/src/console.rs) cannot receive commands. A host-driven guest channel can precede UART input. Compare the actual results with the fixture and keep privileged diagnostics out of production defaults.
+Exercise empty, invalid, long and repeated requests. Bound parsing, response length and wait time. Document how to exit or reconnect. Input requires separate authority and a transport decision. The output-only [Console](../../../hal/src/console.rs) cannot receive commands. A host-driven guest channel can precede UART input.
+
+**Board replay.** The E2 and E3 decisions must also identify a feasible Pi test channel, its owner, approval and required grants before E3 can close on QEMU. The E integration task must implement and verify it after D8. It must work without E4–E6. One option to evaluate is replaying a fixed local request set and observing the responses through a bounded diagnostic sink. That proves the scripted scenario only. A claim of interactive operation requires actual input and reconnection tests. Compare the actual results with the fixture and keep privileged diagnostics out of production defaults.
 
 ## Milestone E1 — Userspace driver template
 
@@ -34,7 +36,7 @@ Exercise a modeled device in a separate guest task with explicit memory, IRQ and
 
 ## Milestone E2 — Log service
 
-Accept [the log format](#adr-e2-log-wire-format) under the [logging standard](../../standards/logging-and-observability.md). Deliver the kernel facade and a userspace receiver with explicit sender authority, versioning, size limits, redaction and loss accounting. Route regular kernel and service logs through it after readiness. Preserve a bounded independent emergency console for early boot and failure.
+Accept [the log format](#adr-e2-log-wire-format) under the [logging standard](../../standards/logging-and-observability.md). Deliver the kernel facade and a userspace receiver with explicit sender authority, versioning, size limits, redaction and loss accounting. Route regular kernel and service logs through it after readiness. Render received records to an authorized, bounded console sink. Demonstrate an actual kernel record and a service record at the output. Preserve a bounded independent emergency console for early boot and failure.
 
 Demonstrate ordering within the promised scope, full queue, missing receiver and malformed record handling. Compare completion time and lost records with logging disabled, normal and saturated. Verify that a failed logger cannot stall unrelated services.
 
@@ -54,7 +56,7 @@ Accept [the supervision strategy](#adr-e3-supervision-strategy). Define init own
 
 ## Integration on Pi 4
 
-Require [D8](phase-d.md#milestone-d8--qemu-parity-on-pi-4) and reviewed E0–E3. Replay the fixed service exchange, template fixture, bounded log saturation, recovery, exhaustion and read-only view on the board. Use a declared board-compatible test channel and the same semantic assertions. Record any instrumentation differences. The fixture can remain synthetic here. Resolve differences before E4. Repeat affected D8 controls on the combined source.
+Require [D8](phase-d.md#milestone-d8--qemu-parity-on-pi-4) and reviewed E0–E3. Replay the fixed service exchange, template fixture, visible log delivery and bounded saturation, recovery, exhaustion and read-only view on the board. Validate the E3 channel on hardware and use the same semantic assertions. A missing channel blocks the replay. Record any instrumentation differences. The fixture can remain synthetic here. Resolve differences before E4. Repeat affected D8 controls on the combined source.
 
 ## Milestone E4 — Storage driver
 

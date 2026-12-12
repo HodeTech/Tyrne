@@ -17,7 +17,7 @@ After [E](phase-e.md), prepare assurance alongside the [F lab work](phase-f.md#e
 
 Accept [the boot measurement decision](#adr-g1-boot-measurement). Establish the actual chain of custody, trusted starting point, measurement scope, storage, verifier and unsupported stages. Distinguish verifying an image before use from recording what was loaded. Neither a firmware setting nor a digest printed by an already running kernel suffices.
 
-On a supported physical target, produce an ordered measurement log including the kernel before entry. Make the log available to an authorized userspace verifier, compare it with a trusted manifest and demonstrate a detectable mismatch. If Pi 4 cannot support the claim, document that limit and use a qualified target. Report the gap on Pi 4 explicitly.
+On a supported physical target, produce an ordered measurement log covering each stage in the declared chain, including the kernel before entry. Explain every stage outside coverage and limit the resulting claim. Make the log available to an authorized userspace verifier, compare it with a signed manifest verified against a trusted key and demonstrate a detectable mismatch. If Pi 4 cannot support the claim, document that limit and use a qualified target. Report the gap on Pi 4 explicitly.
 
 ## Milestone G1.5 — TEE support in the HAL
 

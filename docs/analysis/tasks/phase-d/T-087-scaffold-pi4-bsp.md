@@ -6,7 +6,7 @@
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-086](T-086-decide-pi4-boot-flow.md)
-- **Informs:** [D2 GIC-400](../../../roadmap/phases/phase-d.md#milestone-d2--gic-400-implementation) and [D7 SD-card boot](../../../roadmap/phases/phase-d.md#milestone-d7--sd-card-boot), [T-088](T-088-enable-pi4-serial-output.md) and the normal [T-090](../phase-e/T-090-decide-fixed-services.md) selection
+- **Informs:** [T-088](T-088-enable-pi4-serial-output.md), [D7](../../../roadmap/phases/phase-d.md#milestone-d7--sd-card-boot), [D2](../../../roadmap/phases/phase-d.md#milestone-d2--gic-400-implementation) and the normal [T-090](../phase-e/T-090-decide-fixed-services.md) selection
 - **ADRs required:** [ADR-D1-pi4-boot-flow](../../../roadmap/phases/phase-d.md#adr-d1-pi4-boot-flow) must be Accepted before implementation
 
 ---
@@ -43,7 +43,7 @@ Check the generated ELF against T-086 before using the layout as the basis for D
 - [ ] Format, host tests, host and target Clippy, board builds and applicable QEMU checks pass. Record the exact toolchain and tested sources.
 - [ ] Document and audit all new assembly and unsafe operations per the [unsafe policy](../../../standards/unsafe-policy.md). Obtain the required implementation and separate security reviews.
 - [ ] Update the task index and current focus. Pass the documentation checks and follow [commit style](../../../standards/commit-style.md) with the relevant decision, audit and review references.
-- [ ] Record the D1 milestone review with the linked control flow to the parked path and outstanding physical checks. Retain the separate reference QEMU trace and event count. Move to In Review pending maintainer approval.
+- [ ] Prepare the D1 review evidence with the linked control flow to the parked path and outstanding physical checks. Finalize the business review at milestone closure. Retain the separate reference QEMU trace and event count. Move to In Review pending maintainer approval.
 
 ## Design notes
 

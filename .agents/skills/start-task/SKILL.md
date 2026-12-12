@@ -34,7 +34,7 @@ when-to-use: When the next task in the active milestone becomes ready to pick up
 4. **Fill the body sections:** user story, context, acceptance criteria (concrete and testable), out of scope, approach, definition of done, design notes, references, review history.
 
 5. **Status choice.**
-   - If dependencies are not yet `Done`, start at `Draft` (criteria not settled) or `Ready` (criteria settled, just waiting).
+   - Use `Draft` while criteria or dependencies remain open. Use `Ready` when criteria are settled and dependencies are resolved under the [task lifecycle](../../../docs/analysis/tasks/README.md#status-vocabulary).
    - If the task is being picked up for immediate work, move to `In Progress`.
    - Do not jump straight to `In Review` or `Done`.
 

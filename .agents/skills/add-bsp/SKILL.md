@@ -10,6 +10,8 @@ when-to-use: When adding support for a new hardware target (e.g. Raspberry Pi 4,
 
 For a staged port, use the milestone assignments in the phase plan. The [Pi 4 allocation](../../../docs/roadmap/phases/phase-d.md#applying-the-bsp-procedure) separates the parked ELF, serial observation and integrated scheduler smoke. Track the open items at each review and satisfy the full criteria before declaring a complete port. No stage may defer a prerequisite past its first use.
 
+The register, exception-level and calling-convention checks here target AArch64. The [H3 prerequisites](../../../docs/roadmap/phases/phase-h.md#milestone-h3--first-risc-v-bsp) require the applicable procedure and checklist before any RISC-V implementation.
+
 ## Inputs
 
 Before starting, the agent must have:

@@ -50,7 +50,7 @@ Status transitions are author-driven. Only the maintainer authorizes `Done`.
 1. **Create** the task with the [`start-task`](../../../.agents/skills/start-task/SKILL.md) skill. It copies [`TEMPLATE.md`](TEMPLATE.md) into the right phase folder and assigns the next T-NNN.
 2. **Move to `In Progress`** when work begins. Update [`../../roadmap/current.md`](../../roadmap/current.md) to point at the task.
 3. **Work the acceptance criteria.** Any ADRs listed as dependencies are written (via `write-adr`) before implementation code lands.
-4. **Move to `In Review`** when all criteria appear satisfied. The maintainer's review confirms.
+4. **Move to `In Review`** when all criteria appear satisfied. The maintainer confirms the work. For a milestone-ending task, prepare the [required closure evidence](../reviews/business-reviews/master-plan.md#acceptance-criteria) before approval. Include the QEMU trace and event count alongside the target results. Verify them against the actual integration source before recording Done.
 5. **Move to `Done`** after maintainer-authorized review/merge. Insert the optional `- **date_done:** YYYY-MM-DD` immediately after `Created`, using the real ISO completion date. Omit it while open; do not fabricate historical dates. Update `current.md`; if it was the last task of the milestone, trigger a business review via [`conduct-review`](../../../.agents/skills/conduct-review/SKILL.md).
 
 ## Conventions

@@ -38,7 +38,7 @@ Start with a staging directory and spare media. Separate media and capture check
 ## Definition of done
 
 - [ ] Verify the guide from a clean export, test packaging and capture controls, run affected host and virtual regressions and obtain the applicable independent reviews.
-- [ ] Record the milestone review, remaining observations and evidence references. Distinguish host, emulated and physical results.
+- [ ] Prepare [milestone evidence](../../reviews/business-reviews/master-plan.md#acceptance-criteria), including the reference trace, event count and separate target results. Record any outstanding observations. Finalize the review at milestone closure.
 - [ ] Update task, phase and live pointers as applicable. Run documentation checks and follow [commit style](../../../standards/commit-style.md). Record the reviewed source and move to In Review pending maintainer approval.
 
 ## Design notes

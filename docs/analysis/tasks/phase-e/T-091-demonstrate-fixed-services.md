@@ -38,7 +38,7 @@ Implement the smallest accepted composition. Observe guest state independently f
 ## Definition of done
 
 - [ ] Run format, lint, host and target checks and the applicable ordinary QEMU regressions. Document new unsafe operations and obtain implementation and separate security reviews.
-- [ ] Record the milestone review, remaining observations and evidence references. Distinguish host, emulated and physical results.
+- [ ] Prepare [milestone evidence](../../reviews/business-reviews/master-plan.md#acceptance-criteria), including the reference trace, event count and separate target results. Record any outstanding observations. Finalize the review at milestone closure.
 - [ ] Update task, phase and live pointers as applicable. Run documentation checks and follow [commit style](../../../standards/commit-style.md). Record the reviewed source and move to In Review pending maintainer approval.
 
 ## Design notes

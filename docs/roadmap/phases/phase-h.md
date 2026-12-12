@@ -4,7 +4,7 @@
 
 ## Common port contract
 
-Bring-up may start after D8 under [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md). A port receives credit only after the tested E0–E3 subset is available. Use the [BSP procedure](../../../.agents/skills/add-bsp/SKILL.md) and [evidence guide](../execution.md). Keep one new port selected at a time.
+Bring-up may start after D8 under [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md). A port receives credit only after the tested E0–E3 subset is available. Use the [BSP procedure](../../../.agents/skills/add-bsp/SKILL.md) for AArch64 and the H3 prerequisites below for RISC-V. Use the same [evidence guide](../execution.md) for all three ports. Keep one new port selected at a time.
 
 1. Establish a compliant firmware path and name the exact board, ISA, toolchain, boot medium, diagnostic channel and restoration method. Record exclusions before acquiring target-specific dependencies.
 2. Repeat the D sequence by outcome, from observable reset through interrupts, timer, firmware map and translation. Record platform equivalents for architecture-specific mechanisms.
@@ -21,7 +21,7 @@ Choose one exact model. Accept [the boot-chain decision](#adr-h2-jetson-boot-cha
 
 ## Milestone H3 — First RISC-V BSP
 
-Accept [the target decision](#adr-h3-riscv-target) with a documented, available MMU-capable board. Decide ISA width, extensions, privilege levels, firmware, ABI, interrupt and translation mechanisms. Review any architecture split before modifying the HAL. Demonstrate the same common contract on silicon using the selected architecture's isolation boundary. An MMU-less target needs a separate decision and cannot meet H3.
+Accept [the target decision](#adr-h3-riscv-target) with a documented, available MMU-capable board. Decide ISA width, extensions, privilege levels, firmware, ABI, interrupt and translation mechanisms. Before implementation, require a reviewed RISC-V boot and context checklist and align the BSP procedure and applicable standards through their change process. Map each shared obligation to target-specific evidence for privilege entry, interrupt masking, register and stack conventions, floating-point state, traps, address translation and memory ordering. AArch64 ELs, registers and AAPCS64 checks cannot qualify RISC-V. Review any architecture split before modifying the HAL. Demonstrate the same common contract on silicon using the selected architecture's isolation boundary. An MMU-less target needs a separate decision and cannot meet H3.
 
 ### Phase H closure
 

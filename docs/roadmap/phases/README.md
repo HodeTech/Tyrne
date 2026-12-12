@@ -45,7 +45,7 @@ flowchart TD
 
 ### Deployment and expansion
 
-The next diagram separates lab preparation, the field trial and final phase reviews. H can begin after D8 and needs the tested service subset for credit. J has no outgoing prerequisite edge.
+Prepare G evidence alongside the disconnected prototype. Confirm the exact subset against the offline F3 decision before connection. F4 assembly can precede F5. F4 field operation follows F5.
 
 ```mermaid
 flowchart TD
@@ -59,16 +59,23 @@ flowchart TD
     Field --> Model["G5 · Field assessment"]
     Model --> G["G · Assurance reviewed"]
     Other["G1, G1.5 and G2–G4 complete"] --> G
-    D["D8"] --> H["H · Three ports qualified"]
-    Sub["E0–E3 tested subset"] --> H
-    F --> I["I · Mobile prototype"]
-    G --> I
-    H --> I
-    E --> J["J · Only on request"]
-    G --> J
 ```
 
-F4 assembly can precede F5. F4 field operation follows F5. Prepare G evidence alongside the disconnected prototype and confirm the exact subset against the offline F3 choice before connection. The [four J hooks](phase-j.md#prerequisites-and-hooks) are individually conditional.
+### Additional platforms and opt-in features
+
+H can begin after D8 and needs the tested service subset for credit. I requires completion of F, G and H. J can be selected independently of I. Its [four hooks](phase-j.md#prerequisites-and-hooks) are individually conditional.
+
+```mermaid
+flowchart TD
+    D["D8"] --> Port["H · Begin port"]
+    Port --> H["H · All ports qualified"]
+    Sub["E0–E3 tested subset"] --> H
+    F["F complete"] --> I["I · Mobile prototype"]
+    G["G complete"] --> I
+    H --> I
+    E["E complete"] --> J["J · Only on request"]
+    G --> J
+```
 
 ## Why split by file
 
