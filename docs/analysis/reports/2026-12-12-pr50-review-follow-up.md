@@ -2,11 +2,11 @@
 
 The review examined the tree between main `52fa323` and candidate `72875ee`. The follow-up keeps Phase B.2 active and records the review dispositions against the source and checks that support them.
 
-## T-067 proposed evidence disposition
+## T-067 approved evidence disposition
 
 Keep the accepted whole-phase gate and the existing Track B.2-4 exit criteria. Record the opening T-067 item as partially verified, with the original real-EL0 rejection coverage open. The existing named host cases cover the rejection outcomes. Ordinary QEMU covers the real trap and valid mapping, feature-disabled syscall decode, and exit. Synthetic traces cover the smoke parser. The three original rejection cases have no combined real-EL0, real-BSP execution evidence.
 
-Proposed carry-forward is to settle and verify the open integration evidence before expanding the production EL0 surface to a new capability operation, user buffer or untrusted image. Apply that gate at the earliest such change, with T-067 retaining ownership until it is assigned to an implementing task. The first authorized merge remains subject to the maintainer's decision on this evidence disposition. ADR-0040 option A and the documented track exit criteria remain in effect.
+On 2026-12-12 the maintainer approved this partial disposition and required the remaining integration evidence before the first production EL0 scope expansion involving capability authority, a user buffer or an untrusted image. T-067 retains ownership until an implementing task takes the obligation. [The dated ADR-0040 note](../../decisions/0040-phase-b2-consolidation-bridge.md#2026-12-12--el0-integration-evidence-carry-forward) preserves option A and the Track B.2-4 exit criteria. The evidence and merge decisions are tracked separately.
 
 ## Other findings
 
@@ -38,3 +38,11 @@ Audit: UNSAFE-2026-0030, UNSAFE-2026-0034
 ```
 
 Check the exact final message with `git interpret-trailers --parse` before confirming squash. Include the independent PR follow-up security reviewer once the review is recorded.
+
+## Independent review rounds
+
+Round 1 reviewed `82333e6`. `pr50_r1_code` and `pr50_r1_security` requested stronger witnesses for pre-walk rejection. The correction checks the first excluded VA against a distinct low-page mapping, and separately checks an invalid VA and invalid PA whose indices reach a virgin L0 branch. The provider count observes attempted allocations even if the scratch pool is full. It also retains the prior mapped and unmapped translation witnesses. The strengthened fixture passed QEMU and Clippy.
+
+The code review reproduced an ELF attribution issue using ordinary synthetic input files. The harness now takes a private byte snapshot before any iteration, hashes it, and passes it to every boot. Tests replace the original Cargo file while the harness runs and ensure the two sample launches retain the original digest and workload. A late greeting after the timing marker fails the benchmark. The bounded PL011 amendment now links the prior separate security approval.
+
+Both reviewers independently reproduced the eight historical stack bounds and verified the isolated EL1 fixture. The security reviewer independently verified the existing local raw archive's outer digest and all 530 payloads. The Git-based reproduction supplies reviewer-accessible stack inputs and does not depend on that archive. The archived historical raw streams remain local.

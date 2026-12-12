@@ -19,7 +19,7 @@ The original [Phase B.2 item](../../../roadmap/phases/phase-b2.md) asked for an 
 
 ## Outstanding integration evidence
 
-The original opening item asked for out-of-window memory, supervisor-only page and stale-handle rejections through a real EL0 trap paired with the BSP MMU and dispatch. Those combined executions have no recorded result. The host checks below record rejection, the ordinary guest records real successful dispatch and feature-disabled decode, and the synthetic traces record parser behavior. The opening ledger therefore records partial coverage. [PR #50 review follow-up](../../reports/2026-12-12-pr50-review-follow-up.md#t-067-proposed-evidence-disposition) holds the proposed carry-forward trigger and disposition.
+The original opening item asked for out-of-window memory, supervisor-only page and stale-handle rejections through a real EL0 trap paired with the BSP MMU and dispatch. Those combined executions have no recorded result. The host checks below record rejection, the ordinary guest records real successful dispatch and feature-disabled decode, and the synthetic traces record parser behavior. The opening ledger therefore records partial coverage. On 2026-12-12 the maintainer approved deferring the combined evidence until before the first production EL0 capability, user-buffer or untrusted-image expansion. This task retains the obligation until an implementing task takes it. [Approved disposition](../../reports/2026-12-12-pr50-review-follow-up.md#t-067-approved-evidence-disposition)
 
 ## Acceptance criteria
 

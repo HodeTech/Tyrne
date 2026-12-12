@@ -174,3 +174,7 @@ This dated rider is filed in that same Acceptance commit; the original decision 
 ### 2026-12-12 — Remaining work and reviewed execution
 
 [ADR-0045](0045-phase-b2-reviewed-delivery.md) extends the reviewed-execution exception to the remaining Phase B.2 delivery only. The rule 8 checkpoint may use reviewed HIGH-correctness evidence before merge. T-075 distinguishes the integrated review candidate from the authorized post-merge closure. Neither the exit bar nor the Phase C/D gate changes.
+
+### 2026-12-12 — EL0 integration evidence carry-forward
+
+The maintainer approved the evidence disposition for [T-067](../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) during the PR #50 follow-up. The 141-item ledger records the opening item as partially verified. Host rejection, ordinary EL0 execution and synthetic trace checks retain their stated scopes. The combined end-to-end rejection evidence remains due before the first production EL0 expansion involving capability authority, user buffers or an untrusted image. T-067 owns that obligation until an implementing task takes it. This clarifies evidence accounting under rules 3 and 5. Option A, the Track B.2-4 exit criteria, and the Phase C/D gate continue to govern closure. [PR #50 disposition](../analysis/reports/2026-12-12-pr50-review-follow-up.md#t-067-approved-evidence-disposition)

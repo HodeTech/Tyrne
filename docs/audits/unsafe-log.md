@@ -79,6 +79,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 - **Invariants:** MMIO mapping and offsets follow the existing constructor contract. The operation works with interrupts masked and has a finite number of software polling attempts. Software cannot guarantee an MMIO transaction completes if hardware fails. No safe reference can replace volatile access to the device registers.
 - **Review:** independent security review pending the committed implementation.
 
+**Review recording (2026-12-12, PR #50):** Independent security reviewer `b2step2_r2_security` approved the T-039 bounded PL011 wait in `142317c` and reviewed the ABI wording clarification `4e485f1`. [Step 2 separate security review](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step2.md) records the exact scope.
+
 ### UNSAFE-2026-0006 — `Send` + `Sync` for `QemuVirtCpu`
 
 - **Introduced:** 2026-04-21, T-004 / A5 context-switch implementation.

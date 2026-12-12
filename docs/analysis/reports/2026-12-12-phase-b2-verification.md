@@ -30,7 +30,7 @@ The reviewed coverage adjustments preceded their associated changes. T-060 tests
 
 Rows below follow the order of each [Track sub-breakdown](../../roadmap/phases/phase-b2.md). Repeated observations each have a row and share an owner where the original plan did so. Each task links its reviewed source through the table above or its historical completion record.
 
-| Track | Items | Addressed by task | At kickoff | Measured deferral | Partial with integration evidence outstanding |
+| Track | Items | Addressed by task | At kickoff | Measured deferral | Partial with approved evidence deferral |
 |---|---:|---:|---:|---:|---:|
 | B.2-1 | 12 | 12 | 0 | 0 | 0 |
 | B.2-2 | 58 | 57 | 1 | 0 | 0 |
@@ -164,7 +164,7 @@ Rows below follow the order of each [Track sub-breakdown](../../roadmap/phases/p
 | 17 | Status block compile-time bounds | [T-063](../tasks/phase-b2/T-063-syscall-error-taxonomy-polish.md) | Addressed |
 | 18 | SDK status classification | [T-064](../tasks/phase-b2/T-064-tyrne-user-api-polish.md) | Addressed |
 | 19 | Complete BSP binding and fallback coverage | [T-066](../tasks/phase-b2/T-066-bsp-syscall-context-extraction.md) | Addressed |
-| 20 | EL0 trust-boundary evidence | [T-067](../tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) | Partial. Host rejection and ordinary EL0 integration passed. Combined real-EL0/BSP-MMU rejection evidence is outstanding. |
+| 20 | EL0 trust-boundary evidence | [T-067](../tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) | Partial. Host rejection and ordinary EL0 integration passed. Combined real-EL0/BSP-MMU rejection evidence is deferred with maintainer approval. |
 | 21 | IPC peek generation housekeeping | [T-068](../tasks/phase-b2/T-068-kernel-tests-and-nits-bundle.md) | Addressed |
 | 22 | Endpoint capability self-transfer | [T-068](../tasks/phase-b2/T-068-kernel-tests-and-nits-bundle.md) | Addressed |
 | 23 | Arena full index-domain capacity | [T-068](../tasks/phase-b2/T-068-kernel-tests-and-nits-bundle.md) | Addressed |
@@ -241,7 +241,7 @@ Each ordinary debug/release and feature off/on image recorded two CPU 0 EL0-to-E
 
 The SVC's 272-byte GPR frame and 528-byte FP/SIMD spill occupy 800 bytes of the 4,096-byte task stack. Independent code and security reviewers examined the linked GPR frame pointer, all 128-bit vector saves and restores, FPCR/FPSR and return sequence. The ordinary-image static non-panic bounds include the handler's compiled call paths and the save area. They are 2,000 bytes for debug (2,096 bytes of headroom), 1,264 for release without the console (2,832 bytes), and 1,616 for release with the console (2,480 bytes). The debug perf-only and paired variants each bound at 2,016 bytes (2,080 bytes of headroom). Release perf-only bounds at 1,488 bytes (2,608 bytes) and release paired at 1,984 bytes (2,112 bytes). All eight stack-metadata builds had a matching stock `.text` section. The archive includes the exact call-graph inputs and reproducible bounds. The restored destination stack owns its subsequent work after a switch. Ordinary scalar smoke exercises accepted or rejected calls and exit. The FP/SIMD value contract and parked yield are verified by linked code and source review. IRQ stack high-water and asynchronous preservation are C3 obligations.
 
-Source tags in Rust and assembly match the unsafe-log heading set in both directions. The count is 33 entries, 32 Active and one Removed. From pre-bridge `400dec0` to the candidate there are 48 → 93 dated amendments and 180 inserted lines with zero deletions. T-069 supplied five source corrections and Step 11 supplied the boot-storage and vector addenda. The retained historical heading for UNSAFE-2026-0030 still resolves.
+At the initial PR revision `72875ee`, source tags in Rust and assembly matched the unsafe-log headings in both directions. That revision has 33 entries, 32 Active and one Removed. From pre-bridge `400dec0` to that revision there are 48 → 93 dated amendments and 180 inserted lines with zero deletions. The PR follow-up adds the opt-in mapper test entry UNSAFE-2026-0034 and append-only review recordings. T-069 supplied five source corrections and Step 11 supplied the boot-storage and vector addenda. The retained historical heading for UNSAFE-2026-0030 still resolves.
 
 ### Architecture and review indexes
 
@@ -249,7 +249,7 @@ Source tags in Rust and assembly match the unsafe-log heading set in both direct
 
 ## Carry-forwards and integration
 
-- [T-067](../tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) owns the outstanding combined EL0 rejection evidence. The out-of-window, supervisor-page and stale-handle cases currently have host evidence. The proposed gate is before the first production EL0 capability, buffer or untrusted-image expansion. [PR #50 review follow-up](2026-12-12-pr50-review-follow-up.md#t-067-proposed-evidence-disposition)
+- [T-067](../tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) owns the outstanding combined EL0 rejection evidence. The out-of-window, supervisor-page and stale-handle cases currently have host evidence. The maintainer approved retaining the evidence gate before the first production EL0 capability, buffer or untrusted-image expansion. [PR #50 review follow-up](2026-12-12-pr50-review-follow-up.md#t-067-approved-evidence-disposition)
 
 - Keep the generic user-copy frame cache deferred until the first production syscall with a real non-console buffer. The largest measured checked two-page median remained below 3 µs in both profiles. The future design must preserve the full initial probe, live permission checks and backing lifetime. [T-073 measurement](../reviews/performance-optimization-reviews/2026-12-12-phase-b2-user-copy.md)
 - The [Phase C readiness index](../../roadmap/phases/phase-c.md#phase-c-readiness-index) lists the SMP, scheduler, IRQ, MMU and lifecycle gates. Both entry ownership gates and same-address-space mutation exclusion precede secondary enablement. Per-task fault containment remains with Phase E. The single-core baseline is recorded in T-074.

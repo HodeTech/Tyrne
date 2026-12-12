@@ -21,7 +21,7 @@ class HarnessTests(unittest.TestCase):
         for profile in ("debug", "release"):
             elf = target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt"
             elf.parent.mkdir(parents=True)
-            elf.write_text("synthetic fixture, never executed")
+            elf.write_text(f"synthetic {profile} fixture, never executed")
         shutil.copy2(Path(__file__).with_name("perf-harness.sh"), self.root / "tools/perf-harness.sh")
         scripts = {
             "tools/run-qemu.sh": '''#!/usr/bin/env bash
@@ -31,7 +31,8 @@ if [[ "${1:-}" == --release ]]; then
     profile=release
     shift
 fi
-[[ "$#" -eq 1 && "$1" == "$PERF_FIXTURE_TARGET/aarch64-unknown-none/$profile/tyrne-bsp-qemu-virt" ]]
+input="$PERF_FIXTURE_TARGET/aarch64-unknown-none/$profile/tyrne-bsp-qemu-virt"
+[[ "$#" -eq 1 && "$1" != "$input" && "$(cat "$1")" == "synthetic $profile fixture, never executed" ]]
 count=0
 [[ ! -f "$PERF_COUNTER" ]] || count=$(cat "$PERF_COUNTER")
 count=$((count + 1))
@@ -39,7 +40,7 @@ echo "$count" > "$PERF_COUNTER"
 case "$PERF_SAMPLES" in
  zero) exit 1 ;;
  partial) [[ "$count" -ne 1 ]] || exit 1 ;;
- replace) printf 'replacement ELF' > "$1" ;;
+ replace) printf 'replacement ELF' > "$input" ;;
 esac
 case "$PERF_GREETING" in
  on) printf 'hello from userspace\r\n' ;;
@@ -47,6 +48,7 @@ case "$PERF_GREETING" in
  double) printf 'hello from userspace\nhello from userspace\n' ;;
 esac
 echo "tyrne: boot-to-end elapsed = $((count * 1000000)) ns"
+if [[ "$PERF_GREETING" == late ]]; then echo 'hello from userspace'; fi
 ''',
             "bin/qemu-system-aarch64": "#!/usr/bin/env bash\necho 'QEMU fixture version'\n",
             "bin/rustc": "#!/usr/bin/env bash\necho 'rustc fixture compiler'\n",
@@ -172,18 +174,23 @@ esac
 
     def test_mixed_and_duplicate_greetings_are_rejected(self):
         for greeting, diagnostic in (("mixed", "console workload changed"),
-                                     ("double", "unexpected hello greeting count (2)")):
+                                     ("double", "unexpected hello greeting count (2)"),
+                                     ("late", "hello greeting followed the timing marker")):
             with self.subTest(greeting=greeting):
                 self.env["PERF_GREETING"] = greeting
                 run = self.run_harness(2)
                 self.assertEqual(run.returncode, 1)
                 self.assertIn(diagnostic, run.stderr)
 
-    def test_replaced_elf_cannot_be_attributed_to_its_original_digest(self):
+    def test_replaced_cargo_output_does_not_change_the_measured_snapshot(self):
+        original = Path(self.env["PERF_FIXTURE_TARGET"]) / "aarch64-unknown-none/debug/tyrne-bsp-qemu-virt"
+        digest = hashlib.sha256(original.read_bytes()).hexdigest()
         self.env["PERF_SAMPLES"] = "replace"
-        run = self.run_harness(1)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("kernel ELF changed", run.stderr)
+        run = self.run_harness(2)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(original.read_text(), "replacement ELF")
+        self.assertIn("| Iterations valid | 2 |", self.report().read_text())
+        self.assertIn(f"| Kernel ELF SHA-256 | `{digest}` |", self.report().read_text())
 
     def test_failed_measurement_stays_failed_through_explicit_bash_tee(self):
         self.env["PERF_SAMPLES"] = "zero"

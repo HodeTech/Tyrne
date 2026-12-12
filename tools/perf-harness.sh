@@ -60,6 +60,8 @@ export LC_ALL=C
 # flight.
 CURRENT_CMD_PID=""
 CURRENT_WATCHDOG_PID=""
+SNAPSHOT_DIR=""
+SNAPSHOT_ELF=""
 # Idempotent by construction: if both globals are empty (i.e., between
 # iterations) the function is a no-op; if either holds a stale PID (process
 # already exited) `kill -KILL` returns ESRCH which `2>/dev/null || true` swallows.
@@ -72,6 +74,11 @@ cleanup_in_flight() {
     fi
     if [[ -n "$CURRENT_WATCHDOG_PID" ]]; then
         kill -KILL "$CURRENT_WATCHDOG_PID" 2>/dev/null || true
+    fi
+    if [[ -n "$SNAPSHOT_DIR" ]]; then
+        if [[ -n "$SNAPSHOT_ELF" ]]; then rm -f "$SNAPSHOT_ELF"; fi
+        rmdir "$SNAPSHOT_DIR"
+        SNAPSHOT_DIR=""
     fi
 }
 # Three traps with distinct semantics:
@@ -204,11 +211,17 @@ if ! command -v qemu-system-aarch64 >/dev/null 2>&1; then
     exit 1
 fi
 
+# Every sample boots this private byte snapshot. Other Cargo builds can
+# replace the original output path while the measurement is running.
+SNAPSHOT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tyrne-perf-elf.XXXXXXXX")
+SNAPSHOT_ELF="$SNAPSHOT_DIR/tyrne-bsp-qemu-virt"
+cp "$KERNEL_ELF" "$SNAPSHOT_ELF"
+
 elf_sha256() {
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum < "$KERNEL_ELF"
+        sha256sum < "$SNAPSHOT_ELF"
     else
-        shasum -a 256 < "$KERNEL_ELF"
+        shasum -a 256 < "$SNAPSHOT_ELF"
     fi | awk 'NR == 1 { print $1 }'
 }
 
@@ -312,23 +325,30 @@ while [[ "$i" -le "$ITERATIONS" ]]; do
     # expected outcome on a *successful* iteration).
     OUTPUT=""
     set +e
-    OUTPUT=$(run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG "$KERNEL_ELF" 2>&1)
+    OUTPUT=$(run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG "$SNAPSHOT_ELF" 2>&1)
     set -e
 
     # Keep the first timing sample and count exact ordinary-console greetings
     # in the same run. Reject mixed workloads before aggregating samples.
-    read -r SAMPLE GREETINGS < <(awk '
+    read -r SAMPLE GREETINGS LATE_GREETINGS < <(awk '
         { sub(/\r$/, "") }
-        $0 == "hello from userspace" { greetings++ }
+        $0 == "hello from userspace" {
+            if (sample == "") greetings++
+            else late++
+        }
         sample == "" && /boot-to-end elapsed = [0-9]+ ns/ {
             sub(/.*boot-to-end elapsed = /, "")
             sub(/ ns.*/, "")
             sample = $0
         }
-        END { print (sample == "" ? "-" : sample), greetings + 0 }
+        END { print (sample == "" ? "-" : sample), greetings + 0, late + 0 }
     ' <<< "$OUTPUT")
 
     if [[ "$SAMPLE" != "-" ]]; then
+        if [[ "$LATE_GREETINGS" -ne 0 ]]; then
+            echo "error: hello greeting followed the timing marker in iteration $i" >&2
+            exit 1
+        fi
         if [[ "$GREETINGS" -gt 1 || ( -n "$REQUIRE_CONSOLE" && "$GREETINGS" -ne 1 ) ]]; then
             echo "error: unexpected hello greeting count ($GREETINGS) in iteration $i" >&2
             exit 1
@@ -356,11 +376,6 @@ done
 
 END_EPOCH=$(date +%s)
 WALL_S=$((END_EPOCH - START_EPOCH))
-
-if [[ -n "$REPORT_CONTEXT" && "$(elf_sha256)" != "$KERNEL_SHA256" ]]; then
-    echo "error: kernel ELF changed or could not be hashed during measurements" >&2
-    exit 1
-fi
 
 VALID_COUNT=${#SAMPLES[@]}
 if [[ "$VALID_COUNT" -eq 0 ]]; then

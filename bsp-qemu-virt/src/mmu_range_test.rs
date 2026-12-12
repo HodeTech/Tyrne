@@ -55,8 +55,10 @@ pub(crate) fn run(pmm: &mut BspPmm, console: &dyn Console) {
         let mut space = unsafe { mmu.create_address_space(root) };
         let low = VirtAddr(0);
         let last = VirtAddr(TTBR0_END - PAGE_SIZE);
-        let unused = VirtAddr(last.0 - PAGE_SIZE);
+        // A virgin L0 branch detects an intermediate allocation attempt.
+        let unused = VirtAddr(1 << 39);
         let invalid = VirtAddr(TTBR0_END);
+        let invalid_cold = VirtAddr(TTBR0_END + unused.0);
         let bad_pa = PhysFrame::from_aligned(PhysAddr(IPS_END)).expect("aligned IPS boundary");
         let last_pa =
             PhysFrame::from_aligned(PhysAddr(IPS_END - PAGE_SIZE)).expect("aligned final IPS page");
@@ -79,7 +81,19 @@ pub(crate) fn run(pmm: &mut BspPmm, console: &dyn Console) {
         let mapped = frames.pmm.stats();
         let requests = frames.requests;
         assert_eq!(
-            mmu.map(&mut space, invalid, data, flags, &mut frames).err(),
+            mmu.map(
+                &mut space,
+                invalid,
+                last_pa,
+                MappingFlags::empty(),
+                &mut frames
+            )
+            .err(),
+            Some(MmuError::AddressOutOfRange),
+        );
+        assert_eq!(
+            mmu.map(&mut space, invalid_cold, data, flags, &mut frames)
+                .err(),
             Some(MmuError::AddressOutOfRange),
         );
         // A typed numeric PA outside this IPS is never dereferenced or installed.
