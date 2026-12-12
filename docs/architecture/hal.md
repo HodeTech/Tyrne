@@ -81,7 +81,7 @@ One token holds the decoded line, issuing controller type and nonzero-sized inst
 
 [`Timer`](../../hal/src/timer.rs), [ADR-0010](../decisions/0010-timer-trait.md), has `now_ns`, `arm_deadline(absolute_ns)`, `cancel_deadline` and `resolution_ns`. QEMU uses the virtual generic-timer family: CNTVCT for reads, CNTV_CVAL/CNTV_CTL for deadlines. Counter-to-nanosecond conversion rounds down with saturating arithmetic; nanosecond-to-tick conversion rounds up so a sub-tick deadline is not programmed early. Resolution rounds the period and clamps it to at least one nanosecond.
 
-The HAL reports counter-derived timestamps. Default boot measures elapsed time by subtraction. Arming enables the virtual timer PPI and cancellation disables it. [IRQ qualification](exceptions.md#dispatch-flow-irq-path) uses the banked compare directly with the same source.
+The HAL reports counter-derived timestamps. Default boot measures elapsed time by subtraction. Under [ADR-0056](../decisions/0056-pinned-timer-handles.md) only the executing owner may use its published handle to arm or cancel a deadline. Arming enables the virtual timer PPI and cancellation disables it. A mismatched handle stops before the requested update. Shutdown may still mask the local timer and notify peers. [IRQ qualification](exceptions.md#dispatch-flow-irq-path) uses the banked compare directly with the same source.
 
 #### `Console`
 

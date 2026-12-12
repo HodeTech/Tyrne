@@ -38,3 +38,5 @@ The local [ADR-0044](../../../decisions/0044-review-evidence-retention.md) archi
 ## Verdict
 
 **Approve** the corrected C1 startup prerequisite. The parked peers establish no evidence for concurrent dispatch.
+
+**Evidence limit, 2026-12-12.** The reported QEMU 8.2.2 subset has no separately retained raw transcript in the C1 archive. Treat it as a historical observation only. The PR recheck identifies its own QEMU version and scope.

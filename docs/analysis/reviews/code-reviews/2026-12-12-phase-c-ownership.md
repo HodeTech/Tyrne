@@ -41,3 +41,5 @@ The local [ADR-0044](../../../decisions/0044-review-evidence-retention.md) evide
 ## Verdict
 
 **Approve** the corrected ownership prerequisite. Peer entry, hardware rendezvous and admission remain outside this review.
+
+**Scope correction, 2026-12-12.** C2 used linked stack budgets. Runtime stack high-water observations belong to C3. No C2 high-water measurement is inferred from the later workload.

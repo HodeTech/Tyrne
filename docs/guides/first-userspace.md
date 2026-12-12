@@ -2,7 +2,7 @@
 
 Build and observe `userland/hello`, Tyrne's first real EL0 program. It runs in its own address space, attempts a capability-gated console syscall, then exits through the real lower-EL exception vector. This guide explains the current reference BSP's path and its limits.
 
-**Refresh status:** In Review — T-050; both fresh code/security rounds complete, maintainer review pending. **Verified:** 2026-10-13, source `75de2ba90e151bae33e14d2db4a8278837e7775d`; [fresh build/trace evidence](../analysis/reports/2026-10-13-t050-entry-document-verification.md).
+**T-050 completed 2026-10-16.** For current multicore validation see [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md). **Original verification:** 2026-10-13, source `75de2ba90e151bae33e14d2db4a8278837e7775d`; [fresh build/trace evidence](../analysis/reports/2026-10-13-t050-entry-document-verification.md).
 
 ## Goal
 
@@ -11,8 +11,8 @@ Run the debug and release EL0 smoke, distinguish a returning console syscall fro
 ## Prerequisites
 
 - Follow the [QEMU guide prerequisites](run-under-qemu.md#prerequisites): pinned Rust, `aarch64-unknown-none`, `llvm-tools-preview`, and QEMU aarch64.
-- Run commands from the repository root. Bounded smoke needs `timeout` or Perl.
-- Build userland before the BSP, matching profiles. Its `build.rs` requires the generated, ignored `userland/hello/hello.bin` before compilation.
+- Run commands from the repository root. Bounded smoke needs Python 3.
+- Build userland before the BSP, matching profiles. Its `build.rs` requires the generated, ignored `userland/hello/hello.<profile>.bin` before compilation.
 
 ## Steps
 
@@ -46,7 +46,7 @@ Run the debug and release EL0 smoke, distinguish a returning console syscall fro
    tools/run-qemu.sh --release
    ```
 
-   Both profiles write the same `hello.bin`; rebuild matching userland before switching the BSP's profile. Plain kernel build/run aliases do not orchestrate userland.
+   The BSP selects `hello.debug.bin` or `hello.release.bin`. Rebuild matching userland after source changes. Plain kernel build/run aliases do not orchestrate userland.
 
 3. **Inspect the printed raw-log path.** Smoke's `--int` enables QEMU `-d int,unimp` (exception and unimplemented-operation logging), not instruction tracing. Inspect the path printed by that run:
 
@@ -142,7 +142,7 @@ Separate kernel-image/physmap permissions and full per-section W^X are future wo
 
 ## Troubleshooting
 
-- **hello.bin missing:** run the matching-profile userland build first; the kernel aliases alone do not generate it.
+- **Missing profile image.** run the matching-profile userland build first; the kernel aliases alone do not generate it.
 - **No release greeting:** expected. Investigate missing exit/completion instead.
 - **QEMU remains running after completion:** Task A spins and never yields; bounded smoke terminates QEMU after its timeout, then judges the captured markers/fault classes. Interactive runs need Ctrl-A x. Idle/timer-IRQ delivery is not exercised by this default path.
 - **Silent fault or unexpected exception:** inspect the exact PID-scoped log path printed by the runner, then use the [BSP boot checklist](../standards/bsp-boot-checklist.md). Do not treat host tests as a substitute for EL0 smoke.

@@ -58,3 +58,7 @@ PC-03/06/09/10. Do not infer core entry from --smp cardinality, WFE from PSCI OF
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Codex and two independent rounds | [Implementation, guest evidence and corrections](../../reviews/code-reviews/2026-12-12-phase-c-startup.md), [security](../../reviews/security-reviews/2026-12-12-phase-c-startup.md) and [C1 review](../../reviews/business-reviews/2026-12-12-phase-c1.md). In Review pending maintainer integration. |
+
+## PR 51 clarification, 2026-12-12
+
+C1 recording and observer commits are indexed under the [dated trailer mapping](../../reports/2026-12-12-pr51-recheck.md#historical-trailers).

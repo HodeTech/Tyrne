@@ -4,6 +4,8 @@
 
 ## Review map
 
+The [delivery record](../reviews/business-reviews/2026-12-12-phase-c-integration.md#delivery-record) also identifies the preparatory revisions. See the [PR recheck](2026-12-12-pr51-recheck.md) for later corrections, control coverage and evidence recovery.
+
 Compare the [B.2 merge](2026-12-12-pr50-merged-source.md) `ad62fcad9c2e32721e55745b757413b25b05d5e3` to `35bd4e610b34194a928a155ecab2bee84c5cc20f`, tree `6079a8d417cec096a32a2d25154f7d1b180065da`. The 14 local groups cover the clean candidate at that revision, including the host retry below. A [tooling-only follow-up](#second-round-recheck) binds the final observer and timing reports to their own revision. The first pass on `ad9b8f6` remains separately archived. The [task index](../tasks/phase-c/README.md) carries the full acceptance checklists and simulation mappings. The [phase ledger](../../roadmap/phases/phase-c.md#adr-ledger-for-phase-c) resolves the five decisions accepted before implementation. ADR-0053 and ADR-0054 later superseded only the admitted SGIR and isolated shared-tree clauses of ADR-0051. The [59 dispositions](../../roadmap/phases/phase-c.md#phase-c-readiness-index) preserve the differences from historical proposals.
 
 | Milestone and review | Task | Decision or implementation commits, inclusive | Integrated disposition |
@@ -93,7 +95,7 @@ Twelve performance harness fixtures, 75 QEMU argument cases, ShellCheck and the 
 
 Local evidence lives beside the repository under `../Tyrne-review-evidence/2026-12-12-phase-c/` in accordance with [ADR-0044](../../decisions/0044-review-evidence-retention.md). No raw payload is in Git or published. Fresh extraction verified each manifest. Use the first archive for all 14 groups, including both release comparisons. Use the second for the R2 fixture, focused reruns and explicit boot topology. The older two integration archives retain the original run and C2 comparison.
 
-A separate clean development copy at `4cb5913` ran the workflow's serial QEMU shell steps in 332.6 s locally before R1 corrections. This excludes tool installation, cache management, upload and hosted infrastructure. It provides an ordering check only. The actual PR must confirm the ten-minute hosted budget with the additional readback controls.
+The historical serial replay at `4cb5913` demonstrated the command order. Its separate wall-clock reading was not retained with the raw evidence. Use the hosted job duration to assess the current 20-minute limit.
 
 | Archive | Payload files | SHA-256 |
 |---|---:|---|

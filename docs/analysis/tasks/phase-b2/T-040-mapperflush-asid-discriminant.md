@@ -3,8 +3,8 @@
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
 - **Status:** Done
-- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** Phase C Milestone C5, multi-core TLB shootdown ([`phase-c.md`](../../../roadmap/phases/phase-c.md))

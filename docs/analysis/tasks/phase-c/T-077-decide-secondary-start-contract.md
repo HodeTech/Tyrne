@@ -57,3 +57,7 @@ PC-01/02/03/10/12. This task owns the opening baseline refresh; later tasks refe
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Opening comparison | [PR 50 exact merged baseline](../../reports/2026-12-12-pr50-merged-source.md) and [independent verification](../../reports/2026-12-12-pr50-approval.md) complete. The separate QMP observation establishes the startup conditions only. |
 | 2026-12-12 | Delegated decision | [Code](../../reviews/code-reviews/2026-12-12-phase-c-start-design.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-start-design.md) reviews and corrected proposal reread through `349a92e`. Accepted C1 design. Rows 1, 3–5 require T-079 tests and entry audit, row 2 also requires T-078 PMM, storage and table reservation checks. |
+
+## PR 51 clarification, 2026-12-12
+
+The original design code review reached `349a92e`. The original security R2 reached `3505247`. The [dated independent recheck](../../reports/2026-12-12-phase-c-checklist.md) covers the remaining six-file delta through `349a92e`.

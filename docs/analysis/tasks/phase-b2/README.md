@@ -4,7 +4,7 @@ Tasks belonging to [Phase B.2 — Consolidation & Hardening](../../../roadmap/ph
 
 The opening 46 tasks date to 2026-10-11. The readiness sweep added T-076 for two v1 source documentation corrections. Task IDs continue the project-wide sequence from Phase B's T-029. [Coverage](#coverage) maps the 141 opening items; the [pre-merge verification packet](../../reports/2026-12-12-phase-b2-verification.md) records their dispositions. The 71 polish items form an opportunistic backlog. T-036 and T-056 were optional for phase exit and completed in Tracks B.2-1 and B.2-2 respectively.
 
-**Closed 2026-12-12.** All 47 tasks are Done following [PR 50 and verified integration](../../reports/2026-12-12-pr50-merged-source.md). T-067 retains the approved exposure-bound evidence obligation. The execution instructions and dated snapshots below describe the delivery history.
+**Closed 2026-12-12.** All 47 tasks are Done following [PR 50 and verified integration](../../reports/2026-12-12-pr50-merged-source.md). On 2026-12-12 [T-082](../phase-c/T-082-enable-preemptive-scheduling.md) discharged the combined guest obligation inherited from T-067. The execution instructions and dated snapshots below describe the delivery history.
 
 ## How to use this folder
 

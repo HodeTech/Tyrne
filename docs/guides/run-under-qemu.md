@@ -28,7 +28,7 @@ Boot the single-core diagnostic kernel, observe the userspace greeting, task exi
   qemu-system-aarch64 --version
   ```
 
-- For automated smoke runs, either coreutils `timeout` (normally present on Linux) or Perl (present on macOS).
+- For automated smoke runs, Python 3 for the process deadline and the pinned Rust LLVM tools for linked witnesses.
 
 ## Steps
 
@@ -38,7 +38,7 @@ Boot the single-core diagnostic kernel, observe the userspace greeting, task exi
    cargo --version
    ```
 
-2. **Build userland, then the kernel.** The BSP embeds `userland/hello/hello.bin`; it must exist before the kernel build. Always rebuild userland for the matching profile before rebuilding the kernel, including when switching profiles.
+2. **Build userland, then the kernel.** The BSP embeds `userland/hello/hello.<profile>.bin`; it must exist before the kernel build. Always rebuild userland for the matching profile before rebuilding the kernel, including when switching profiles.
 
    ```sh
    tools/build-userland.sh
@@ -61,7 +61,7 @@ Boot the single-core diagnostic kernel, observe the userspace greeting, task exi
 
    ```sh
    qemu-system-aarch64 \
-       -M virt \
+       -accel tcg -M virt,gic-version=2,virtualization=off,secure=off -no-reboot \
        -cpu cortex-a72 \
        -m 128M \
        -smp 1 \
@@ -95,7 +95,7 @@ For a bounded run that builds both images first, captures the trace and checks t
 tools/smoke.sh --debug-console --int --timeout 5
 ```
 
-The command prints its trace path and exits after the budget; a timeout after successful completion is expected. An explicit ELF path skips both builds. Increase the budget on a slower host.
+The single-core guest must stay up until the harness ends the observation. An early process exit, including status zero, fails even after every marker. A reset exits QEMU under `-no-reboot`. The SMP observer instead pauses the guest and checks its state over QMP. An explicit ELF path skips both builds. Add `--expect-sha256 HEX` to verify a private copy against a known digest. Build matching userland once per profile and after each source change. The BSP selects `hello.debug.bin` or `hello.release.bin` independently of the legacy inspection copy `hello.bin`. Increase the budget on a slower host.
 
 For an interactive release build, use matching userland and kernel profiles:
 
@@ -186,11 +186,11 @@ The helper prints the exception-log path. Inspect it for unexpected fault classe
 
 ## Verify asynchronous timer entry
 
-From a clean checkout set `dest=$(mktemp -d)` and run `tools/test-irq.sh "$dest"`. Use a QEMU build with GIC CPU interface and PPI trace events enabled. [QEMU 8.2](https://github.com/qemu/qemu/blob/v8.2.2/target/arm/helper.c#L10677-L10683) relies on guest SPSR checks. [QEMU 9](https://github.com/qemu/qemu/blob/v9.0.0/target/arm/helper.c) and later must also expose the exact saved flags in the trace. The script builds debug and release images both with and without `debug-console`, checks linked registers and executes 1, 2 and 4 CPUs under TCG. Inspect each log for the ELF digest, QMP park snapshot and precise IRQ counts. Private copies exercise privileged timer and DAIF writes. Synthetic rejection and the intentional missing-completion timeout are labeled separately. Use `python3 tools/reproduce-svc-stack-budget.py --revision HEAD --irq --tested "$dest"` for committed source stack bounds and omit `--irq` for the separate cooperative SVC budget.
+From a clean checkout set `dest=$(mktemp -d)` and run `tools/test-irq.sh "$dest"`. Use a QEMU build with GIC CPU interface and PPI trace events enabled. [QEMU 8.2](https://github.com/qemu/qemu/blob/v8.2.2/target/arm/helper.c#L10677-L10683) relies on guest SPSR checks. [QEMU 9](https://github.com/qemu/qemu/blob/v9.0.0/target/arm/helper.c) and later must also expose the exact saved flags in the trace. The script builds debug and release images both with and without `debug-console`, checks linked registers and executes 1, 2, 3 and 4 CPUs under TCG. Inspect each log for the ELF digest, QMP park snapshot and precise IRQ counts. Private copies exercise privileged timer and DAIF writes. Synthetic rejection and the intentional missing-completion timeout are labeled separately. Use `python3 tools/reproduce-svc-stack-budget.py --revision HEAD --irq --tested "$dest"` for committed source stack bounds and `python3 tools/reproduce-svc-stack-budget.py --revision HEAD` for the separate cooperative SVC budget. The second command takes neither run-mode flags nor a tested-guest directory.
 
 ## Exercise pinned preemption
 
-Use a clean checkout or stage the complete change before running the private export tools. The printed Git tree identifies their inputs. From the repository root run the following commands against committed source.
+Private exports require a clean HEAD, including the index and all non-ignored untracked files. The tools print the commit and tree they archive. From the repository root run the following commands against committed source.
 
 ```sh
 dest=$(mktemp -d)
@@ -205,11 +205,11 @@ Use `--case readback` to change the expected TTBR0 value after a verified first 
 
 Use `--case sleep` on the preemption harness for three explicit yielding suspensions. The private fixture publishes work before the poll, after the poll and while CPU 0 sleeps. It extends two local compares so QMP can capture masked sleep on both sides of the work and stop publications. The final resume exits with 42. Ordinary yielding remains runnable. Separate cases check missing table and window, a damaged return with a simulated absent acknowledgement, and actual panic entry. The boundary guest maps an otherwise readable user page just outside the window, leaves a hole after a full printable chunk and retains a supervisor-only page. A stale send with a live transferable capability is followed by a successful enqueue through a valid handle to the same private endpoint.
 
-The normal, panic and exception images each cover 1/2/4 CPUs and both console states in debug and release. Private controls also verify a conflicting window with no table, exact faulting PC and syndrome, per-owner cause, and the number of authorized returns. A private counter separates returning IRQs from peers that saw failure in the service path. The sleep fixture requires prompt QMP polling during its extended compares. A missed observation fails the test even on a slow host.
+The normal image covers 1/2/3/4 CPUs. Panic and exception controls cover 1/2/4 CPUs. Both profiles and both console settings exercise these runs. Private controls also verify a conflicting window with no table, exact faulting PC and syndrome, per-owner cause, and the number of authorized returns. A private counter separates returning IRQs from peers that saw failure in the service path. The sleep fixture requires prompt QMP polling during its extended compares. A missed observation fails the test even on a slow host.
 
 ## Verify cross-core IPC
 
-Stage the complete input before the private export, then use a clean commit for stack comparison. The command requires the C3 trace events and `gic_dist_write`.
+Use the same clean commit for guest export and stack comparison. The command requires the C3 trace events and `gic_dist_write`.
 
 ```sh
 dest=$(mktemp -d)
@@ -217,11 +217,11 @@ python3 tools/test-remote-ipc.py --artifacts "$dest/remote"
 python3 tools/reproduce-svc-stack-budget.py --revision HEAD --remote --tested "$dest/remote"
 ```
 
-The first command builds the opt-in `remote-ipc` image and checks one local pair plus repeated two- and four-CPU pairs. Filter with `--case normal` for these runs only. Disposable exports use [private hooks](../../tools/remote-proof.rs) with one linked mode byte. The `sleep` and `no-work` controls require QMP to witness CPU 1 asleep before the same delivery. The first interrupt on resume must complete the CPU 0 work token before any tick. Suppressing it leaves the peer there while the sender completes four timer interrupts and holds under masks for a stable observation. The `retry` case holds the domain over a rejected offer and forces the valid offer through Busy before one commit. In `early`, a waiting receiver exits and the sender retains its offered ticket after StaleHandle. The workload must be rejected after retirement. The `panic` control requires actual contention on CPU 2 while CPU 1 sleeps. It forces CPU 2 through the retry cutoff after the owner fails. The `fault` control stops after committing and unlocking. `no-stop`, `late` and `missing` distinguish a lost wake, a new failure despite full acknowledgement and a missing acknowledgement despite a parked PC. The `readback` case delays CPU 1’s startup probe until CPU 0 has masked interrupts for the first client root switch. That probe must remain pending. CPU 1 consumes the opposite probe and sleeps with its timer disabled. The client root check then uses the mismatched expectation. CPU 0 must publish failure before the client can make a syscall. A directed stop must wake CPU 1 and both owners must acknowledge. The `setup` case requires completion and rejection of a premature work token before entry. Each control prints the tested ELF digest, terminal state and raw GIC events. Deadline diagnostics restrict the QMP capture to CPU number, PC, SP when present and PSTATE. A missed sleep sample is a failed run.
+The first command builds the opt-in `remote-ipc` image and checks one local pair plus repeated two-, three- and four-CPU runs. Filter with `--case normal` for these runs only. Disposable exports use [private hooks](../../tools/remote-proof.rs) with one linked mode byte. The `sleep` and `no-work` controls require QMP to witness CPU 1 asleep before the same delivery. The first interrupt on resume must complete the CPU 0 work token before any tick. Suppressing it leaves the peer there while the sender completes four timer interrupts and holds under masks for a stable observation. The `retry` case holds the domain over a rejected offer and forces the valid offer through Busy before one commit. In `early`, a waiting receiver exits and the sender retains its offered ticket after StaleHandle. The workload must be rejected after retirement. The `panic` control requires actual contention on CPU 2 while CPU 1 sleeps. It forces CPU 2 through the retry cutoff after the owner fails. The `fault` control stops after committing and unlocking. `no-stop`, `late` and `missing` distinguish a lost wake, a new failure despite full acknowledgement and a missing acknowledgement despite a parked PC. The `readback` case delays CPU 1’s startup probe until CPU 0 has masked interrupts for the first client root switch. That probe must remain pending. CPU 1 consumes the opposite probe and sleeps with its timer disabled. The client root check then uses the mismatched expectation. CPU 0 must publish failure before the client can make a syscall. A directed stop must wake CPU 1 and both owners must acknowledge. The `setup` case requires completion and rejection of a premature work token before entry. Each control prints the tested ELF digest, terminal state and raw GIC events. Deadline diagnostics restrict the QMP capture to CPU number, PC, SP when present and PSTATE. A missed sleep sample is a failed run.
 
 ## Verify shared translation completion
 
-Start from a clean checkout of the revision under review. The guest builder exports the Git index. The stack comparison rebuilds HEAD and requires matching executable bytes.
+Start from a clean checkout of the revision under review. The guest builder exports the verified HEAD commit. The stack comparison rebuilds HEAD and requires matching executable bytes.
 
 ```sh
 dest=$(mktemp -d)
@@ -229,7 +229,7 @@ python3 tools/test-memory.py --artifacts "$dest/memory"
 python3 tools/reproduce-svc-stack-budget.py --revision HEAD --memory --tested "$dest/memory"
 ```
 
-Use `--case normal` on the first command for the 12 debug/release, console off/on and 1/2/4 CPU combinations. The command repeats each SMP configuration three times and requires a work interrupt during active EL0 execution in the group. Each `memory-check` image performs the [C5 protocol](../architecture/memory-management.md#shared-translation-completion) and then the C4 IPC workload. The log includes the tree, ELF digest, CPU reports, three counter samples and the terminal verdict. The samples are elapsed virtual ticks for the entire memory interval, the summed maintenance sections and those sections including the synchronization rounds. They overlap. Do not add them.
+Use `--case normal` on the first command for the 16 debug/release, console off/on and 1/2/3/4 CPU combinations. The command repeats each SMP configuration three times and requires a work interrupt during active EL0 execution in the group. Each `memory-check` image performs the [C5 protocol](../architecture/memory-management.md#shared-translation-completion) and then the C4 IPC workload. The log includes the tree, ELF digest, CPU reports, three counter samples and the terminal verdict. The samples are elapsed virtual ticks for the entire memory interval, the summed maintenance sections and those sections including the synchronization rounds. They overlap. Do not add them.
 
 The [private cases](../../tools/memory-proof.rs) run from a separate export in both profiles. Compare `cached` and `break` for the same primed load. Both issue the same synchronization command and barriers. Only the former withholds the writer’s invalidation. The verifier accounts for TLBI and TTBR0 writers in both normal and control builds. Require retained old data in the former and a level-three translation fault in the latter. The `permission` store must fault on the same physical backing after downgrade. The observer checks the exception PC, address, syndrome and originating CPU. The `data`, `backing` and `rights` controls distinguish a wrong word, an unexpected PA carrying identical bytes and a still-writable descriptor. The `stale` control invokes ordinary activation with an expired identity after PA reuse and requires rejection while still on the empty root. The `mismatch` control supplies the wrong live root after both break and make, requiring full recovery and the normal data and IPC results. Four independent QMP pauses in `races` verify a closing admission before and after the entry check, a departing owner and a copy after its second lookup. No command separates this copy from removal. In `delay` and `missing`, QMP must catch CPU 0 waiting for CPU 1 before any reuse. Only the delayed case may resume normally. The `before` and `after` controls order abort on either side of application release. The latter fails only after real application completion. In `writer`, the controller observes a peer abort at its final edit authorization check. Only the peer may report a cause and send a stop signal. All three require a terminal failure and complete stop reports. A missed intermediate observation is inconclusive and fails the command.
 

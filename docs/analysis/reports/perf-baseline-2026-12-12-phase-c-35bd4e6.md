@@ -106,3 +106,5 @@ fresh harness run when a non-trivial perf-relevant change lands; see
 ## Input clarification on 2026-12-12
 
 The BSP converts ticks using the cached counter frequency in hertz. The rounded resolution is a separate value. This historical report predates explicit CPU-count metadata. See the [performance review](../reviews/performance-optimization-reviews/2026-12-12-phase-c-integration.md) for the single-CPU rerun.
+
+**Superseded for topology comparisons, 2026-12-12.** The effective CPU count was not recorded. It cannot be recovered from the one-core default. Use the [explicit one-core comparison](perf-baseline-2026-12-12-phase-c-41d1697.md). Original values above are retained as measured.

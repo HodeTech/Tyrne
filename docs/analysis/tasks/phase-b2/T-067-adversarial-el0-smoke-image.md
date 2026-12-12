@@ -3,8 +3,8 @@
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
 - **Status:** Done
-- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-034](T-034-ci-qemu-smoke-job.md), [T-037](T-037-userland-bare-metal-cfg-gate.md), [T-065](T-065-debug-console-feature-flag.md), [T-066](T-066-bsp-syscall-context-extraction.md)
 - **Informs:** [T-075](T-075-phase-b2-closure.md)
@@ -62,7 +62,7 @@ The original opening item asked for out-of-window memory, supervisor-only page a
 
 ### Completion — 2026-12-12
 
-The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. The original combined EL0 rejection obligation remains open under the approved first-exposure rule. [T-082](../phase-c/T-082-enable-preemptive-scheduling.md) plans its discharge before expansion, or an earlier exposing task must take it.
+The maintainer authorized completion after [PR 50 integration and verification](../../reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. At B.2 closure the combined EL0 rejection obligation remained open under the approved first-exposure rule. See the subsequent T-082 discharge below. [T-082](../phase-c/T-082-enable-preemptive-scheduling.md) plans its discharge before expansion, or an earlier exposing task must take it.
 
 ## 2026-12-12 — Phase C guest evidence
 

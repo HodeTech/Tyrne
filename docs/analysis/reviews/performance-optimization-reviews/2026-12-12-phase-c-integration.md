@@ -87,3 +87,7 @@ The [host and guest gates](../../reports/2026-12-12-phase-c-verification.md#sour
 ## Verdict
 
 **Reject** the assumption of performance neutrality against B.2. Keep the measured, checked path as the local baseline. No correctness trade for the benchmark is justified. At D8 repeat with matching profiles and independent hardware timing before making latency claims. A future change to the handoff or lock path should repeat the paired controls.
+
+**Measurement qualification, 2026-12-12.** The supplied review found roughly 45–59% higher debug boot medians over the B.2 baseline in several runs. Only the controlled historical comparison at `41d1697` supports the recorded +58.9% with an explicit one-CPU configuration. Earlier attempts cannot establish topology. Do not pool those percentages into an estimated median or project TCG nanoseconds onto hardware.
+
+**Corrective series recheck, 2026-12-12.** The [new paired series](../../reports/2026-12-12-pr51-recheck.md#paired-measurements) supersedes the preliminary C2-neutrality hypothesis for the new candidate. Both switch and IPC medians crossed the 10% diagnostic threshold. The report records the inspection, cost decision, scope limits and [grouped C5 counters](../../reports/2026-12-12-pr51-recheck.md#c5-grouped-counters).

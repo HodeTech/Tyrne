@@ -157,6 +157,8 @@ Business, security and performance review with the final source-bound smoke evid
 
 ## ADR ledger for Phase C
 
+The five milestone decisions retain their original task mapping. The PR 51 review added scoped decisions on [cooperative masks](../../decisions/0055-cooperative-interrupt-mask.md) and [pinned timer ownership](../../decisions/0056-pinned-timer-handles.md).
+
 > **Identity workflow (2026-10-13).** Under Accepted [ADR-0043](../../decisions/0043-documentation-corpus-consistency.md), each row below defines one stable milestone-plus-purpose planning identity. Assign the actual four-digit number only when filing via [write-adr](../../../.agents/skills/write-adr/SKILL.md); preserve the purpose identity as a historical alias in that record and link its ledger row to the filed ADR. Historical numeric aliases/notes below are evidence, not current allocations or reservations. All five records were Accepted before their implementations. The acceptance criteria refer to the corresponding filed record; the planning identity itself has no ADR status or implementation authorization.
 
 | Planned identity | Purpose | Milestone | Historical aliases / notes |

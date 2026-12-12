@@ -78,10 +78,10 @@ The primary development target is QEMU's `virt` machine.
 From the repository root, build userland before the BSP, then run the diagnostic image:
 
 ```sh
-# 1. Generate hello.bin for the debug profile.
+# 1. Generate hello.debug.bin for the debug profile.
 tools/build-userland.sh
 
-# 2. Build the kernel image (aarch64-unknown-none), embedding hello.bin.
+# 2. Build the kernel image (aarch64-unknown-none), embedding hello.debug.bin.
 cargo kernel-build-debug
 
 # 3. Boot the built kernel under QEMU.
@@ -115,7 +115,7 @@ Exit QEMU with `Ctrl-A x`; Task A spins after completion. For a bounded exceptio
 tools/smoke.sh --debug-console --int
 ```
 
-For a default build without the userspace console, use `tools/smoke.sh --int` or `tools/smoke.sh --release --int`. Both reach task exit and completion without the greeting. Rebuild matching userland before switching profiles because both write the same ignored `hello.bin`.
+For a default build without the userspace console, use `tools/smoke.sh --int` or `tools/smoke.sh --release --int`. Both reach task exit and completion without the greeting. Build each userland profile before its corresponding BSP. Cargo selects `hello.debug.bin` or `hello.release.bin`. The last conversion also writes `hello.bin` for inspection only. The QEMU CPU set is fixed until reset. Hotplug and peer restart are unsupported.
 Full prerequisites, troubleshooting, and a line-by-line trace breakdown live in [`docs/guides/run-under-qemu.md`](docs/guides/run-under-qemu.md).
 
 **Multi-core checks.** To see four admitted CPUs and the ordinary demo, run `tools/smoke.sh --smp 4 --timeout 10`. To exercise actual preemption, shared memory and remote IPC together, follow the [combined guest check](docs/guides/run-under-qemu.md#verify-shared-translation-completion). It builds from the Git index and checks terminal state through QMP.
@@ -209,7 +209,7 @@ It is one of seven rules listed at the top of [`CLAUDE.md`](CLAUDE.md).
 │                       wiring up every subsystem in order.
 ├── userland/
 │   ├── tyrne-user/      Safe syscall wrappers and audited bare-metal SVC shim.
-│   └── hello/           First EL0 program; build-userland.sh generates hello.bin.
+│   └── hello/           First EL0 program; build-userland.sh generates profile images.
 ├── tools/              Developer helpers (userland build, QEMU smoke, perf harness).
 ├── docs/
 │   ├── architecture/   System design chapters (overview · boot · scheduler

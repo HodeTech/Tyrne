@@ -3,8 +3,8 @@
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
 - **Status:** Done
-- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** [T-076](T-076-v1-boot-audit-and-irq-comments.md)

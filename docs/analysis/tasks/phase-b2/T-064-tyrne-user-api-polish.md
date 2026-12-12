@@ -3,8 +3,8 @@
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
 - **Status:** Done
-- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-063](T-063-syscall-error-taxonomy-polish.md), [T-037](T-037-userland-bare-metal-cfg-gate.md), [T-038](T-038-console-write-x2-clobber.md) (same files; land first to avoid conflicts)
 - **Informs:** none

@@ -57,7 +57,7 @@ Send and receive have separate preflights:
 2. Receive peeks the pending state and checks receiver-table capacity before consuming a pending cap. A full table returns ReceiverTableFull while preserving the message/cap for retry. `is_full()` checks whether the free-list head is absent (`free_head.is_none()`); it does not reserve a slot.
 3. Receive consumes the pending message/cap and installs the cap as a new root in the receiver table. Rights are preserved and the receiver obtains a fresh local handle. The transfer may move the endpoint capability used to make the send when it includes both SEND and TRANSFER.
 
-Under current exclusive cooperative access, those preflights protect the logical move against the stated rejections. They are not one cross-task atomic operation, a global no-error-mutation claim or an SMP transaction. `Capability` itself is neither Copy nor Clone; explicit authorized `cap_copy` can still create another value referring to the same object. Transfer moves this value once, rather than promising unique object authority throughout the system.
+On the single-owner cooperative path, those preflights protect the logical move against the stated rejections. They are not one cross-task atomic operation, a global no-error-mutation claim or an SMP transaction. `Capability` itself is neither Copy nor Clone; explicit authorized `cap_copy` can still create another value referring to the same object. Transfer moves this value once, rather than promising unique object authority throughout the system.
 
 Received roots do not retain cross-table derivation ancestry. Sender-side revocation does not reach them. [ADR-0023](../decisions/0023-cross-table-capability-revocation-policy.md) records the deferred cross-table decision; keeping a local child does not restore revocation of the new remote root.
 
@@ -133,7 +133,7 @@ Multi-waiter wake policy, authenticated badges/reply-recv, notification waits an
 
 [PinnedIpc](../../kernel/src/ipc/pinned.rs) binds each granted receive endpoint to one full Task generation and owner CPU until retirement. The exclusive boot grant installs distinct nondelegable SEND and RECV rights. IPC validates the endpoint capability and transfer before checking live ownership and queue capacity. A committed send supplies its exact eventual notification target. The reservation survives a failed transfer, wrong receiver, duplicate registration or full destination table. Only its owner may cancel a pending wait. Repeating a wait before delivery returns QueueFull.
 
-On exit the domain seals all endpoints assigned to that owner. It cancels unfinished waits, retaining SendPending and RecvComplete messages and their capabilities in quarantine. Stale owners cannot collect or reuse those slots. The v1 nonblocking Pending and retry ABI is unchanged. The C3 counting tasks have no endpoint grants. Independent host tests exercise the same primitives under exclusive access. Shared delivery requires C4.
+On exit the domain seals all endpoints assigned to that owner. It cancels unfinished waits, retaining SendPending and RecvComplete messages and their capabilities in quarantine. Stale owners cannot collect or reuse those slots. The v1 nonblocking Pending and retry ABI is unchanged. The C3 counting tasks have no endpoint grants. Independent host tests exercise the same primitives under exclusive access. The separate [C4 transport](#pinned-cross-core-delivery) performs shared transactions under the pinned authority and publication protocol.
 
 ## Pinned cross-core delivery
 

@@ -85,3 +85,5 @@ All six checklist items are satisfied; no item was N/A.
 **Approve**
 
 Boot ordering, vector-table layout, GIC v2 driver, EL drop, linker script, and crate posture all check out. The `wrapping_add` Phase-A non-blocker remains a code-style nit; nothing newer rises above non-blocking. Three cross-track notes routed to Tracks B, C, F.
+
+**Navigation note, 2026-12-12.** Live BSP references can follow later source moves. The May review describes its original revision and makes no claim about Phase C behavior.

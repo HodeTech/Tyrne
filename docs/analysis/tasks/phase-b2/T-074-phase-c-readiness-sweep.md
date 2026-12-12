@@ -3,8 +3,8 @@
 - **Phase:** B.2
 - **Milestone:** Track B.2 readiness (exit-gating: [T-075](T-075-phase-b2-closure.md) depends on it; consumes Polish items)
 - **Status:** Done
-- **date_done:** 2026-12-12
 - **Created:** 2026-10-11
+- **date_done:** 2026-12-12
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-033](T-033-qemu-tooling-smp-and-timeout.md), [T-034](T-034-ci-qemu-smoke-job.md), [T-047](T-047-roadmap-state-and-phase-index-sync.md), [T-054](T-054-adr-ledger-renumbering-cascade.md)
 - **Informs:** [T-075](T-075-phase-b2-closure.md), [T-077](../phase-c/T-077-decide-secondary-start-contract.md)

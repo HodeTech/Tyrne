@@ -1,6 +1,6 @@
 # Code review 2026-12-12 — Phase C integration
 
-- **Change:** [T-085](../../tasks/phase-c/T-085-verify-phase-c-integration.md) and cumulative C1–C5 interaction under [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md). Original packet at `4cb5913`. R1 corrections at `35bd4e6`. The [verification report](../../reports/2026-12-12-phase-c-verification.md) identifies the clean executable source.
+- **Change:** [T-085](../../tasks/phase-c/T-085-verify-phase-c-integration.md) and cumulative C1–C5 interaction under [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md). Original packet at `4cb5913`. Production source at `35bd4e6`. R2 tooling recheck at `41d1697`, with unchanged production code. The [verification report](../../reports/2026-12-12-phase-c-verification.md) identifies the clean executable source.
 - **Reviewer:** integration_r1_code and integration_r1_evidence, followed by fresh integration_r2_code and integration_r2_evidence.
 - **Risk class:** Security-sensitive. [Independent security verdict](../security-reviews/2026-12-12-phase-c-integration.md).
 - **Unsafe audit cross-reference:** [UNSAFE-2026-0007, 0023, 0042 and 0045](../../../audits/unsafe-log.md). No new unsafe operation in T-085.

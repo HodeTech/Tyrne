@@ -149,7 +149,7 @@ Reset, firmware handoff and the BSP are trusted before the kernel's protections 
 - Console copies validate the entire range and USER translations before output; feature-disabled builds reject syscall 5 during decode.
 - Table copy/derive do not widen rights; generic derive still trusts new_object correlation.
 - Transfer moves one leaf value and full receiver tables preserve pending authority.
-- User/kernel permissions, initial register scrub and asynchronous restoration cover the fixed QEMU membership. Fault supervision, complete teardown, DMA isolation and general SMP workload isolation remain open.
+- User/kernel permissions, initial register scrub and asynchronous restoration cover the fixed QEMU membership. Admission permits no hotplug or peer restart. A cooperative binding mismatch records a fixed, payload-free cause and parks. Run images reserve console service to the primary. Fault supervision, complete teardown, DMA isolation and general SMP workload isolation remain open.
 
 ## Trade-offs
 

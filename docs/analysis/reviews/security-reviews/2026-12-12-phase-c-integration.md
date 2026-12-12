@@ -1,6 +1,6 @@
 # Security review 2026-12-12 — Phase C integration
 
-- **Change:** [T-085](../../tasks/phase-c/T-085-verify-phase-c-integration.md) integrates T-077 through T-084 on `35bd4e610b34194a928a155ecab2bee84c5cc20f`.
+- **Change:** [T-085](../../tasks/phase-c/T-085-verify-phase-c-integration.md) integrates T-077 through T-084 on `35bd4e610b34194a928a155ecab2bee84c5cc20f`. The tooling recheck at `41d1697` kept that production source unchanged.
 - **Reviewer:** integration_r1_security at `4cb5913`, rechecked at `35bd4e6`. Fresh integration_r2_security at `35bd4e6`. [Ordinary review](../code-reviews/2026-12-12-phase-c-integration.md).
 - **Risk class:** Security-sensitive. Scope limited to the in-tree, fixed QEMU workloads.
 - **Unsafe audit cross-reference:** [UNSAFE-2026-0001 through 0049](../../../audits/unsafe-log.md) and [source reconciliation](../../reports/2026-12-12-phase-c-verification.md#stack-audit-and-design-checks).

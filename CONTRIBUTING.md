@@ -1,6 +1,6 @@
 # Contributing to Tyrne
 
-Thank you for your interest. Tyrne is **pre-alpha**. Phase B closed on 2026-06-01: the kernel boots on QEMU `virt` aarch64 and runs its first EL0 userspace task through a capability-gated syscall boundary. Phase B.2 is the active consolidation bridge; Phase C is next and gated on B.2 completion. Implementation is active, but the codebase is not yet open for unsolicited code contributions — each subsystem is being grown along the phased roadmap, and changes outside the active milestone's scope force premature rewrites. Issues, references, and ADR review are very welcome (see below).
+Thank you for your interest. Tyrne is **pre-alpha**. Phase B closed on 2026-06-01: the kernel boots on QEMU `virt` aarch64 and runs its first EL0 userspace task through a capability-gated syscall boundary. Phase B.2 closed on 2026-12-12. [Phase C](docs/roadmap/phases/phase-c.md) is active in integration review. Implementation is active, but the codebase is not yet open for unsolicited code contributions — each subsystem is being grown along the phased roadmap, and changes outside the active milestone's scope force premature rewrites. Issues, references, and ADR review are very welcome (see below).
 
 ## What is useful right now
 

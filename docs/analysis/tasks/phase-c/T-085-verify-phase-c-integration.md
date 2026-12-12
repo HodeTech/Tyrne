@@ -61,3 +61,7 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 | 2026-12-12 | integration_r1_code, integration_r1_security, integration_r1_evidence | Reviewed `4cb5913`, then approved the corrections at `35bd4e6`. The [packet](../../reports/2026-12-12-phase-c-verification.md) now binds the rerun, including the readback witnesses, active audit reconciliation and recorded host retry. |
 | 2026-12-12 | integration_r2_code and integration_r2_security | Rechecked `41d1697` with the pending-probe order forced, a pinned single-CPU harness and the relative identity contract clarified. The [recheck](../../reports/2026-12-12-phase-c-verification.md#second-round-recheck) records the affected reruns. |
 | 2026-12-12 | Fresh second round | [Code and evidence](../../reviews/code-reviews/2026-12-12-phase-c-integration.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-integration.md) record both independent verdicts. Local integration review complete. Maintainer PR review, merge, first-main verification and explicit completion authorization remain open. |
+
+## PR 51 clarification, 2026-12-12
+
+[PR 51 recheck](../../reports/2026-12-12-pr51-recheck.md) and [control coverage](../../reports/2026-12-12-phase-c-checklist.md). ADR-0055 steps 0–4 map to admission, saved masks, exception origin, handoff and idle selection. ADR-0056 steps 1–4 map to the owner arm, cancel, re-arm and foreign-handle controls. Maintainer review, merge, first-main verification and explicit closure authorization remain outstanding.

@@ -3,8 +3,8 @@
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
 - **Status:** Done
-- **date_done:** 2026-12-12
 - **Created:** 2026-12-12
+- **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), under the maintainer's Phase B.2 delegation
 - **Dependencies:** [T-069](T-069-unsafe-log-corrections.md), [T-072](T-072-doc-comment-hygiene.md)
 - **Informs:** [T-074](T-074-phase-c-readiness-sweep.md), [T-075](T-075-phase-b2-closure.md)

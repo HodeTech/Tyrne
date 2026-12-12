@@ -17,15 +17,15 @@ The cooperative QEMU image handles EL0 SVCs under masks. The separate C3 qualifi
 | Origin group | Base | Current behavior |
 |--------------|------|------------------|
 | Current EL, SP0 | `+0x000` | Panic-class entries. |
-| Current EL, SPx | `+0x200` | Sync SVC decoder at +0x200. Other classes are fatal. |
+| Current EL, SPx | `+0x200` | Fatal, including current-EL SVC. |
 | Lower EL, AArch64 | `+0x400` | Live EL0 SVC path at +0x400; IRQ at +0x480 and other classes panic. |
 | Lower EL, AArch32 | `+0x600` | Panic-class entries; no AArch32 user ABI. |
 
 The primary installs the ordinary VBAR at its low and high aliases and temporarily uses stackless park vectors during startup. C1 compatibility peers retain park vectors. The run image installs the high fault vectors before a peer reports Ready and before the primary releases setup. Compatibility images never issue this release.
 
-The cooperative sync trampoline compares ESR.EC to SVC64. Other sync faults call `panic_entry`; EL0 faults therefore panic the **whole kernel**, not merely the offending task. Cooperative hello runs with DAIF masked (`0x3c0`), consistent with cooperative execution; lower-EL IRQ dispatch is not a working userspace-driver path.
+The cooperative sync trampoline accepts only a saved AArch64 EL0t state with all four DAIF masks, ESR.EC SVC64 and immediate zero under [ADR-0055](../decisions/0055-cooperative-interrupt-mask.md). Other sync faults call `panic_entry`; EL0 faults therefore panic the **whole kernel**, not merely the offending task. Cooperative hello runs with DAIF masked (`0x3c0`), consistent with cooperative execution; lower-EL IRQ dispatch is not a working userspace-driver path.
 
-The installed +0x200 path was the B5 EL1-stub proxy. The real +0x400 path was runtime-exercised by T-028 and is present in both [retained fresh debug/release traces](../analysis/reports/2026-10-13-t045-architecture-verification.md): two SVCs each, zero other exception events. These are manual raw-log counts; smoke.sh itself asserts profile markers and fault rejection, not exact SVC counts. Default hello does not exercise task_yield, IPC syscalls or IRQ delivery.
+The B5 EL1-stub proxy at +0x200 has been retired. The real +0x400 path was runtime-exercised by T-028 and is present in both [retained fresh debug/release traces](../analysis/reports/2026-10-13-t045-architecture-verification.md): two SVCs each, zero other exception events. These are manual raw-log counts; smoke.sh itself asserts profile markers and fault rejection, not exact SVC counts. Default hello does not exercise task_yield, IPC syscalls or IRQ delivery.
 
 ### Dispatch flow (IRQ path)
 
@@ -93,13 +93,13 @@ The trait exposes enable/disable/acknowledge/EOI, not routing/priority configura
 
 ### Generic-timer IRQ wiring
 
-The virtual generic timer uses CNTVCT_EL0 and PPI 27. `arm_deadline(absolute_ns)` converts nanoseconds to ticks with **round-up** and saturating arithmetic, writes CNTV_CVAL_EL0, writes CNTV_CTL_EL0=`01` (enable/unmask), then enables the GIC line. `cancel_deadline` writes `10` (disable/mask), then disables the line. Pure conversion tests live in [`hal/src/timer.rs`](../../hal/src/timer.rs).
+The virtual generic timer uses CNTVCT_EL0 and PPI 27. Reads are shareable. Under [ADR-0056](../decisions/0056-pinned-timer-handles.md), deadline writes require the published, pinned CPU handle and its local GIC bank. They run under IRQ exclusion and synchronize timer updates before PPI changes. `arm_deadline(absolute_ns)` converts nanoseconds to ticks with **round-up** and saturating arithmetic, writes CNTV_CVAL_EL0, writes CNTV_CTL_EL0=`01` (enable/unmask), then enables the GIC line. `cancel_deadline` writes `10` (disable/mask), then disables the line. Pure conversion tests live in [`hal/src/timer.rs`](../../hal/src/timer.rs).
 
 The qualification image arms the banked virtual compare directly for a fresh 5 ms interval rounded up to a tick. On PPI 27 it verifies an enabled, unmasked, asserted source and masked handler state, disables and masks the timer, synchronizes and completes the original acknowledgement before rearming. The final sample leaves the timer quiescent. The ordinary demo arms no deadline.
 
 ### Idle's `wfi` activation
 
-The cooperative idle entry loops WFI followed by `yield_now` with the activation callback; it does not explicitly unmask IRQs. First dispatch masks IRQs before abandoning its caller frame, and the cooperative context switch does not restore DAIF. Boot keeps DAIF masked through first dispatch; see [scheduler](scheduler.md#idle-task-and-structural-non-emptiness). Under [ADR-0026](../decisions/0026-idle-dispatch-fallback.md) it is a **fallback**, never the FIFO head. T-012 replaced the interim spin body with WFI; later fallback fixes prevent it displacing real ready work.
+The cooperative idle entry loops WFI followed by `yield_now` with the activation callback; it does not explicitly unmask IRQs. First dispatch masks IRQs before abandoning its caller frame, and the raw assembly switch leaves DAIF alone. A returning bridge restores the saved mask on its own CPU. Idle has no guaranteed wake. Boot keeps DAIF masked through first dispatch; see [scheduler](scheduler.md#idle-task-and-structural-non-emptiness). Under [ADR-0026](../decisions/0026-idle-dispatch-fallback.md) it is a **fallback**, never the FIFO head. T-012 replaced the interim spin body with WFI; later fallback fixes prevent it displacing real ready work.
 
 Task A ends the cooperative demo in a busy spin. The [pinned workload](scheduler.md#pinned-preemptive-mode) exercises a separate idle path with timer and directed wake checks.
 

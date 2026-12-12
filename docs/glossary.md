@@ -10,6 +10,9 @@ Terminology used throughout Tyrne. Entries are alphabetical, with the establishe
 <a id="addressspace"></a>
 **AddressSpace.** A kernel object wrapping a BSP MMU translation context for a task's mappings. Tyrne stores it in `AddressSpaceArena`, names it with a generation-tagged handle and exposes cap-gated kernel operations; these operations are not yet userspace syscalls. See [ADR-0028](decisions/0028-address-space-data-structure.md) and the [implementation](../kernel/src/mm/address_space.rs).
 
+<a id="admission"></a>
+**Admission.** One-shot validation of the complete requested CPU set before dispatch. A Ready slot alone grants no permission to execute.
+
 <a id="adr-architecture-decision-record"></a>
 **ADR (Architecture Decision Record).** A dated, numbered document recording a non-trivial decision, the context, the alternatives considered, and the consequences. Stored under [decisions/](decisions/). Tyrne uses the MADR format.
 
@@ -56,13 +59,16 @@ Terminology used throughout Tyrne. Entries are alphabetical, with the establishe
 **Context switch.** The operation of saving the CPU state of one task and loading another so that the second task runs. Cost and frequency of context switches are the classic trade-off driver between monolithic and microkernel designs. In Tyrne the primitive is [`ContextSwitch::context_switch`](../hal/src/context_switch.rs) per [ADR-0020](decisions/0020-cpu-trait-v2-context-switch.md).
 
 <a id="cooperative-scheduling"></a>
-**Cooperative scheduling.** A scheduling model in which running tasks give up the CPU by yielding, blocking or exiting rather than being preempted by a scheduler tick. Tyrne currently runs cooperatively on one core; preemption belongs to [Phase C](roadmap/phases/phase-c.md), after the mandatory B.2 exit gate.
+**Cooperative scheduling.** A scheduling model in which running tasks give up the CPU by yielding, blocking or exiting rather than being preempted by a scheduler tick. The default demo uses CPU 0. [Phase C](roadmap/phases/phase-c.md) also supplies a separate pinned preemptive image.
 
 <a id="el0-el1-exception-levels"></a>
 **EL0 / EL1 (Exception Levels).** ARM aarch64 privilege levels. EL0 is unprivileged (userspace); EL1 is the kernel/OS level. A task runs application code at EL0 and traps into the kernel at EL1 via an `SVC` (syscall) or an exception/interrupt. Tyrne drops to EL1 at boot ([ADR-0024](decisions/0024-el-drop-policy.md)) and exposes the EL0→EL1 syscall boundary in Phase B5 ([ADR-0030](decisions/0030-syscall-abi.md)). The higher levels (EL2 hypervisor, EL3 secure monitor) are not used by the kernel. See also *Syscall*, *SVC*.
 
 <a id="endpoint"></a>
 **Endpoint.** In seL4-style IPC, a kernel object used to rendezvous senders and receivers. Possessing a capability to an endpoint is what grants the right to send or receive.
+
+<a id="epoch"></a>
+**Epoch.** A version of an isolated mapping state. C5 checks the registered identity and epoch before granting access or changing backing.
 
 <a id="generation-tag"></a>
 **Generation tag.** The counter stored alongside every arena slot that detects stale handles. When a slot is freed and reused, its generation increments; a handle carries the generation it was issued with, so lookup can distinguish "same slot, new object" from "same slot, same object". See [ADR-0016](decisions/0016-kernel-object-storage.md).
@@ -82,8 +88,14 @@ Terminology used throughout Tyrne. Entries are alphabetical, with the establishe
 <a id="ipc-inter-process-communication"></a>
 **IPC (Inter-Process Communication).** The mechanism by which tasks in separate address spaces exchange data and capabilities. In microkernels IPC is the hot path and its design dominates performance.
 
+<a id="isolated-tree"></a>
+**Isolated tree.** A C5 page-table hierarchy with a registered root and fixed frame inventory, separate from ordinary sealed task tables.
+
 <a id="kernel"></a>
 **Kernel.** The trusted, privileged core of an operating system. Tyrne provides capabilities, scheduling, IPC, memory management and interrupt dispatch through portable kernel mechanisms and privileged BSP implementations. Userspace drivers and services are the target architecture; the current EL0 workload is the hello program. See [architecture/overview.md](architecture/overview.md).
+
+<a id="lease"></a>
+**Lease.** A scoped right to use a mapping. A writer must close admission and drain outstanding users before it can reuse backing.
 
 <a id="madr-markdown-architectural-decision-records"></a>
 **MADR (Markdown Architectural Decision Records).** A lightweight markdown template for ADRs, with explicit sections for decision drivers, considered options, and pros/cons. Tyrne uses a slightly simplified MADR; see [decisions/template.md](decisions/template.md).
@@ -112,8 +124,11 @@ Terminology used throughout Tyrne. Entries are alphabetical, with the establishe
 <a id="notification"></a>
 **Notification.** A kernel object for asynchronous bit-OR signalling: callers accumulate bits in a 64-bit word through `ipc_notify`, guarded by `NOTIFY`. It carries no message body. Blocking notification wait/wake is not wired in the current IPC API. See [ADR-0017](decisions/0017-ipc-primitive-set.md).
 
+<a id="pinned-task"></a>
+**Pinned task.** A task whose execution and mutable state are assigned to one CPU for its lifetime.
+
 <a id="pmm-physical-memory-manager"></a>
-**PMM (Physical Memory Manager).** The kernel allocator for physical memory frames. Tyrne's bitmap PMM reserves boot/kernel ranges, zero-fills each returned 4 KiB frame and validates frees. Its current synchronization discipline is single-core, not SMP-safe. See [ADR-0035](decisions/0035-physical-memory-manager.md) and [PMM implementation](../kernel/src/mm/pmm.rs).
+**PMM (Physical Memory Manager).** The kernel allocator for physical memory frames. Tyrne's bitmap PMM reserves boot/kernel ranges, zero-fills each returned 4 KiB frame and validates frees. The BSP serializes access in bounded IRQ-masked transactions. Shared-tree reclamation additionally requires the C5 completion protocol. See [ADR-0035](decisions/0035-physical-memory-manager.md) and [PMM implementation](../kernel/src/mm/pmm.rs).
 
 <a id="psci-power-state-coordination-interface"></a>
 **PSCI (Power State Coordination Interface).** The ARM standard for boot, CPU-on/off, and system reset. On aarch64 QEMU `virt` and Raspberry Pi 4, PSCI is the portable way to bring secondary cores online.
@@ -138,6 +153,9 @@ Terminology used throughout Tyrne. Entries are alphabetical, with the establishe
 
 <a id="staticcell"></a>
 **StaticCell.** Historical BSP wrapper for one-time initialization of static kernel state. [Primary slots](../bsp-qemu-virt/src/primary.rs) replaced it under [ADR-0050](decisions/0050-qemu-secondary-start.md). The new accessors require a checked primary context and enforce local borrowing outside the audited raw handoff.
+
+<a id="stop-tail"></a>
+**Stop tail.** The terminal assembly sequence that masks interrupts, stops local delivery and parks without returning to a task.
 
 <a id="svc-supervisor-call"></a>
 **SVC (Supervisor Call).** The ARM aarch64 instruction a lower exception level uses to synchronously trap into a higher one. An `SVC` from EL0 takes the lower-EL synchronous exception vector at EL1; an `SVC` issued at EL1 takes the *current-EL* vector instead. Tyrne's syscall ABI uses `SVC #0` with the syscall number in `x8` ([ADR-0030](decisions/0030-syscall-abi.md)). See also *Syscall*, *EL0 / EL1*.
@@ -165,3 +183,6 @@ Terminology used throughout Tyrne. Entries are alphabetical, with the establishe
 
 <a id="userspace"></a>
 **Userspace.** Code executing outside the privileged kernel, at EL0 on Tyrne's current aarch64 target. The running userspace workload is `userland/hello`; userspace drivers, filesystems, networking and services are planned architectural components. See [first-userspace.md](guides/first-userspace.md) and [architecture/overview.md](architecture/overview.md).
+
+<a id="witness"></a>
+**Witness.** An observable value tied to a claim, such as a stopped CPU register matched to a symbol in the tested ELF.

@@ -2,6 +2,8 @@
 
 Archived by [T-047](../analysis/tasks/phase-b2/T-047-roadmap-state-and-phase-index-sync.md) on 2026-10-13 from clean source `20a0d25e69a0ce9872ee9dd58e7bd994f22230e1`. This is historical evidence; use [current.md](current.md) for live task states and next work. All original dated text, metrics and supersession notes are preserved; their old status/next-step claims are not current assertions or a new certification of runtime behavior.
 
+The [December snapshot](#live-state--2026-12-12) follows the preserved groups and the B.2 checkpoint. Newest-first ordering applies to the original 22 groups only.
+
 ## Dated banners — newest first
 
 The 22 original groups retain their exact bytes and same-day source order. The recovered T-029 banner is explicitly identified. Multi-paragraph groups remain intact; the May 9 closure precedes both May 8 groups. See the [source inventory](../analysis/reports/2026-10-16-pr49-evidence-catalog.md#dataset-2026-10-13-t047-verification-evidence "Archived member: docs/analysis/reports/2026-10-13-t047-verification-evidence/semantic-baseline.json") for original group hashes and integration records.
