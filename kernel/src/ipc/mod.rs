@@ -85,14 +85,13 @@ pub struct Message {
 /// handleable variants per [ADR-0030][adr-0030]'s K2-5 bundle (replacing the
 /// former single `InvalidCapability`). Validation resolves in the order
 /// `StaleHandle → WrongObjectKind → MissingRight` (resolve, then type-check,
-/// then authority-check), mirroring [`CapError`][caperr]'s
+/// then authority-check), mirroring [`CapError`]'s
 /// `InvalidHandle` / `WrongKind` / `InsufficientRights` shape so the in-kernel
 /// and userspace error spaces read the same way. Revealing *which* check
 /// failed is safe for a per-subject, unforgeable capability table — see
 /// [ADR-0030 §"Security of the taxonomy split"][adr-0030].
 ///
 /// [adr-0030]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0030-syscall-abi.md
-/// [caperr]: crate::cap::CapError
 #[non_exhaustive]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum IpcError {
@@ -617,6 +616,7 @@ fn validate_notif_cap(
 }
 
 /// Translate an error from capability resolution into the IPC ABI taxonomy.
+#[inline]
 pub(crate) const fn map_cap_resolution_error(error: CapError) -> IpcError {
     match error {
         CapError::WrongKind => IpcError::WrongObjectKind,

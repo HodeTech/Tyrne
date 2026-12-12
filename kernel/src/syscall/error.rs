@@ -107,6 +107,7 @@ impl SyscallError {
     /// [`OK_STATUS`] is reserved for success. The numeric values in the
     /// module-level table are part of the syscall ABI.
     #[must_use]
+    #[inline]
     pub const fn as_status(self) -> u64 {
         self.status_and_name().0
     }
@@ -118,6 +119,7 @@ impl SyscallError {
         self.status_and_name().1
     }
 
+    #[inline]
     const fn status_and_name(self) -> (u64, &'static str) {
         match self {
             Self::BadSyscallNumber => status!(0, 1, "bad_syscall_number"),

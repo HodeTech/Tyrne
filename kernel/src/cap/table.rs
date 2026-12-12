@@ -410,14 +410,17 @@ impl CapabilityTable {
     /// requirement on a live capability of the requested kind.
     ///
     /// [ADR-0030]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0030-syscall-abi.md#error-return-encoding-and-the-syscallerror-space
+    #[inline]
     pub(crate) fn resolve_typed<T>(
         &self,
         handle: CapHandle,
         extract: impl FnOnce(CapObject) -> Option<T>,
         required: CapRights,
     ) -> Result<T, CapError> {
-        let capability = self.lookup(handle)?;
-        let object = extract(capability.object()).ok_or(CapError::WrongKind)?;
+        let capability = &self.entry_of(handle)?.capability;
+        let Some(object) = extract(capability.object()) else {
+            return Err(CapError::WrongKind);
+        };
         if !capability.rights().contains(required) {
             return Err(CapError::InsufficientRights);
         }
