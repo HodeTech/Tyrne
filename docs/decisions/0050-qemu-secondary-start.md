@@ -144,11 +144,13 @@ Physical hardware, CPU hotplug, concurrent scheduling, timer delivery and remote
 - QEMU [CPU count](https://github.com/qemu/qemu/blob/v11.1.1/hw/arm/virt.c#L1252-L1278), [GIC register model](https://github.com/qemu/qemu/blob/v11.1.1/hw/intc/arm_gic.c#L895-L902), [FDT capacity](https://github.com/qemu/qemu/blob/v11.1.1/system/device_tree.c#L33-L62) and [ELF allocation bound](https://github.com/qemu/qemu/blob/v11.1.1/hw/arm/boot.c#L851-L870)
 - [Boot architecture](../architecture/boot.md), [HAL](../architecture/hal.md), [memory management](../architecture/memory-management.md)
 
-## Proposed bounded arbitration refinement (T-079, 2026-12-12)
+## Accepted bounded arbitration refinement (T-079, 2026-12-12)
+
+Independent technical reviewers `start_r1_security` and `start_r1_code` approved the refinement in `1044a7f`. Accepted under the delegated authority in ADR-0049.
 
 On Cortex-A72 the strong compare-exchange in `1870b50` emits a potentially unbounded exclusive loop, including on the admission path. Retrying for a fixed number of attempts then skipping an abort could admit a duplicate. Refine steps 5–7 above as follows.
 
 - Only CPU 0 writes configured count, requests (before CPU_ON) and terminal phase. Use single-copy atomic publication after checking the previous state. Until the request no other CPU can legally write a slot. Keep the bounded exclusive claim of Requested, with at most 16 attempts.
-- Give a failed claim a separate sticky rejection word. Every losing entry performs a single release store of the same rejection value before parking. No entry clears it or writes another CPU's payload. Check rejection while polling and before issuing more requests.
+- Give a failed claim a separate sticky rejection word. Every losing entry performs a single release store of the same rejection value before parking. No entry clears it or writes another CPU's payload. Check rejection while polling and before authorizing each request. An already authorized request may overlap a concurrent rejection.
 - After all other checks the primary's last acquire of that word decides admission. In the word's coherence order, rejection before this point prevents Complete. A rejection ordered later cannot revoke the decision or modify a completed record. The primary alone publishes its result to the terminal phase with release ordering. Invalid input, timeout and repeated admission cannot turn a failed boot into success.
 - Exercise duplicate rejection during polling, between the last poll and admission, and after completion. Inspect linked code for the bounded claim, single rejection store and lack of strong exclusives in the coordinator. This preserves the public success and failure contract and replaces the shared phase CAS in the original decision.
