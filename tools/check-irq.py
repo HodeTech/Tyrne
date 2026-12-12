@@ -25,6 +25,10 @@ def check_frame(dis):
                re.findall(r"^([0-9a-f]+) <(tyrne_\w+)>:$", dis, re.M)}
     ops = {int(addr, 16): " ".join(op.partition("//")[0].lower().split())
            for addr, op in re.findall(r"^([0-9a-f]+):\s+(.+)$", dis, re.M)}
+    report = symbols["tyrne_irq_report"]
+    require(ops[report] == "stlr w1, [x0]" and
+            ops[report + 4] == f"b {symbols['tyrne_rejected']:#x} <tyrne_rejected>",
+            "peer report followed by application access")
     enter = symbols["tyrne_run_enter"]
     require([ops[enter + 4 * i] for i in range(3)] == [
         "mov sp, x0", f"bl {symbols['tyrne_run_ready']:#x} <tyrne_run_ready>",
@@ -89,7 +93,12 @@ def check_gic(trace, count, case):
         require(ops == expected, f"CPU {cpu} IAR, level or EOI error {ops}")
 
 
-def check_failure(request, symbols, args):
+def check_failure(request, symbols, args, version):
+    # QEMU 8.2 does not print SPSR. Guest frame comparison and handler
+    # mask checks apply on both versions. Never infer support from silence.
+    symbols["trace_spsr"] = version["major"] >= 9
+    if not symbols["trace_spsr"]:
+        print("QEMU before 9: saved SPSR verified in guest only")
     address = symbols["TYRNE_FAILED"] - guest.OFFSET
     state = request("human-monitor-command", **{"command-line": f"xp /1wx {address:#x}"})
     print("sticky failure", state.strip())
@@ -143,8 +152,9 @@ def verify(log, trace, count, console, symbols, cpus, case):
         require(trace.count(f"...to EL1 PC {dest:#x} PSTATE 0x3c5") == n, "wrong IRQ vector")
         require(trace.count(f"...from EL{origin} to EL1") == n + int(case is not None and not origin),
                 "unexpected origin")
-        require(trace.count(f"...with SPSR 0xa000034{5 if origin else 0}") ==
-                n + int(case is not None and not origin), "incorrect IRQ return mask or flags")
+        if symbols["trace_spsr"] or "...with SPSR" in trace:
+            require(trace.count(f"...with SPSR 0xa000034{5 if origin else 0}") ==
+                    n + int(case is not None and not origin), "incorrect IRQ return mask or flags")
     require(trace.count("Exception return from AArch64 EL1 to AArch64 EL0 PC 0x80000") ==
             (1 if case else 4), "incorrect user resume count")
 
@@ -163,7 +173,10 @@ def controls(log, trace, count, console, symbols, cpus, case):
     for old, new in (("canary=ok", "canary=bad"), ("source=27", "source=26"), (DONE, "")):
         reject(verify, log.replace(old, new, 1), trace, *args)
     for change in (trace.replace(IRQ, "lost ", 1), trace + IRQ + "0\n", trace + PRIV + "\n",
-                   trace.replace("SPSR 0xa0000345", "SPSR 0xa00003c5", 1)):
+                   trace.replace("PSTATE 0x3c5", "PSTATE 0x345", 1)):
+        reject(verify, log, change, *args)
+    if symbols["trace_spsr"]:
+        change = trace.replace("SPSR 0xa0000345", "SPSR 0xa00003c5", 1)
         reject(verify, log, change, *args)
     eoi = next(line for line in trace.splitlines() if line.startswith("gic_cpu_write ") and "0x00000010 " in line)
     reject(verify, log, trace.replace(eoi, "", 1), *args)

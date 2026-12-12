@@ -3,6 +3,7 @@
 set -euo pipefail
 dest=${1:?usage: tools/test-irq.sh EVIDENCE_DIRECTORY}
 mkdir -p "$dest"
+target="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}"
 for profile in debug release; do
     flags=()
     if [[ $profile == release ]]; then flags+=(--release); fi
@@ -16,9 +17,9 @@ for profile in debug release; do
         fi
         cargo clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt \
             --features "$features" ${flags[@]+"${flags[@]}"} -- -D warnings
-        cargo kernel-build --features "$features" ${flags[@]+"${flags[@]}"}
+        cargo kernel-build --target-dir "$target" --features "$features" ${flags[@]+"${flags[@]}"}
         elf="$dest/$profile-$console.elf"
-        cp "${CARGO_TARGET_DIR:-target}/aarch64-unknown-none/$profile/tyrne-bsp-qemu-virt" "$elf"
+        cp "$target/aarch64-unknown-none/$profile/tyrne-bsp-qemu-virt" "$elf"
         python3 tools/check-svc-fp-state.py "$elf"
         for n in 1 2 4; do
             opts=()

@@ -112,7 +112,13 @@ def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK
         function = names[address]
         if function == 'tyrne_run_fault':
             assert not any(re.search(r'\bsp\b', args) or op in ('bl', 'blr') for _, op, args in functions[address])
-        if function.startswith('core::panicking::'):
+        if entry == 'syscall_entry' and function.startswith('core::panicking::'):
+            # Historical ADR-0048 compatibility budget is for returning SVCs.
+            return 0, ()
+        if entry != 'syscall_entry' and function == 'tyrne_bsp_qemu_virt::boot_panic':
+            # Unreachable after permanent TYRNE_SETUP publication. The
+            # compiler panic helpers, handler and run failure tail count.
+            assert names[path[-1]] == '__rustc::rust_begin_unwind'
             return 0, ()
         instructions = functions[address]
         callees = set()
@@ -162,7 +168,7 @@ def run(command, directory, env=None):
     return result.stdout
 
 
-def capture_image(directory, profile, variant, feature, llvm, output):
+def capture_image(directory, profile, variant, feature, llvm, output, tested):
     stem = f"{profile}-{variant}"
     target = directory / "target"
     env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
@@ -183,6 +189,15 @@ def capture_image(directory, profile, variant, feature, llvm, output):
         texts.append(code.read_bytes())
     if not texts[0] or texts[0] != texts[1]:
         raise ValueError(f"{stem}: stack metadata build changed executable text")
+    if tested:
+        console = "on" if "debug-console" in feature else "off"
+        guest = tested / f"{profile}-{console}.elf"
+        observed = output / f"{stem}.tested.text"
+        run([llvm / "llvm-objcopy", f"--dump-section=.text={observed}", guest,
+             output / "copy.elf"], directory)
+        if observed.read_bytes() != texts[0]:
+            raise ValueError(f"{stem}: tested guest differs from bounded text")
+        print(f"{stem}: tested ELF SHA-256 {hashlib.sha256(guest.read_bytes()).hexdigest()}")
     print(f"{stem}: both .text SHA-256 {hashlib.sha256(texts[0]).hexdigest()}", flush=True)
 
     disassemble = [llvm / "llvm-objdump", "-d", "--no-show-raw-insn", "--print-imm-hex"]
@@ -207,7 +222,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", default=SOURCE, help="Git revision to rebuild and review")
     parser.add_argument("--irq", action="store_true", help="check the isolated C3 IRQ and terminal stacks")
+    parser.add_argument("--tested", type=Path, help="compare the test-irq.sh guest images with bounded text")
     args = parser.parse_args()
+    if args.tested:
+        if not args.irq:
+            parser.error("--tested requires --irq")
+        args.tested = args.tested.resolve()
     if not __debug__:
         parser.error("run without Python optimization so verification assertions are enabled")
     repository = Path(__file__).resolve().parent.parent
@@ -224,7 +244,7 @@ def main():
         features = (("irq", "irq-check"), ("irq-console", "irq-check,debug-console")) if args.irq else FEATURES
         for profile in ("debug", "release"):
             for variant, feature in features:
-                capture_image(directory, profile, variant, feature, llvm, output)
+                capture_image(directory, profile, variant, feature, llvm, output, args.tested)
 
 
 if __name__ == "__main__":

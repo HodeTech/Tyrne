@@ -270,7 +270,7 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
             cpus = stopped_cpus(registers, args.smp)
             print("stopped", cpus)
             if inspect:
-                inspect(request, symbols, args)
+                inspect(request, symbols, args, version)
             print("linked", {name: hex(val) for name, val in symbols.items() if name.startswith("tyrne_")})
             request("quit")
             require(q.wait(timeout=2) == 0, "emulator quit failed")

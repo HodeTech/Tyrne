@@ -21,7 +21,7 @@ The cooperative QEMU image handles EL0 SVCs under masks. The separate C3 qualifi
 | Lower EL, AArch64 | `+0x400` | Live EL0 SVC path at +0x400; IRQ at +0x480 and other classes panic. |
 | Lower EL, AArch32 | `+0x600` | Panic-class entries; no AArch32 user ABI. |
 
-The primary installs the ordinary VBAR at its low and high aliases and temporarily uses stackless park vectors during startup. C1 peers retain park vectors until a successful C3 setup release. Compatibility images never issue this release.
+The primary installs the ordinary VBAR at its low and high aliases and temporarily uses stackless park vectors during startup. C1 compatibility peers retain park vectors. The run image installs the high fault vectors before a peer reports Ready and before the primary releases setup. Compatibility images never issue this release.
 
 The shared sync trampoline compares ESR.EC to SVC64. Other sync faults call `panic_entry`; EL0 faults therefore panic the **whole kernel**, not merely the offending task. EL0 currently runs with DAIF masked (`0x3c0`), consistent with cooperative execution; lower-EL IRQ dispatch is not a working userspace-driver path.
 

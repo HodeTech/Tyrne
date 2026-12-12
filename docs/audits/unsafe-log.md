@@ -1212,3 +1212,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Status:** Active.
 
 **Amendment (2026-12-12, commit 69605fb and T-081 first review).** The linker symbols are address-only. The masked `tyrne_run_enter` installs SP before calling the setup continuation. Both the continuation and first IRQ use their own 832-byte spill budget on the private stack. The loaded entry and stack mappings are checked directly. The naked `fail` tail branches to the stackless fault vector. A normal function could push data below a failing canary.
+
+**Amendment (2026-12-12, commit d8b9fd2 and T-081 second review).** In `run.rs`, `tyrne_irq_report` accepts the unique peer's aligned AtomicU32 word and final tick count. It release-stores once and branches immediately to the masked park. A Rust wrapper could write to the stack after terminal publication. The linked check pins both instructions. CPU 0 acquires all terminal reports and rechecks the deadline and failure before output. The run stack bound includes panic machinery through the post-release failure tail. Only the unreleased boot diagnostic is unreachable from run mode.

@@ -36,7 +36,9 @@ impl Gate {
         let mut complete = false;
         while within() && (1..=4).contains(&count) && failure.load(Acquire) == 0 {
             if self.ready[..count].iter().all(|r| r.load(Acquire) == 1) {
-                complete = true;
+                // A peer can publish during a descheduled observation.
+                // Check the counter again after the last acquire.
+                complete = within();
                 break;
             }
             core::hint::spin_loop();
@@ -58,8 +60,8 @@ impl Gate {
     pub(crate) fn acquire(&self, failure: &AtomicU32, mut within: impl FnMut() -> bool) -> bool {
         while within() {
             match self.decision.load(Acquire) {
-                EXECUTE => return failure.load(Acquire) == 0,
-                ABORTED => break,
+                EXECUTE if within() => return failure.load(Acquire) == 0,
+                EXECUTE | ABORTED => break,
                 _ if failure.load(Acquire) != 0 => break,
                 _ => core::hint::spin_loop(),
             }

@@ -440,6 +440,19 @@ unsafe extern "C" fn tyrne_timer_entry(raw: *mut Frame) {
     arm(CPU.get(&here).frequency_hz());
 }
 
+/// # Safety
+///
+/// A masked peer supplies only its own aligned, live report word and
+/// completed count. It must never access application state again.
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tyrne_irq_report(slot: *mut u32, ticks: u32) -> ! {
+    // SAFETY: AAPCS64 passes the slot in X0 and count in W1. No
+    // epilogue or new Rust frame may follow the terminal publication.
+    // Only a naked tail guarantees this. Audit: UNSAFE-2026-0042.
+    naked_asm!("stlr w1, [x0]", "b tyrne_rejected")
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn tyrne_irq_finish() -> ! {
     let here = Local::admitted();
@@ -447,8 +460,9 @@ extern "C" fn tyrne_irq_finish() -> ! {
     let id = here.id();
     let ticks = TICKS[id].load(Relaxed);
     if id != 0 {
-        DONE[id].store(ticks, Release);
-        startup::reject()
+        // SAFETY: Exclusive terminal report for this admitted peer.
+        // No shared access may follow the store. Audit: UNSAFE-2026-0042.
+        unsafe { tyrne_irq_report(DONE[id].as_ptr(), ticks) }
     }
     let primary = crate::primary::require_primary();
     let console = crate::CONSOLE.get(&primary);
@@ -459,7 +473,7 @@ extern "C" fn tyrne_irq_finish() -> ! {
         require(within() && TYRNE_FAILED.load(Acquire) == 0);
         core::hint::spin_loop();
     }
-    require(TYRNE_FAILED.load(Acquire) == 0);
+    require(within() && TYRNE_FAILED.load(Acquire) == 0);
     for i in 0..TYRNE_SETUP.load(Acquire) {
         // All three values are single digits. Use a fixed diagnostic
         // after verification, without bringing formatting into this stack.

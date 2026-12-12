@@ -1535,6 +1535,13 @@ fn panic(info: &PanicInfo) -> ! {
     if run::started() {
         run::fail();
     }
+    boot_panic(info)
+}
+
+// Separate the boot-only diagnostic chain from the post-release panic
+// path. All run stacks are installed after the irreversible release.
+#[inline(never)]
+fn boot_panic(info: &PanicInfo) -> ! {
     cpu::mask_fatal();
     primary::require_primary();
     // Pick the UART MMIO alias for the regime we panicked in, so the panic
