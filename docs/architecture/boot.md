@@ -138,7 +138,7 @@ C2 retains each pinned bank and the C1 bootstrap stack for the entire boot. Conc
 
 ## Optional timer qualification
 
-The [run gate](../../bsp-qemu-virt/src/run_gate.rs) starts only after complete ordinary admission. CPU 0 publishes the sealed input, completes a release store and wakes Ready peers. Peers install high fault vectors before Ready and CPU 0 before the setup release. Each CPU protects its controls and switches to its private stack under masks before publishing setup-ready. All setup reports must precede CPU 0's final acquire of the common failure word. Both bounded polls and a timer deadline protect the second gate. All participants recheck failure before first entry. Only the IRQ image takes this path.
+The [run gate](../../bsp-qemu-virt/src/run_gate.rs) starts only after complete ordinary admission. CPU 0 publishes the sealed input, completes a release store and wakes Ready peers. Peers install high fault vectors before Ready and CPU 0 before the setup release. Each CPU protects its controls and switches to its private stack under masks before publishing setup-ready. All setup reports must precede CPU 0's final acquire of the common failure word. Both bounded polls and a timer deadline protect the second gate. All participants recheck failure before first entry. The IRQ and preemption images share this gate. The coordinator publishes sticky failure before an abort. A new local timeout can report its own cause. Preemption observers acknowledge a peer failure without recording it as their own.
 
 ## Preemptive run handoff
 

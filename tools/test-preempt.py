@@ -26,7 +26,7 @@ irq = module("check-irq")
 guest, require = irq.guest, irq.require
 replace = module("test-core-bindings").replace
 WIDTH = 16
-FAILURES = ("fault", "panic", "spurious", "no-window", "no-table", "wrong-window")
+FAILURES = ("fault", "panic", "spurious", "no-window", "no-table", "wrong-window", "cutoff")
 CASES = (*FAILURES, "sleep", "no-timer", "missing")
 
 
@@ -68,7 +68,7 @@ def inspect(request, symbols, args, version):
     symbols["terminal"] = final
     if args.failure == "sleep":
         check_sleep(args.samples, final)
-    if args.failure in FAILURES and args.failure not in ("spurious", "wrong-window"):
+    if args.failure in FAILURES and args.failure not in ("spurious", "wrong-window", "cutoff"):
         symbols["irq_returns"] = words(request, symbols, "TYRNE_IRQ_RETURNS", 4)
         print("IRQ restore counts", symbols["irq_returns"])
     if args.failure in ("panic", "spurious"):
@@ -83,7 +83,8 @@ def verify(log, trace, count, console, symbols, cpus, case):
             and state["STOP"] == [int(case not in FAILURES)], "wrong terminal decision")
     cause = {"panic": 3, "fault": 2, "no-table": 2, "no-window": 2,
              "spurious": 1, "wrong-window": 1}.get(case, 0)
-    require(state["CAUSE"] == [cause, 0, 0, 0], "incorrect failure owner or cause")
+    causes = [0, 1, 0, 0] if case == "cutoff" else [cause, 0, 0, 0]
+    require(state["CAUSE"] == causes, "incorrect failure owner or cause")
     expected = [int(i < count) for i in range(4)]
     if case == "missing":
         expected[1] = 0
@@ -114,6 +115,10 @@ def verify(log, trace, count, console, symbols, cpus, case):
             "firmware event mismatch")
     require(not any(word in trace for word in ("Abort", "fault", "unimplemented", "Undefined")),
             "unexpected exception diagnostic")
+    if case == "cutoff":
+        require(not events[calls:] and not any(state["OBS"]) and "Exception return" not in trace,
+                "user entry after cutoff failure")
+        return
     if case == "wrong-window":
         require(not events and not any(state["OBS"]) and "Exception return" not in trace,
                 "malformed window reached user execution")
@@ -298,7 +303,16 @@ def private(tree, case):
         replace(mode, "const SLOTS: usize = 3;", """const SLOTS: usize = 3;
 #[unsafe(no_mangle)]
 pub(crate) static TYRNE_PROBE: AtomicU32 = AtomicU32::new(0);""")
-    if case == "wrong-window":
+    if case == "cutoff":
+        # CPU 1 fails after publishing readiness. CPU 0 may see the
+        # sticky word before or after deciding, but never enters EL0.
+        anchor = "    match SETUP.acquire(&TYRNE_FAILED, budget(hz)) {"
+        replace(run, anchor, """
+    if id == 1 { fail(); }
+    let mut within = budget(hz);
+    while TYRNE_FAILED.load(Acquire) == 0 { require(within()); }
+""" + anchor)
+    elif case == "wrong-window":
         replace(mode, "    require(\n        local.tables[index]", "    if index != 0 {\n    require(\n        local.tables[index]")
         replace(mode, "    let binding = Binding {", "    }\n    let binding = Binding {")
         replace(mode, "top.0.wrapping_sub(entry.0))),", "PAGE_SIZE)),")
@@ -351,7 +365,7 @@ def exercise(elf, n, console, case):
                               timeout=30, failure=case, samples={})
     def check(log, trace, count, enabled, symbols, cpus, failure):
         verify(log, trace, count, enabled, symbols, cpus, failure)
-        if failure in FAILURES and failure not in ("spurious", "wrong-window"):
+        if failure in FAILURES and failure not in ("spurious", "wrong-window", "cutoff"):
             irq.reject(verify, log, trace + "Exception return from AArch64 EL1 to AArch64 EL0 PC 0x800000\n",
                        count, enabled, symbols, cpus, failure)
             corrupted = re.sub(r"(\.\.\.with ELR 0x[0-9a-f]+)\n", r"\g<1>0\n", trace)

@@ -7,7 +7,12 @@ pub(crate) use mode::launch;
 #[cfg(feature = "preempt")]
 #[path = "preempt.rs"]
 mod mode;
-use crate::{cpu, primary::Local, run_gate::Gate, startup, CPU, GIC};
+use crate::{
+    cpu,
+    primary::Local,
+    run_gate::{Decision, Gate},
+    startup, CPU, GIC,
+};
 use core::{
     arch::{asm, global_asm, naked_asm},
     cell::UnsafeCell,
@@ -303,15 +308,25 @@ extern "C" fn tyrne_run_ready() {
     let hz = CPU.get(&here).frequency_hz();
     guard(&here);
     SETUP.publish(id);
-    if id == 0 {
-        SETUP.decide(
+    if id == 0
+        && SETUP.decide(
             TYRNE_SETUP.load(Acquire) as usize,
             &TYRNE_FAILED,
             budget(hz),
             || {},
-        );
+        ) == Decision::Expired
+    {
+        fail();
     }
-    require(SETUP.acquire(&TYRNE_FAILED, budget(hz)));
+    match SETUP.acquire(&TYRNE_FAILED, budget(hz)) {
+        Decision::Expired => fail(),
+        Decision::Observed => {
+            #[cfg(feature = "preempt")]
+            mode::check_stop();
+            fail()
+        }
+        Decision::Execute => {}
+    }
     let initial = mode::initial(&here);
     // SAFETY: The naked entry reserved the complete slot above this
     // masked continuation. No live reference crosses its replacement.
@@ -319,6 +334,9 @@ extern "C" fn tyrne_run_ready() {
     unsafe { slot(&here).write(initial) };
     guard(&here);
     arm(hz);
+    #[cfg(feature = "preempt")]
+    mode::check_stop();
+    #[cfg(feature = "irq-check")]
     require(TYRNE_FAILED.load(Acquire) == 0);
 }
 

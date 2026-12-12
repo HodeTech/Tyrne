@@ -7,6 +7,15 @@ use core::sync::atomic::{
 const EXECUTE: u32 = 1;
 const ABORTED: u32 = 2;
 
+/// Only a local deadline expiry is a new diagnostic. A peer observing
+/// an existing abort acknowledges stop without claiming the fault.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Decision {
+    Execute,
+    Observed,
+    Expired,
+}
+
 pub(crate) struct Gate {
     ready: [AtomicU32; 4],
     decision: AtomicU32,
@@ -32,7 +41,7 @@ impl Gate {
         failure: &AtomicU32,
         mut within: impl FnMut() -> bool,
         before_publish: impl FnOnce(),
-    ) {
+    ) -> Decision {
         let mut complete = false;
         while within() && (1..=4).contains(&count) && failure.load(Acquire) == 0 {
             if self.ready[..count].iter().all(|r| r.load(Acquire) == 1) {
@@ -43,13 +52,22 @@ impl Gate {
             }
             core::hint::spin_loop();
         }
-        let phase = if complete && failure.load(Acquire) == 0 {
+        let result = if failure.load(Acquire) != 0 {
+            Decision::Observed
+        } else if complete {
+            Decision::Execute
+        } else {
+            failure.store(1, Release);
+            Decision::Expired
+        };
+        let phase = if result == Decision::Execute {
             EXECUTE
         } else {
             ABORTED
         };
         before_publish();
         self.decision.store(phase, Release);
+        result
     }
 
     #[cfg(test)]
@@ -57,16 +75,30 @@ impl Gate {
         self.decision.load(Acquire) == EXECUTE
     }
 
-    pub(crate) fn acquire(&self, failure: &AtomicU32, mut within: impl FnMut() -> bool) -> bool {
+    pub(crate) fn acquire(
+        &self,
+        failure: &AtomicU32,
+        mut within: impl FnMut() -> bool,
+    ) -> Decision {
         while within() {
             match self.decision.load(Acquire) {
-                EXECUTE if within() => return failure.load(Acquire) == 0,
-                EXECUTE | ABORTED => break,
-                _ if failure.load(Acquire) != 0 => break,
+                EXECUTE if within() => {
+                    return if failure.load(Acquire) == 0 {
+                        Decision::Execute
+                    } else {
+                        Decision::Observed
+                    }
+                }
+                EXECUTE => break,
+                ABORTED => return Decision::Observed,
+                _ if failure.load(Acquire) != 0 => return Decision::Observed,
                 _ => core::hint::spin_loop(),
             }
         }
+        if failure.load(Acquire) != 0 {
+            return Decision::Observed;
+        }
         failure.store(1, Release);
-        false
+        Decision::Expired
     }
 }

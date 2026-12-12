@@ -1,7 +1,7 @@
 //! Same gate as the board, with deterministic fault ordering.
 #[path = "../../bsp-qemu-virt/src/run_gate.rs"]
 mod protocol;
-use protocol::Gate;
+use protocol::{Decision, Gate};
 use std::sync::atomic::{
     AtomicU32,
     Ordering::{Acquire, Release},
@@ -20,7 +20,7 @@ fn missing_late_and_post_cutoff_reports_never_admit_failed_execution() {
             failed.store(1, Release);
         }
         if case == 2 {
-            assert!(!gate.acquire(&failed, || false));
+            assert_eq!(gate.acquire(&failed, || false), Decision::Expired);
         }
         let mut budget = 0..3;
         gate.decide(
@@ -37,10 +37,17 @@ fn missing_late_and_post_cutoff_reports_never_admit_failed_execution() {
             gate.publish(1);
         }
         assert_eq!(gate.committed_execute(), case >= 3);
-        assert_eq!(gate.acquire(&failed, || true), case == 4);
+        assert_eq!(
+            gate.acquire(&failed, || true),
+            if case == 4 {
+                Decision::Execute
+            } else {
+                Decision::Observed
+            }
+        );
         assert_eq!(failed.load(Acquire), u32::from(case != 4));
         failed.store(1, Release);
-        assert!(!gate.acquire(&failed, || true));
+        assert_eq!(gate.acquire(&failed, || true), Decision::Observed);
     }
 }
 
@@ -67,7 +74,14 @@ fn expiry_during_the_final_acquire_rejects_both_sides_of_setup() {
         );
         assert_eq!(gate.committed_execute(), !coordinator_expires);
         let mut one_sample = 0..1;
-        assert!(!gate.acquire(&failure, || one_sample.next().is_some()));
+        assert_eq!(
+            gate.acquire(&failure, || one_sample.next().is_some()),
+            if coordinator_expires {
+                Decision::Observed
+            } else {
+                Decision::Expired
+            }
+        );
         assert_eq!(failure.load(Acquire), 1);
     }
 }
@@ -92,5 +106,14 @@ fn failure_after_collecting_the_last_ready_precedes_the_decision() {
         || {},
     );
     assert!(!gate.committed_execute());
-    assert!(!gate.acquire(&failure, || true));
+    assert_eq!(gate.acquire(&failure, || true), Decision::Observed);
+}
+
+#[test]
+fn only_the_originating_deadline_records_a_new_failure() {
+    let gate = Gate::new();
+    let failure = AtomicU32::new(0);
+    assert_eq!(gate.decide(2, &failure, || false, || {}), Decision::Expired);
+    assert_eq!(gate.acquire(&failure, || false), Decision::Observed);
+    assert_eq!(gate.acquire(&failure, || true), Decision::Observed);
 }
