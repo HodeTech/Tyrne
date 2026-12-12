@@ -40,20 +40,14 @@ use tyrne_hal::{FrameProvider, MappingFlags, Mmu, MmuError, PhysFrame, VirtAddr}
 /// T-018's two-AS isolation tests; later BSPs may grow this.
 pub const ADDRESS_SPACE_ARENA_CAPACITY: usize = 8;
 
-/// The canonical [`AddressSpaceHandle`] for the bootstrap address space.
+/// The expected [`AddressSpaceHandle`] for the initial bootstrap allocation.
 ///
 /// The bootstrap AS lives in arena slot 0 (kernel-init allocates it
-/// first per [ADR-0028 §Simulation row 0][adr-0028]). Code that needs
-/// to name the bootstrap AS **before** the arena allocation runs uses
-/// this constant — most notably the BSP-side `Task` constructors in
-/// `kernel_entry` (commit 4 lands the field on `Task`; commit 5's BSP
-/// wiring then ensures arena slot 0 holds the bootstrap AS that this
-/// handle names).
-///
-/// Calling discipline: the BSP MUST allocate the bootstrap AS first
-/// (before any other AS or any cap-table operation that consumes a
-/// slot) so this handle's `(index=0, generation=0)` deterministically
-/// matches the live arena slot.
+/// first per [ADR-0028 §Simulation row 0][adr-0028]). The QEMU BSP
+/// checks the allocation order in debug builds and passes the returned
+/// handle to task creation and scheduler registration in every build.
+/// This constant also identifies the first allocation in controlled test
+/// arenas. It does not replace a handle returned by a live arena.
 ///
 /// [adr-0028]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md
 pub const BOOTSTRAP_ADDRESS_SPACE_HANDLE: AddressSpaceHandle =

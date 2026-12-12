@@ -51,7 +51,7 @@ use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use tyrne_hal::{Cpu, FmtWriter, Timer, VirtAddr};
 use tyrne_kernel::cap::{CapHandle, CapObject, CapRights, Capability, CapabilityTable};
 use tyrne_kernel::ipc::{IpcQueues, Message};
-use tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE;
+use tyrne_kernel::mm::AddressSpaceHandle;
 use tyrne_kernel::obj::endpoint::{create_endpoint, Endpoint, EndpointArena};
 use tyrne_kernel::obj::task::{create_task, Task, TaskArena};
 use tyrne_kernel::obj::task_loader::{load_image, task_create_from_image};
@@ -149,7 +149,7 @@ static EL0_ACCUM_NS: AtomicU64 = AtomicU64::new(0);
     clippy::panic,
     reason = "one-shot measurement-build setup aborts if trusted static image, capacity, or object invariants fail"
 )]
-pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
+pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressSpaceHandle) -> ! {
     {
         let mut w = FmtWriter(console);
         let _ = writeln!(
@@ -203,11 +203,11 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
     // cross-switch borrow per [ADR-0021]). Audit: UNSAFE-2026-0010 + UNSAFE-2026-0014.
     let (driver_h, partner_h, idle_h, el0_task_h, el0_as_h) = unsafe {
         let arena = &mut *crate::TASK_ARENA.as_mut_ptr();
-        let d = create_task(arena, Task::new(0, BOOTSTRAP_ADDRESS_SPACE_HANDLE))
+        let d = create_task(arena, Task::new(0, bootstrap_as_handle))
             .expect("perf-bench: create driver task failed");
-        let p = create_task(arena, Task::new(1, BOOTSTRAP_ADDRESS_SPACE_HANDLE))
+        let p = create_task(arena, Task::new(1, bootstrap_as_handle))
             .expect("perf-bench: create partner task failed");
-        let i = create_task(arena, Task::new(2, BOOTSTRAP_ADDRESS_SPACE_HANDLE))
+        let i = create_task(arena, Task::new(2, bootstrap_as_handle))
             .expect("perf-bench: create idle task failed");
 
         let bootstrap_table = (*crate::BOOTSTRAP_AS_TABLE.0.get()).assume_init_mut();
@@ -302,7 +302,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
             .add_task(
                 cpu,
                 driver_h,
-                BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                bootstrap_as_handle,
                 bench_driver,
                 crate::TASK_A_STACK.top(),
             )
@@ -311,7 +311,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
             .add_task(
                 cpu,
                 partner_h,
-                BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                bootstrap_as_handle,
                 bench_partner,
                 crate::TASK_B_STACK.top(),
             )
@@ -320,7 +320,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart) -> ! {
             core::ptr::from_mut(&mut sched),
             cpu,
             idle_h,
-            BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+            bootstrap_as_handle,
             crate::idle_entry,
             crate::TASK_IDLE_STACK.top(),
         );

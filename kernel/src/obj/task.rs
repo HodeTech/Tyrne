@@ -30,10 +30,9 @@ pub struct Task {
 impl Task {
     /// Construct a task with the given identifier and address-space handle.
     ///
-    /// In v1 every task is created against the bootstrap address space
-    /// — callers pass [`crate::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE`].
-    /// B5+ userspace tasks will pass per-task AS handles obtained
-    /// from [`crate::mm::cap_create_address_space`].
+    /// The QEMU BSP checks bootstrap allocation order in debug builds and
+    /// passes the handle returned by the arena for its kernel tasks.
+    /// Userspace tasks receive their own address-space handles.
     #[must_use]
     pub const fn new(id: u32, address_space_handle: AddressSpaceHandle) -> Self {
         Self {

@@ -1209,6 +1209,12 @@ extern "C" fn kernel_main_high() -> ! {
             .expect("bootstrap AS allocation in empty arena cannot fail")
     };
 
+    debug_assert_eq!(
+        bootstrap_as_handle,
+        tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+        "bootstrap AS allocation invariant violated: first_slot() assumption broken"
+    );
+
     // Mint the bootstrap AS authority cap. The kernel-init holds full
     // rights over the bootstrap AS; future per-AS caps land via
     // cap_create_address_space with narrowed rights.
@@ -1252,7 +1258,7 @@ extern "C" fn kernel_main_high() -> ! {
     // demo + EL0 task below is compiled out (the `#[cfg(not(...))]` block), so
     // the production kernel (feature off) is byte-identical to before T-029.
     #[cfg(feature = "perf-bench")]
-    perf_bench::run(cpu, console);
+    perf_bench::run(cpu, console, bootstrap_as_handle);
 
     #[cfg(not(feature = "perf-bench"))]
     {
@@ -1443,21 +1449,12 @@ extern "C" fn kernel_main_high() -> ! {
         // runs. Audit: UNSAFE-2026-0014.
         let (handle_a, handle_b, handle_idle, user_task_handle, user_as_handle) = unsafe {
             let arena = &mut *TASK_ARENA.as_mut_ptr();
-            let ha = create_task(
-                arena,
-                Task::new(0, tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE),
-            )
-            .expect("create_task A failed");
-            let hb = create_task(
-                arena,
-                Task::new(1, tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE),
-            )
-            .expect("create_task B failed");
-            let hi = create_task(
-                arena,
-                Task::new(2, tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE),
-            )
-            .expect("create_task idle failed");
+            let ha = create_task(arena, Task::new(0, bootstrap_as_handle))
+                .expect("create_task A failed");
+            let hb = create_task(arena, Task::new(1, bootstrap_as_handle))
+                .expect("create_task B failed");
+            let hi = create_task(arena, Task::new(2, bootstrap_as_handle))
+                .expect("create_task idle failed");
 
             // ── First EL0 userspace task (T-028) ──────────────────────────────
             // Turn the `loaded` `hello` image (from `load_image` above) into a
@@ -1600,7 +1597,7 @@ extern "C" fn kernel_main_high() -> ! {
                 .add_task(
                     cpu,
                     handle_b,
-                    tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                    bootstrap_as_handle,
                     task_b,
                     TASK_B_STACK.top(),
                 )
@@ -1609,7 +1606,7 @@ extern "C" fn kernel_main_high() -> ! {
                 .add_task(
                     cpu,
                     handle_a,
-                    tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                    bootstrap_as_handle,
                     task_a,
                     TASK_A_STACK.top(),
                 )
@@ -1645,7 +1642,7 @@ extern "C" fn kernel_main_high() -> ! {
                 core::ptr::from_mut(&mut sched),
                 cpu,
                 handle_idle,
-                tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                bootstrap_as_handle,
                 idle_entry,
                 TASK_IDLE_STACK.top(),
             );
