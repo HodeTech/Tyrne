@@ -59,3 +59,5 @@ Profile first; the review's own recommendation is "profile first". If the measur
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
 | 2026-12-12 | Delegated measurement plan | Time the QEMU MMU user-read copy and the accepted dispatcher path with a controlled sink on the same PMM-backed image and stack. Use the trusted measurement task before dispatch begins. Record baseline before changing either path. |
+
+**Measurement hypothesis.** A whole-range probe followed by retranslation at each chunk can remove one walk per 256-byte chunk. Estimate 20–40% lower dispatch time for the full page cases and 10–30% for one byte in this controlled-sink benchmark. Standalone user-copy work should stay within baseline variation. Preserve the full probe, the chunk range check and the immediate translation and permission recheck.

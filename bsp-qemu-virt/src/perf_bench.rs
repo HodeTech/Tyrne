@@ -200,7 +200,10 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
     // `TaskHandle`).
     // SAFETY: `TASK_ARENA` + `BOOTSTRAP_AS_TABLE` are written above; the momentary
     // `&mut`s are scoped to this block and drop before any task runs (no
-    // cross-switch borrow per [ADR-0021]). Audit: UNSAFE-2026-0010 + UNSAFE-2026-0014.
+    // cross-switch borrow per [ADR-0021]). The paired console build also
+    // measures its dedicated, initialized image/stack pages before tasks
+    // can change the tables. Audit: UNSAFE-2026-0010 + UNSAFE-2026-0014 +
+    // UNSAFE-2026-0030.
     let (driver_h, partner_h, idle_h, el0_task_h, el0_as_h) = unsafe {
         let arena = &mut *crate::TASK_ARENA.as_mut_ptr();
         let d = create_task(arena, Task::new(0, bootstrap_as_handle))
@@ -237,6 +240,17 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
                 _ => panic!("perf-bench: task_create_from_image returned a non-Task cap"),
             }
         };
+        #[cfg(feature = "debug-console")]
+        {
+            // Both boot statics are published above. The newly loaded task
+            // owns the mapped image and stack. No task is running or can
+            // change the mappings. Audit: UNSAFE-2026-0010 + UNSAFE-2026-0030.
+            let mmu = *(*crate::MMU.0.get()).assume_init_ref();
+            let as_arena = (*crate::AS_ARENA.0.get()).assume_init_ref();
+            let space = tyrne_kernel::mm::get_address_space(as_arena, el0_as_h)
+                .expect("perf user copy: loaded address space must be live");
+            crate::perf_user_copy::run(cpu, console, mmu, space, &loaded);
+        }
         (d, p, i, el0_task_h, el0_as_h)
     };
 

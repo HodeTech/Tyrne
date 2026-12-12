@@ -78,6 +78,8 @@ mod syscall;
 /// which turns the BSP into a measurement build (see [`perf_bench`]).
 #[cfg(feature = "perf-bench")]
 mod perf_bench;
+#[cfg(all(feature = "perf-bench", feature = "debug-console"))]
+mod perf_user_copy;
 
 use console::Pl011Uart;
 use cpu::QemuVirtCpu;
