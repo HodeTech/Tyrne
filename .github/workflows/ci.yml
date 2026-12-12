@@ -335,7 +335,7 @@ jobs:
         run: TMPDIR="$SMOKE_EVIDENCE/release" tools/smoke.sh --release --int target/aarch64-unknown-none/release/tyrne-bsp-qemu-virt 2>&1 | tee "$SMOKE_EVIDENCE/release.output.log"
       - name: Expected-failure smoke probes (isolated actual guests + fixtures)
         run: tools/test-smoke-gates.sh --real --artifact-dir "$SMOKE_EVIDENCE/probes"
-      - name: Check private EL0 yield, mismatched root and partial load
+      - name: Check private EL0 yield, mismatched root, table conflict and partial load
         run: python3 tools/test-core-bindings.py 2>&1 | tee "$SMOKE_EVIDENCE/core-bindings.log"
       - name: Check actual BSP MMU address-range errors in EL1
         env:

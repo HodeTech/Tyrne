@@ -6,23 +6,26 @@ The live pointer to selected work, task states and review triggers. Dated banner
 ## Live state — 2026-12-12
 
 - **Active phase:** [C — Multi-core](phases/phase-c.md).
-- **Selected track:** C2
-- **Active task:** [T-080](../analysis/tasks/phase-c/T-080-establish-per-core-task-ownership.md), In Progress.
+- **Selected track:** C3
+- **Active task:** [T-081](../analysis/tasks/phase-c/T-081-verify-asynchronous-interrupt-context.md), In Progress.
 - **Working branch:** development.
 - **Last closed phase:** [B.2](phases/phase-b2.md), 47 tasks Done after [merged-source verification](../analysis/reports/2026-12-12-pr50-merged-source.md) and explicit authorization.
-- **Phase inventory:** 9 tasks — 3 In Review, 1 In Progress, 5 Draft; see the [task index](../analysis/tasks/phase-c/README.md).
+- **Phase inventory:** 9 tasks — 4 In Review, 1 In Progress, 4 Draft; see the [task index](../analysis/tasks/phase-c/README.md).
 
 ### Selected task states
 
 | Task | Status |
 |------|--------|
-| [T-080](../analysis/tasks/phase-c/T-080-establish-per-core-task-ownership.md) | In Progress |
+| [T-081](../analysis/tasks/phase-c/T-081-verify-asynchronous-interrupt-context.md) | In Progress |
+| [T-082](../analysis/tasks/phase-c/T-082-enable-preemptive-scheduling.md) | Draft |
 
 ### Next work and review triggers
 
-Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. C1 passed local milestone review. File and review the C2 ownership, lifecycle and root-switch decision before expanding peer access. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
+Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. C2 passed local milestone review. File and review the C3 interrupt and scheduling decision before enabling the first new IRQ. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
 
 ### Last reviews
+
+[C2 milestone](../analysis/reviews/business-reviews/2026-12-12-phase-c2.md), [implementation and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-local.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-c-local.md) cover T-080.
 
 [C1 milestone](../analysis/reviews/business-reviews/2026-12-12-phase-c1.md), [startup and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-startup.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-c-startup.md) cover T-079.
 

@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C2
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-079](T-079-start-secondary-cores.md)
@@ -23,13 +23,13 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 
 ## Acceptance criteria
 
-- [ ] File and obtain Acceptance for the C2 ADR before implementation: per-core lookup, ownership/access lifetime, shared synchronization, lock order and membership rules. Assign every ordinary, exception, syscall, perf and panic static/raw-pointer consumer an enforced disposition.
-- [ ] Implement checked core-local current/idle/context/IRQ/timer access and core/execution-context-affine mask guards. Test invalid indices, marker isolation, nesting, first dispatch and exit paths whose old guard frames are never resumed. Distinguish the suspended cooperative mask token from shared guards. Verify compiler ordering at mask, restoration and sleep boundaries.
-- [ ] Maintain a stable Task identity/generation/table/window/live-AS registration binding through use. Registration, lookup and retirement exclude duplicate owners; stale/incomplete binding fails closed. Account for fallback storage and the actual TTBR0 on user, kernel and idle transitions. Host/Miri and guest tests exercise their respective boundaries.
-- [ ] Implement compatible PMM, capability-table, object-arena, IPC and AS/loader transaction access rules. No conflicting shared borrow or guard survives a switch or IRQ reentry; reusable concurrent host tests include coupled preflight/commit failures.
-- [ ] Review the local root/ASID-0 activation protocol against architecture sources and linked code before concurrent dispatch, separately from descriptor break-before-make. Enforce an interim immutable/exclusively core-owned AS/backing policy until T-084; audit every map/unmap/copy/loader entry point against it.
-- [ ] Record and obtain the required lifecycle decision before reuse/churn: enforce retained bounded no-reuse or implement complete terminal-state, queue/wait drain, registration retirement and reclamation. Decide ADR-0034 exposure and the interim K3-4/panic stop scope; implement earlier safeguards if this workload crosses their triggers.
-- [ ] Record per-core guest and one-core regression evidence, reconcile scheduler/memory/security architecture and unsafe contracts, and complete C2 review before newly exercised IRQs in T-081.
+- [x] File and obtain Acceptance for the C2 ADR before implementation: per-core lookup, ownership/access lifetime, shared synchronization, lock order and membership rules. Assign every ordinary, exception, syscall, perf and panic static/raw-pointer consumer an enforced disposition.
+- [x] Implement checked core-local current/idle/context/IRQ/timer access and core/execution-context-affine mask guards. Test invalid indices, marker isolation, nesting, first dispatch and exit paths whose old guard frames are never resumed. Distinguish the suspended cooperative mask token from shared guards. Verify compiler ordering at mask, restoration and sleep boundaries.
+- [x] Maintain a stable Task identity/generation/table/window/live-AS registration binding through use. Registration, lookup and retirement exclude duplicate owners; stale/incomplete binding fails closed. Account for fallback storage and the actual TTBR0 on user, kernel and idle transitions. Host/Miri and guest tests exercise their respective boundaries.
+- [x] Implement compatible PMM, capability-table, object-arena, IPC and AS/loader transaction access rules. No conflicting shared borrow or guard survives a switch or IRQ reentry; reusable concurrent host tests include coupled preflight/commit failures.
+- [x] Review the local root/ASID-0 activation protocol against architecture sources and linked code before concurrent dispatch, separately from descriptor break-before-make. Enforce an interim immutable/exclusively core-owned AS/backing policy until T-084; audit every map/unmap/copy/loader entry point against it.
+- [x] Record and obtain the required lifecycle decision before reuse/churn: enforce retained bounded no-reuse or implement complete terminal-state, queue/wait drain, registration retirement and reclamation. Decide ADR-0034 exposure and the interim K3-4/panic stop scope; implement earlier safeguards if this workload crosses their triggers.
+- [x] Record per-core guest and one-core regression evidence, reconcile scheduler/memory/security architecture and unsafe contracts, and complete C2 review before newly exercised IRQs in T-081.
 
 ## Out of scope
 
@@ -41,11 +41,11 @@ Extend the C1 foundation according to an Accepted per-core/ownership ADR. Resolv
 
 ## Definition of done
 
-- [ ] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
-- [ ] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
-- [ ] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
-- [ ] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
-- [ ] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
+- [x] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
+- [x] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
+- [x] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
+- [x] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
+- [x] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
 
 ## Design notes
 
@@ -60,3 +60,4 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Codex | ADR-0051 simulation mapping in row order. 1. Local bank tests and guest markers. 2. Duplicate registration and rollback controls. 3. TTBR switch audit and guest SVC. 4. Stale binding and fallback tests. 5. Retirement tests and exit audit. |
 | 2026-12-12 | Independent design reviewers | [Code](../../reviews/code-reviews/2026-12-12-phase-c-local-design.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-local-design.md) reviewed ADR-0051 in two rounds. Implementation gates remain open. |
+| 2026-12-12 | Codex and two independent rounds | [Implementation, evidence and corrections](../../reviews/code-reviews/2026-12-12-phase-c-local.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-local.md). In Review pending maintainer integration. |

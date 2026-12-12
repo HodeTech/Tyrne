@@ -276,7 +276,7 @@ pub struct Scheduler<C: ContextSwitch + Cpu> {
     /// Live address-space identity for each registered task, including
     /// idle. Every handoff consumes the selected [`DispatchTarget`].
     /// Kernel tasks identify the bootstrap domain but run with the empty
-    /// low root. User roots are private and pinned until retirement.
+    /// low root. User roots are private and pinned for the entire boot.
     task_address_space_handles: [Option<AddressSpaceHandle>; TASK_ARENA_CAPACITY],
     /// Per-task **capability-table** pointer, parallel to `task_handles`.
     /// Written by [`add_user_task`][Self::add_user_task]; read by the BSP

@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C3
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-080](T-080-establish-per-core-task-ownership.md)
