@@ -4,7 +4,7 @@
 - **Date:** 2026-04-20
 - **Deciders:** @cemililik
 
-> **Frame-provider portion superseded by [ADR-0047](0047-frame-provider-ownership-contract.md) (2026-12-12).** This ADR remains Accepted for the other MMU decisions. Its original trait sketch is preserved below.
+> **Frame-provider and MMU implementation contracts superseded by [ADR-0047](0047-frame-provider-ownership-contract.md) (2026-12-12).** This ADR remains Accepted for the other MMU decisions. Its original trait sketch is preserved below.
 
 ## Context
 
@@ -234,6 +234,8 @@ Each of these is a future ADR; the `Mmu` trait is expected to grow.
 - **2026-12-12 — Share the local flag operations (Accepted; [T-061](../analysis/tasks/phase-b2/T-061-mechanical-dedup-bundle.md)).** Phase B.2 retains an internal macro in `tyrne-hal` for the existing operations. Both types keep their public constants and operators. `MappingFlags` preserves unknown raw bits. `CapRights` masks unknown raw bits. Both retain their current value-returning narrowing operations. This closes the dependency question for B.2. The current two shapes share enough code without adding a crate to the HAL or kernel. Reopen the dependency decision if a concrete consumer needs operations the existing API cannot express.
 
 - **2026-12-12 — Enforce the frame-provider contract (Accepted; [ADR-0047](0047-frame-provider-ownership-contract.md)).** [T-071](../analysis/tasks/phase-b2/T-071-unsafe-contract-hardening.md) declares an unsafe trait whose allocation method remains safe. Providers transfer an accessible, exclusively owned, page-aligned, zero-initialized frame with backing for the full lifetime of the allocation. An installed intermediate table stays owned by the address space until destruction.
+
+- **2026-12-12 — Require an unsafe MMU implementation contract (Accepted; [ADR-0047](0047-frame-provider-ownership-contract.md)).** Map failure effects, unmap identity, translation accuracy and completed local invalidation are proof obligations on each `Mmu` implementation. The Rust trait requires an audited `unsafe impl`. The remaining method API and page geometry continue to apply.
 
 ## References
 
