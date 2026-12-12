@@ -698,7 +698,7 @@ fn flush_after_mutation<M: Mmu>(mmu: &M, target: &M::AddressSpace, token: Mapper
 ///
 /// The task loader uses this path to install per-task EL0 mappings.
 ///
-////// # Errors
+/// # Errors
 ///
 /// - [`CapError(_)`] — cap lookup / kind validation.
 /// - [`StaleHandle`] — the cap's [`AddressSpaceHandle`] no longer
