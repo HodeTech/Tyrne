@@ -41,7 +41,7 @@ use super::abi::{
     SyscallArgs, SyscallEffect, SyscallNumber, SyscallReturn,
 };
 use super::error::SyscallError;
-use super::user_access::{copy_from_user, probe_user_pages, UserAccessWindow};
+use super::user_access::{copy_from_probed_user, probe_user_pages, UserAccessWindow};
 
 /// Maximum bytes `console_write` stages through its kernel stack buffer per
 /// chunk. The handler validates the whole `[ptr, ptr + len)` range up front,
@@ -86,7 +86,7 @@ impl<'a, Space> SyscallCaller<'a, Space> {
     /// Within the window, every readable ordinary USER leaf must have
     /// initialized direct-mapped backing disjoint from the kernel's live
     /// buffers. Mappings and backing must stay stable and free of competing
-    /// writes through dispatch. See [`copy_from_user`].
+    /// writes through dispatch. See [`super::user_access::copy_from_user`].
     #[must_use]
     // SAFETY: binding selects the task's actual trusted mappings. Neither
     // possession of the address-space value nor bounds checking proves
@@ -269,10 +269,9 @@ fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) ->
     // Gate 3 — per-page translation (gate #1, ADR-0038). PROBE every page the
     // whole buffer spans (translate through the task's AS + require USER) BEFORE
     // emitting any chunk, so a faulting buffer — including an in-window kernel
-    // (non-USER) VA — emits *nothing* (the confused-deputy defence + all-or-
-    // nothing, §Simulation rows 1/4). The per-chunk `copy_from_user` below
-    // re-validates + re-probes its own chunk for self-containment; this
-    // whole-range probe is what bounds the multi-chunk *emit*.
+    // (non-USER) VA — emits nothing. Every chunk stays within this probed
+    // range. The copy walk checks its own translations immediately before
+    // reading the bytes.
     if len > 0 {
         if let Err(e) = probe_user_pages(
             ctx.mmu,
@@ -285,18 +284,8 @@ fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) ->
         }
     }
 
-    // Copy + emit in bounded chunks through a kernel stack buffer.
-    //
-    // Unreachability of the three defensive error arms below (kept for totality,
-    // never hit on this path): the up-front `validate(ptr, len)` proved that
-    // `ptr + len` does not overflow `usize` AND that `[ptr, ptr + len)` is wholly
-    // inside the active window. The loop invariant `0 <= offset < len` then gives
-    // `ptr + offset <= ptr + len` (no overflow → `checked_add` is `Some`) and
-    // `[chunk_ptr, chunk_ptr + chunk) ⊆ [ptr, ptr + len)` (a sub-range of the
-    // validated whole → `copy_from_user`'s re-validation is `Ok`), and
-    // `offset + chunk <= len` (no overflow → `checked_add` is `Some`). The arms
-    // exist only so the function is total even if a future refactor weakens the
-    // up-front check.
+    // Copy and emit bounded chunks. Since chunk <= len - offset, the
+    // complete probe covers every chunk, including one that crosses a page.
     let mut buf = [0u8; CONSOLE_WRITE_CHUNK];
     let mut offset: usize = 0;
     while offset < len {
@@ -307,19 +296,15 @@ fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) ->
         let Some(chunk_ptr) = ptr.checked_add(offset) else {
             return SyscallReturn::error(SyscallError::FaultAddress);
         };
-        // SAFETY: a bound caller guarantees live ordinary USER backing
-        // disjoint from the kernel stack buffer throughout dispatch.
-        // The fallback's empty window never admits a nonempty run. Pointer
-        // and page permissions are still checked by copy_from_user.
-        // Audit: UNSAFE-2026-0030.
+        if let Err(error) = ctx.caller.window.validate(chunk_ptr, chunk) {
+            return SyscallReturn::error(error);
+        }
+        // SAFETY: the chunk is within the fully probed request and passed
+        // its own range check. The bound caller guarantees stable ordinary
+        // USER backing disjoint from buf. The helper translates and rechecks
+        // each page before reading. Audit: UNSAFE-2026-0030.
         if let Err(e) = unsafe {
-            copy_from_user(
-                ctx.mmu,
-                ctx.caller.space,
-                &ctx.caller.window,
-                chunk_ptr,
-                &mut buf[..chunk],
-            )
+            copy_from_probed_user(ctx.mmu, ctx.caller.space, chunk_ptr, &mut buf[..chunk])
         } {
             return SyscallReturn::error(e);
         }
@@ -1434,6 +1419,34 @@ mod tests {
             console.captured().is_empty(),
             "all-or-nothing: a later unmapped page must emit no prefix from page 0"
         );
+    }
+
+    #[test]
+    #[cfg(feature = "debug-console")]
+    fn console_write_rejects_a_later_page_before_submitting_the_first_full_chunk() {
+        let (mut table, cap) = table_with_console_cap();
+        let console = FakeConsole::new();
+        let page_size = tyrne_hal::PAGE_SIZE;
+        let base = 0x40_0000;
+        let mem = FakeUserMem::new(base, 1, MappingFlags::USER);
+        let start = base + page_size - CONSOLE_WRITE_CHUNK;
+        let effect = run_console_write(
+            &mut table,
+            &console,
+            mem.mmu(),
+            mem.address_space(),
+            UserAccessWindow::new(VirtAddr(base), 2 * page_size),
+            encode_cap_handle(Some(cap)),
+            start as u64,
+            (CONSOLE_WRITE_CHUNK + 1) as u64,
+        );
+
+        assert!(matches!(
+            effect,
+            SyscallEffect::Resume(result)
+                if result.status == SyscallError::FaultAddress.as_status()
+        ));
+        assert!(console.captured().is_empty());
     }
 
     // ── feature-disabled console ───────────────────────────────────────────────────

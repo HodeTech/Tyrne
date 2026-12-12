@@ -255,13 +255,34 @@ pub unsafe fn copy_from_user<M: Mmu>(
     // Pass 1 — probe every page (translate + USER) before any byte moves.
     probe_user_pages(mmu, task_as, user_ptr, len, /* require_write */ false)?;
 
-    // Pass 2 — copy each page's sub-run. The single-core, interrupts-masked
-    // syscall keeps the mapping stable between probe and revalidation.
+    // SAFETY: the complete range passed the window and page probes.
+    // The caller keeps the backing stable through the revalidated copy.
+    // Audit: UNSAFE-2026-0030.
+    unsafe { copy_from_probed_user(mmu, task_as, user_ptr, dst) }
+}
+
+/// Copy a read span within a range already probed by the caller.
+///
+/// # Safety
+///
+/// Check this span against the selected window and probe every page of the
+/// complete request before copying or emitting any part of it. The backing,
+/// disjointness and lifetime requirements are the same as [`copy_from_user`].
+// SAFETY: callers supply the complete initial validation proof. This helper
+// re-translates and checks flags just before each copy. A numerical range
+// cannot establish live backing. Audit: UNSAFE-2026-0030.
+#[inline]
+pub(super) unsafe fn copy_from_probed_user<M: Mmu>(
+    mmu: &M,
+    task_as: &M::AddressSpace,
+    user_ptr: VirtAddr,
+    dst: &mut [u8],
+) -> Result<(), SyscallError> {
     walk_user_pages(
         mmu,
         task_as,
         user_ptr,
-        len,
+        dst.len(),
         false,
         |frame, in_page, dst_off, run| {
             // SAFETY: copy `run` bytes from the user page into the kernel `dst`.
@@ -273,7 +294,7 @@ pub unsafe fn copy_from_user<M: Mmu>(
             // kernel-reachable pointer via the high-half direct map (ADR-0033), and
             // `.add(in_page)` offsets to the sub-run start.
             //
-            // **Invariants.** (1) **Range** — `window.validate` proved `[user_ptr,
+            // **Invariants.** (1) **Range** — the caller proved `[user_ptr,
             // user_ptr+len)` is in-window and non-wrapping; `run = min(page-rem,
             // range-rem) >= 1` and `cur < end`, so `[cur, cur+run)` is in range and
             // `dst_off + run <= len` (the `dst` write stays in-bounds). (2)
