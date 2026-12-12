@@ -98,7 +98,9 @@ tyrne: boot-to-end elapsed = 5586000 ns
 
 The local handoff file `../Tyrne-review-evidence/2026-12-12-phase-c/pr50-merged-ad62fca.tar.gz` has SHA-256 `9b6de3ce2e7247dd0ca4835524dacd08da287bbb70a31f8988920a2479ebef86`.
 After checking this digest, extract into an empty directory and run `shasum -a 256 -c SHA256SUMS` there.
-All 18 payloads passed recovery. The independent QMP observation uses its own debug build with the ELF digest in `qmp-observe.log`.
+All 18 payloads passed independent recovery.
+The adjacent `pr50-merged-elf-ad62fca.tar.gz` contains four same-path rebuilds with identical digests to those observed at smoke time and their own SHA256SUMS.
+Its outer SHA-256 is `b33d28ded0c012f8adb713ff450c3a117c503aa36d5901e814bcfd9e77948a65`. The independent QMP observation uses its own debug build with the ELF digest in `qmp-observe.log`.
 
 [PR CI](https://github.com/HodeTech/Tyrne/actions/runs/48944279625) and [first main CI](https://github.com/HodeTech/Tyrne/actions/runs/48944313658) were queued at the local evidence checkpoint.
 The maintainer authorized closure on 2026-12-12 contingent on successful checks.
