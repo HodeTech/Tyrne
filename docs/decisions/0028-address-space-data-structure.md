@@ -1,8 +1,10 @@
 # 0028 — Address-space data structure (B3 — kernel-object + capability-gated `Mmu::map` wrappers + activation-on-context-switch)
 
-- **Status:** Accepted
+- **Status:** Superseded by 0051 (QEMU steady-state activation only)
 - **Date:** 2026-05-11
 - **Deciders:** @cemililik
+
+> **Partially superseded by [ADR-0051](0051-pinned-core-state.md) (2026-12-12).** The post-bootstrap writer now crosses a protected empty root before installing the incoming ASID-0 root. The object model and capability checks stand. The original decision below is preserved for the historical record.
 
 ## Context
 

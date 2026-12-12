@@ -56,9 +56,9 @@ Each ADR contains:
 | 0025 | [ADR governance amendments: forward-reference contract, rider hygiene](0025-adr-governance-amendments.md) | Accepted | 2026-04-27 |
 | 0026 | [Idle dispatch via separate fallback slot (supersedes ADR-0022 Option A)](0026-idle-dispatch-fallback.md) | Accepted | 2026-05-06 |
 | 0027 | [Kernel virtual memory layout (B2 — identity-mapped MMU activation)](0027-kernel-virtual-memory-layout.md) | Accepted | 2026-05-08 |
-| 0028 | [Address-space data structure (B3 — kernel-object + capability-gated `Mmu::map` wrappers + activation-on-context-switch)](0028-address-space-data-structure.md) | Accepted | 2026-05-11 |
+| 0028 | [Address-space data structure (B3 — kernel-object + capability-gated `Mmu::map` wrappers + activation-on-context-switch)](0028-address-space-data-structure.md) | Superseded by 0051 (QEMU steady-state activation only) | 2026-05-11 |
 | 0029 | [Initial userspace image format](0029-initial-userspace-image-format.md) | Accepted | 2026-05-14 |
-| 0030 | [Syscall ABI and userspace error taxonomy](0030-syscall-abi.md) | Accepted | 2026-05-29 |
+| 0030 | [Syscall ABI and userspace error taxonomy](0030-syscall-abi.md) | Superseded by 0051 (BSP execution identity and binding preconditions only) | 2026-05-29 |
 | 0031 | [Initial syscall set (B-phase)](0031-initial-syscall-set.md) | Accepted | 2026-05-29 |
 | 0032 | [Endpoint state rollback on `ipc_recv_and_yield` Deadlock + `ipc_cancel_recv` primitive](0032-endpoint-rollback-and-cancel-recv.md) | Accepted | 2026-05-07 |
 | 0033 | [Kernel high-half migration](0033-kernel-high-half-migration.md) | Accepted | 2026-05-30 |
@@ -78,7 +78,7 @@ Each ADR contains:
 | 0048 | [Preserve AArch64 floating-point state across returning SVCs](0048-svc-fp-state-preservation.md) | Accepted | 2026-12-12 |
 | 0049 | [Reviewed delivery of Phase C on development](0049-phase-c-reviewed-delivery.md) | Accepted | 2026-12-12 |
 | 0050 | [Secondary startup and bootstrap ownership on QEMU virt](0050-qemu-secondary-start.md) | Accepted | 2026-12-12 |
-| 0051 | [Pinned core state and retained task ownership](0051-pinned-core-state.md) | Proposed | 2026-12-12 |
+| 0051 | [Pinned core state and retained task ownership](0051-pinned-core-state.md) | Accepted | 2026-12-12 |
 
 > **Numbering gaps.** Slot **0034** is intentionally reserved, not missing: 0034 (kernel-image section permissions — `.text` RX / `.rodata` R / `.bss`+`.data` RW at 4 KiB granularity) is a named-but-unallocated placeholder forward-flagged in ADR-0027. No file exists for it yet; it was deferred at B6 closure (B6 mapped everything as a coarse 2 MiB block; the hardening was not a functional blocker for `userland/hello`) and is now a **Phase C carry-forward**. It opens with the first C-phase task whose threat model makes kernel W+X a meaningful surface. (Slot **0033** (high-half migration) was filed `Proposed` on 2026-05-29 to open B6 and `Accepted` on 2026-05-30, and is no longer a gap; slots **0030**/**0031** were filed and `Accepted` on 2026-05-29 for B5.) ADR numbers are stable history and are never renumbered. (Slot **0040** was taken on 2026-10-11 by [ADR-0040](0040-phase-b2-consolidation-bridge.md), the Phase B.2 governance ADR. [ADR-0043](0043-documentation-corpus-consistency.md) supersedes that tentative allocation workflow: T-054 gives all 32 C–I planned decisions stable milestone-plus-purpose identities, with dated numeric aliases retained only as history. Allocate the actual number at filing, retain the purpose alias and link its ledger definition to the real record. Reserved 0034 and explicitly unallocated decisions are unchanged.)
 

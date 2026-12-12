@@ -59,3 +59,4 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Codex | ADR-0051 simulation mapping in row order. 1. Local bank tests and guest markers. 2. Duplicate registration and rollback controls. 3. TTBR switch audit and guest SVC. 4. Stale binding and fallback tests. 5. Retirement tests and exit audit. |
+| 2026-12-12 | Independent design reviewers | [Code](../../reviews/code-reviews/2026-12-12-phase-c-local-design.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-local-design.md) reviewed ADR-0051 in two rounds. Implementation gates remain open. |

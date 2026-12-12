@@ -1,6 +1,6 @@
 # 0051 — Pinned core state and retained task ownership
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik (Phase C technical decision delegated to Codex)
 
@@ -145,3 +145,4 @@ The external syscall ABI and boot-image trust model remain unchanged.
 - [CPU context contract](0020-cpu-trait-v2-context-switch.md)
 - [Backing ownership](0047-frame-provider-ownership-contract.md)
 - [Preflight review](../analysis/reviews/business-reviews/2026-12-12-phase-c-preflight.md)
+- [Trusted Firmware RMM discussion of Arm rule RFVQCK](https://rmm.docs.trustedfirmware.org/en/latest/design/el0-app-tlb-asid.html). The conflict concern is shared. Its EL2 and ASID choices differ from this EL1 design.

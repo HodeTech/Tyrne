@@ -1,8 +1,10 @@
 # 0030 — Syscall ABI and userspace error taxonomy
 
-- **Status:** Accepted
+- **Status:** Superseded by 0051 (BSP execution identity and binding preconditions only)
 - **Date:** 2026-05-29
 - **Deciders:** @cemililik
+
+> **Partially superseded by [ADR-0051](0051-pinned-core-state.md) (2026-12-12).** The BSP validates execution identity and the installed root before selecting authority. The fallback requires a verified execution context. The ABI and error taxonomy stand. The original decision below is preserved for the historical record.
 
 ## Context
 
