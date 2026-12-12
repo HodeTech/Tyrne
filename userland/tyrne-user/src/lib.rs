@@ -95,16 +95,17 @@ pub fn console_write(cap: u64, buf: &[u8]) -> Result<usize, SyscallError> {
     // panic-free and, post-gate-#1 (T-025), translates [x1, x1+x2) through the
     // caller's own address space requiring USER, copying at most `buf.len()`
     // bytes; it never writes through these pointers and never touches userspace
-    // memory outside `buf`. `buf` is only read (a shared borrow). x3..x7 are
-    // marked clobbered (caller-saved scratch/payload). No flags or stack state
-    // are relied upon across the trap. Audit: UNSAFE-2026-0033.
+    // memory outside `buf`. `buf` is only read (a shared borrow). x2..x7 are
+    // marked clobbered: the kernel overwrites x2 with payload word 1 and can
+    // overwrite the remaining payload registers. No flags or stack state are
+    // relied upon across the trap. Audit: UNSAFE-2026-0033.
     unsafe {
         asm!(
             "svc #0",
             in("x8") SYS_CONSOLE_WRITE,
             inout("x0") cap => status,
             inout("x1") buf.as_ptr() as u64 => written,
-            in("x2") buf.len() as u64,
+            inout("x2") buf.len() as u64 => _,
             lateout("x3") _,
             lateout("x4") _,
             lateout("x5") _,
