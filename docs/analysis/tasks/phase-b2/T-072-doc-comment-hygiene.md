@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
-- **Status:** Ready
+- **Status:** In Progress
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-042](T-042-pmm-defensive-validation.md), [T-062](T-062-linker-and-boot-consistency-checks.md)
@@ -61,3 +61,4 @@ Work crate by crate in the order of the criteria. For every comment, verify the 
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated Step 10 plan | Keep the existing parent capability resolution behavior. The shared address-space helper returns the typed handle, while creation still needs the capability rights and depth. Correct the docs and verify 4 KiB descriptor levels against Arm DDI 0487B.a §D4.3.1. |

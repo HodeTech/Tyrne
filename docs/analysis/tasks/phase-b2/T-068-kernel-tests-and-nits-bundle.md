@@ -2,12 +2,12 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** Ready
+- **Status:** In Progress
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** none
-- **ADRs required:** none
+- **ADRs required:** [ADR-0016](../../../decisions/0016-kernel-object-storage.md) clarification of the existing generation limit
 
 ---
 
@@ -19,12 +19,12 @@ As the kernel's IPC, arena and scheduler code, I want my designed-but-untested p
 
 Opened under [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md) from the "Testing gaps & misc hygiene" and "Misc" groups of [`phase-b2.md`](../../../roadmap/phases/phase-b2.md) Track B.2-4 (eleven LOW / INFO items between lines 415 and 449, located by their lead words below). None is a live bug: they are an ambiguous doc comment, three regression tests that were never written, an over-conservative const-assert, a missing `#[must_use]`, an undocumented generation-wrap bound, missing defensive pointer asserts, one misleading panic message, one test that injects private state instead of driving the public sequence, a redundant path qualifier and a stale BSP comment. They are bundled so the discipline lands once; the criteria are grouped by area to stay within the limit.
 
-The state that Phase C will touch is exactly this code: the endpoint queues (`kernel/src/ipc/mod.rs`), the shared `Arena` (`kernel/src/obj/arena.rs`), and the raw-pointer scheduler bridge (`kernel/src/sched/mod.rs`). Behaviour changes are limited to two: the Arena capacity bound is widened by one, and `#[must_use]` can turn an ignored `allocate` result into a compile error.
+The state that Phase C will touch is exactly this code: the endpoint queues (`kernel/src/ipc/mod.rs`), the shared `Arena` (`kernel/src/obj/arena.rs`), and the raw-pointer scheduler bridge (`kernel/src/sched/mod.rs`). The Arena capacity bound is widened by one and `#[must_use]` exposes ignored allocations at compile time. Full-queue registration rejection must leave the task context unchanged in addition to the registration arrays.
 
 ## Acceptance criteria
 
 - [ ] IPC docs: `IpcQueues::peek_state` (`ipc/mod.rs:278-281`, call-site comment `:330-333`) is no longer described as side-effect-free; either its doc says "non-destructive to any live endpoint's observable state" while noting it takes `&mut self` and may reset a stale-generation slot, or it is renamed `state_for_read` with every call site updated. Record which.
-- [ ] IPC tests, each failing before and passing after where a behaviour is pinned: (a) a self-transfer test calls `ipc_send(.., ep_cap, .., Some(ep_cap))` (the cap needs `SEND` and `TRANSFER`), asserts success, that the sender's table no longer resolves `ep_cap`, and that the receiver obtains a valid capability to the same endpoint; (b) a companion to `stale_send_pending_with_some_cap_panics_in_debug` (`ipc/mod.rs:1668-1686`) drives the public sequence (`ipc_send` with `Some(xfer_cap)`, `cap_drop` + `destroy_endpoint`, fresh `create_endpoint` into the same slot, a subsequent IPC op) and is `#[should_panic]` in debug.
+- [ ] IPC tests: (a) a self-transfer test calls `ipc_send(.., ep_cap, .., Some(ep_cap))` with SEND and TRANSFER, and verifies that the sender loses its handle and the receiver obtains a valid capability to the same endpoint. (b) Keep the direct debug fixture that pins rejection of an undrained private queue state. Add a public-path regression that sends a capability, drains the message and collects the capability, drops endpoint caps, destroys and reallocates the endpoint in the same slot, and verifies clean queue state for the new handle. This exercises the supported endpoint lifecycle. The destroy-before-drain lifecycle remains governed by the dedicated Phase C item.
 - [ ] Arena bound: the const-assert (`arena.rs:109-112`) becomes `N <= (Index::MAX as usize) + 1` (underflow-safe for `N == 0`) with an updated message, the stale `N <= u16::MAX` wording in `new()`'s doc and in-code comments is fixed, and `Arena::allocate` (`arena.rs:145`) gets `#[must_use]` (optionally `free`). `grep -rn "\.allocate(" kernel bsp-qemu-virt` shows no call site that discards the result, since the workspace denies `unused_must_use`.
 - [ ] Arena generation: the wrap-around bound is documented on `Generation` / `Arena::free` (`arena.rs:20`, `:169`: a `u32` that wraps after 2^32 frees of one slot) as an accepted, reviewed trade-off. Whether to also retire a slot at `Generation::MAX` is decided and recorded; implemented only if chosen.
 - [ ] Scheduler tests: (a) `register_idle` twice is `#[should_panic(expected = "register_idle called twice")]` (`sched/mod.rs:787-800`); (b) `enqueue_ready` on a full `sched.ready` is `#[should_panic]` (`:598-609`); (c) `QueueFull` is returned by both `add_task` (`:392`) and `add_user_task` (`:497`) when the ready queue is at `TASK_ARENA_CAPACITY`, with no partial registration left behind.
@@ -67,3 +67,4 @@ Everything is local: doc and comment edits, ten small tests in the existing whit
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated Step 10 plan | Keep the `peek_state` name and document generation housekeeping. Preserve the direct debug assertion fixture and add a normal public transfer, drain and reuse regression. Retain bounded generation wrapping under ADR-0014 and ADR-0016. Use the existing synthetic ready queue to exercise registration without constructing an out-of-range handle. Check shared pointer entry paths and make full-queue rejection leave both EL1 and EL0 contexts untouched. |

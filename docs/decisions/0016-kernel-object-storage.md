@@ -237,3 +237,8 @@ Per-type arenas are kernel-global singletons (conceptually; the actual kernel st
 - [T-002 — Kernel object storage foundation](../analysis/tasks/phase-a/T-002-kernel-object-storage.md) — the implementing task.
 - seL4 kernel-object model — https://sel4.systems/ (prior art; retyping not adopted here).
 - Hubris kernel task/cell storage — https://hubris.oxide.computer/ (direct shape parallel: compile-time-bounded per-type arenas).
+
+
+## Revision notes
+
+- **2026-12-12 — Bound the v1 stale-handle guarantee.** The shared arena stores a `u32` generation per slot and increments it on each successful free. The same generation can recur after 2³² frees of that slot and a later allocation. The consequence above describes detection within that generation window. [ADR-0014](0014-capability-representation.md#open-questions) records the same finite limit for capabilities. [T-068](../analysis/tasks/phase-b2/T-068-kernel-tests-and-nits-bundle.md) retains this v1 contract. Addressing rollover across all shared-arena users belongs to the lifecycle or allocation decision that introduces sustained slot churn. Retiring a slot in isolation permanently reduces bounded capacity and would change that shared contract.

@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-5
-- **Status:** Ready
+- **Status:** In Progress
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -70,3 +70,4 @@ Beyond the acceptance criteria (documentation-only task):
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated Step 10 plan | Preserve the historical UNSAFE-2026-0030 heading and all five original entry bodies. Record the live operations, backing invariants and task-lifetime premise in five append-only amendments. Measure tag and amendment counts against the immediately preceding reviewed source. |
