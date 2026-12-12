@@ -29,6 +29,8 @@
 //!
 //! [adr-0028]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md
 
+pub mod isolated;
+
 use crate::cap::{
     CapError, CapHandle, CapKind, CapObject, CapRights, CapabilityTable, MAX_DERIVATION_DEPTH,
 };
@@ -663,7 +665,8 @@ fn flush_after_mutation<M: Mmu>(mmu: &M, target: &M::AddressSpace, token: Mapper
     if let Err(pending) = token.flush(mmu, target) {
         // The mapping change already committed. Reporting a mutation error
         // here could let the caller free a frame still mapped by the MMU.
-        // The single-core v1 regime permits a conservative local full sweep.
+        // Use the committing driver for the full sweep. An ADR-0054
+        // shared writer synchronizes its entire domain before returning.
         pending.ignore();
         mmu.invalidate_tlb_all();
     }
@@ -675,7 +678,7 @@ fn flush_after_mutation<M: Mmu>(mmu: &M, target: &M::AddressSpace, token: Mapper
 /// the cap and calls [`Mmu::map`] on the live target from the arena.
 /// It then discharges the returned [`MapperFlush`] against that target.
 /// If the HAL returns a mismatched token after committing the change,
-/// the wrapper fully invalidates the local TLB before returning success.
+/// the wrapper fully invalidates the driver’s scope before returning success.
 ///
 /// The task loader uses this path to install per-task EL0 mappings.
 ///
@@ -792,6 +795,66 @@ mod tests {
         // SAFETY: the aligned frame is an opaque identity in this fake.
         // FakeMmu neither dereferences it nor installs a hardware root.
         unsafe { mmu.create_address_space(root) }
+    }
+
+    #[test]
+    fn isolated_same_root_reuse_and_partial_batches() {
+        for full in [false, true] {
+            let mmu = if full {
+                FakeMmu::new().with_full_invalidation()
+            } else {
+                FakeMmu::new()
+            };
+            let mut store = super::isolated::Isolated::<FakeMmu>::default();
+            let root = frame(0x4000);
+            let mut frames = VecFrameProvider::default();
+            let id = store.register(fake_inner(&mmu, root)).unwrap();
+            let pages = [VirtAddr(0x1000), VirtAddr(0x2000)];
+            for page in pages {
+                store
+                    .map(
+                        id,
+                        &mmu,
+                        &mut frames,
+                        page,
+                        frame(page.0),
+                        MappingFlags::USER,
+                    )
+                    .unwrap();
+            }
+            let before = mmu.tlb_all_count();
+            assert_eq!(before, u64::from(full) * 2);
+            assert_eq!(
+                store.unmap_pair(id, &mmu, pages),
+                [Ok(frame(0x1000)), Ok(frame(0x2000))]
+            );
+            assert_eq!(mmu.tlb_all_count(), before + 1);
+            store
+                .map(
+                    id,
+                    &mmu,
+                    &mut frames,
+                    pages[1],
+                    frame(0x3000),
+                    MappingFlags::USER,
+                )
+                .unwrap();
+            let before = mmu.tlb_all_count();
+            let [missing, removed] = store.unmap_pair(id, &mmu, pages);
+            assert!(missing.is_err());
+            assert_eq!(removed, Ok(frame(0x3000)));
+            assert!(store.unmap_pair(id, &mmu, pages).iter().all(Result::is_err));
+            assert_eq!(mmu.tlb_all_count(), before + 1);
+            store.retire(id).unwrap();
+            let fresh = store.register(fake_inner(&mmu, root)).unwrap();
+            assert_ne!(fresh, id);
+            assert!(store.resolve(id).is_err());
+            assert!(store.unmap(id, &mmu, pages[1]).is_err());
+            assert!(store.retire(id).is_err());
+            assert!(store.resolve(fresh).is_ok());
+            assert_eq!(mmu.tlb_all_count(), before + 1);
+            store.retire(fresh).unwrap();
+        }
     }
 
     #[test]

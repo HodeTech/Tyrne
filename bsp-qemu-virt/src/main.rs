@@ -48,6 +48,8 @@ use core::arch::global_asm;
 use core::cell::UnsafeCell;
 use core::fmt::Write;
 mod primary;
+#[cfg(feature = "memory-check")]
+mod rendezvous;
 #[cfg(any(feature = "irq-check", feature = "preempt"))]
 mod run;
 #[cfg(any(feature = "irq-check", feature = "preempt"))]

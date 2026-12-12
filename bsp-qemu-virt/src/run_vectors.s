@@ -59,6 +59,15 @@ tyrne_run_failure:
     add x3, x3, :lo12:TYRNE_CAUSE
     add x3, x3, x2, lsl #2
     stlr w4, [x3]
+    .if {memory}
+    // Serialize every failure against application admission, even
+    // while the controller is trying to publish release. No retry
+    // or stack on the abort side. Audit: UNSAFE-2026-0047.
+    adrp x0, TYRNE_HANDOFF
+    add x0, x0, :lo12:TYRNE_HANDOFF
+    mov w1, #1
+    stlr w1, [x0]
+    .endif
     adrp x0, TYRNE_FAILED
     add x0, x0, :lo12:TYRNE_FAILED
     mov w1, #1

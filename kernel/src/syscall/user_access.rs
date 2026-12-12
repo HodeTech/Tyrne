@@ -308,8 +308,9 @@ pub(super) unsafe fn copy_from_probed_user<M: Mmu>(
             // — `dst` is a kernel buffer; the source is a userspace page; distinct
             // allocations / address regions, so `core::ptr::copy` (conservative
             // memmove) moves between non-overlapping memory. (4) **No interleaving**
-            // — the masked single-core SVC handler or quiescent benchmark startup
-            // keeps the backing and mapping stable for both passes. Audit:
+            // — the caller retains stable backing for both passes through
+            // this access. Boot, sealed owner mappings and the ADR-0054
+            // shared read lease each supply that guarantee. Audit:
             // UNSAFE-2026-0030 (per-page translation; supersedes the v1 identity map).
             unsafe {
                 let kptr = phys_frame_kernel_ptr(frame).add(in_page);

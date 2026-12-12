@@ -401,7 +401,7 @@ pub unsafe trait FrameProvider {
     fn alloc_frame(&mut self) -> Option<PhysFrame>;
 }
 
-/// Pending local TLB invalidation returned by [`Mmu::map`] and [`Mmu::unmap`].
+/// Pending TLB invalidation with at least local scope returned by [`Mmu::map`] and [`Mmu::unmap`].
 ///
 /// The token carries the changed VA and the root frame of the live target
 /// address space, or requires full local invalidation. Use [`Self::flush`]
@@ -412,7 +412,9 @@ pub unsafe trait FrameProvider {
 ///
 /// The kernel uses ASID 0 for all roots in v1. The root check guards the
 /// software association, and the hardware invalidation operates on the
-/// current core in the shared ASID. See [ADR-0009][adr-0009].
+/// current core in the shared ASID at minimum. A shared mapping requires
+/// the minting driver to cover every potential user, including for a
+/// full sweep after ignored tokens. See [ADR-0009][adr-0009].
 ///
 /// `#[must_use]` catches accidental unused results. Explicit deferral via
 /// [`Self::ignore`] requires a subsequent full invalidation.
@@ -484,11 +486,9 @@ impl MapperFlush {
 
 /// Memory management unit operations.
 ///
-/// See [`docs/architecture/hal.md`] and [ADR-0009] for the v1 scope. In
-/// particular: single page size (4 KiB), single-core TLB invalidation,
-/// basic map / unmap / activate. Huge pages, per-page flag updates,
-/// multi-core shootdown, translation-walk queries, and richer memory
-/// typing are all future work.
+/// See [`docs/architecture/hal.md`] and [ADR-0009] for the 4 KiB
+/// mapping and local completion contract. A driver may strengthen
+/// completion for a bounded shared domain, as in ADR-0054.
 ///
 /// `Mmu` uses an associated `AddressSpace` type because BSPs have genuinely
 /// different in-memory representations (`VMSAv8` vs. future `Sv39`). Kernel
@@ -511,7 +511,11 @@ impl MapperFlush {
 /// Unmap success removes the matching leaf and returns its actual frame.
 /// Each returned token identifies the changed VA and the live target root,
 /// or requires a full local invalidation. Invalidation must complete for the
-/// documented local scope before return.
+/// documented scope before return. A domain which permits shared
+/// live edits must additionally exclude conflicting software accesses
+/// through the last dereference, drain translations on all participants
+/// and synchronize completion before reopening or reclaiming storage.
+/// Root identity and a local flush alone cannot establish this.
 ///
 /// Numeric frame values describe mappings. Callers that dereference a frame
 /// separately prove the backing and access are valid. Host fakes may model
@@ -535,7 +539,9 @@ pub unsafe trait Mmu: Send + Sync {
     ///
     /// `root` must be a [`PAGE_SIZE`]-sized physical frame that is
     /// exclusively owned by the caller for the lifetime of the resulting
-    /// address space, and zero-initialized. For a software implementation
+    /// address space, and zero-initialized. Retirement must end all access,
+    /// including activation, walks and stale copies, before backing reuse.
+    /// For a software implementation
     /// that explicitly supports opaque roots and never accesses them as
     /// memory, the caller may use a distinct synthetic root identity.
     unsafe fn create_address_space(&self, root: PhysFrame) -> Self::AddressSpace;

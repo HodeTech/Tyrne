@@ -125,7 +125,7 @@ Task creation stores an AS handle; scheduler registration separately records it 
 
 [ADR-0051](../decisions/0051-pinned-core-state.md) uses a permanent empty low root between private ASID-0 roots. With all masks set, CPU 0 drains accesses, installs the empty L0, synchronizes, issues local VMALLE1 and completes DSB ISH and ISB before installing the selected root and clearing EPD0. The common writer checks TTBR0 and TCR. The isolated range test alternates actual reads at the same VA in two roots and verifies denial under the empty root.
 
-Every BSP instance shares a one-way edit seal. Map and unmap require primary boot ownership before admission or perf dispatch. Loader and range rollback run before sealing. A partial load failure ends the boot with residual objects quarantined. No published task frame returns to the allocator. Per-address invalidation uses VAE1 with completion barriers. [T-084](../analysis/tasks/phase-c/T-084-complete-cross-core-memory-protocol.md) owns synchronization and completion for shared mutation and reuse.
+Ordinary BSP instances share a one-way edit seal. They require primary boot ownership before admission or perf dispatch. Loader and range rollback run before sealing. A partial load failure ends the boot with residual objects quarantined. No published task frame returns to the allocator. Ordinary per-address invalidation uses VAE1 with completion barriers. [T-084](../analysis/tasks/phase-c/T-084-complete-cross-core-memory-protocol.md) owns synchronization and completion for shared mutation and reuse.
 
 ## Page-fault path
 
@@ -141,13 +141,13 @@ Both kernel and non-SVC EL0 synchronous faults reach panic-class handling. No de
 
 ## Trade-offs
 
-Shared L2 bootstrap blocks keep tables small while leaving kernel RAM permissions coarse. ASID-0 full invalidation avoids ASID lifecycle complexity at a switching cost. Fixed PMM/AS bounds and trusted loading simplify bring-up, without complete teardown, arbitrary physical grants or SMP protection. The single offset is concrete and auditable but limits future physical layouts.
+Shared L2 bootstrap blocks keep tables small while leaving kernel RAM permissions coarse. ASID-0 full invalidation avoids ASID lifecycle complexity at a switching cost. Fixed PMM/AS bounds and trusted loading simplify bring-up, without general task teardown or arbitrary physical grants. The single offset is concrete and auditable but limits future physical layouts.
 
 ## Open questions
 
-C1 peers reuse the frozen bootstrap trees for migration, then retire TTBR0 and park. See [ADR-0050](../decisions/0050-qemu-secondary-start.md). Active task mappings remain primary-only until the later ownership and invalidation gates.
+C1 peers reuse the frozen bootstrap trees for migration, then retire TTBR0 and park. See [ADR-0050](../decisions/0050-qemu-secondary-start.md). Preemptive users remain pinned, with separate low roots.
 
-Physical ownership/derive correlation, AS/object destruction and hostile fault handling precede untrusted memory services. Kernel section permissions, hardware break-before-make/cache maintenance and trap state require their dedicated Phase D work. ASIDs, shootdown and bitmap synchronization belong with Phase C concurrency. T-040 owns token identity; no status is promoted by this refresh.
+Physical ownership/derive correlation, AS/object destruction and hostile fault handling precede untrusted memory services. Kernel section permissions, hardware break-before-make/cache maintenance and trap state require their dedicated Phase D work. Selective shootdown and multiple ASIDs remain possible optimizations. The shared case below deliberately pays for a full sweep.
 
 ## Cross-references
 
@@ -161,4 +161,10 @@ The [preemptive BSP](../../bsp-qemu-virt/src/preempt.rs) retains the frozen Task
 
 ## Shared translation completion
 
-[ADR-0054](../decisions/0054-shared-translation-completion.md) is the C5 decision record for the isolated shared domain. The sealed task policy applies independently.
+[ADR-0054](../decisions/0054-shared-translation-completion.md) defines the opt-in `memory-check` interval before any C4 user or IRQ. The [controller](../../bsp-qemu-virt/src/mmu/shared/owner.rs) on CPU 0 retains two isolated seven-page inventories at peak. Each has an L0, three intermediate tables and three initialized data pages. It transfers table backing only once per allocation. Construction uses detached zeroed storage. Only data leaves on existing paths change while a root may be installed.
+
+All admitted CPUs are members until the end. The [gate](../../bsp-qemu-virt/src/rendezvous.rs) publishes one operation at a time. Closing entry never cancels an active lease. CPU 0 waits for each owner's exact report after the last access, including a pending TTBR0 switch or direct read in the second pass of a copy. Only this closed set allows mutation. The [driver](../../bsp-qemu-virt/src/mmu/shared.rs) checks the physical owner, current epoch, PA and allocation generation on the common paths. Ordinary activation, walks and edits cannot use these identities.
+
+Each break, make or full sweep orders stores with DSB ISH, invalidates all EL1 translations with VMALLE1IS on SMP or VMALLE1 locally on UP, then completes DSB ISH and ISB. Each member synchronizes and reports before the next operation. Single-address and fallback invalidations have the same scope. [Batched removal](../../kernel/src/mm/address_space/isolated.rs) ignores the two live tokens only until the common sweep, even after a partial commit. Ordinary loader rollback and range batches stay before publication.
+
+Return the old data page only after replacement and synchronization. Before freeing a tree, remove its leaves, detach every CPU to the empty root, complete a final sweep, drop the sole nondelegable cap and retire its exact arena entry. Zeroed PMM reissue at the same PA carries new software identities. Old copies remain inert. Failure strands outstanding storage. No PMM guard spans a wait. No registered task or scheduler slot is reclaimed by this path.

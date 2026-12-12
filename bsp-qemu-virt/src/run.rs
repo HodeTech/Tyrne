@@ -25,13 +25,22 @@ use core::{
 pub(crate) use mode::{boot, RunRoot, MIXED};
 use tyrne_hal::IrqController;
 
+#[cfg(feature = "memory-check")]
+pub(crate) fn memory_stop() -> ! {
+    // SAFETY: Under masks on an admitted run stack, after acquiring
+    // abort. The assembly tail ends all access without claiming the
+    // original fault or using the stack. Rust has no equivalent branch.
+    // Audit: UNSAFE-2026-0044 and UNSAFE-2026-0047.
+    unsafe { asm!("b tyrne_run_stop", options(noreturn, nostack)) }
+}
+
 // SAFETY: Peers install this table before Ready, CPU 0 before release.
 // The stackless fault tail works even during setup. Returning entries
 // require Execute and the private stack. Only assembly can save before
 // any prologue and restore after the last borrow.
 // Audit: UNSAFE-2026-0042 and UNSAFE-2026-0044.
 global_asm!(include_str!("run_vectors.s"), preempt=const cfg!(feature="preempt") as usize,
-    remote=const cfg!(feature="remote-ipc") as usize);
+    remote=const cfg!(feature="remote-ipc") as usize, memory=const cfg!(feature="memory-check") as usize);
 
 // SAFETY: Only the addresses of these linked symbols are used. The
 // aligned vector table and stackless loop are in run_vectors.s. The
@@ -68,7 +77,7 @@ static TYRNE_FAILED: AtomicU32 = AtomicU32::new(0);
 #[unsafe(no_mangle)]
 static TYRNE_CAUSE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 #[unsafe(no_mangle)]
-static TYRNE_SETUP: AtomicU32 = AtomicU32::new(0);
+pub(crate) static TYRNE_SETUP: AtomicU32 = AtomicU32::new(0);
 /// Every byte initialized before the first Rust borrow. The final
 /// pair holds a privileged observation and an explicit zero word.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -172,7 +181,7 @@ pub(crate) extern "C" fn panic_stop() -> ! {
     naked_asm!("mov w4, #3", "b tyrne_run_failure")
 }
 
-fn require(ok: bool) {
+pub(crate) fn require(ok: bool) {
     if !ok {
         fail()
     }
@@ -212,7 +221,7 @@ fn release(count: u32) -> ! {
     setup()
 }
 
-fn count() -> u64 {
+pub(crate) fn count() -> u64 {
     let now;
     // SAFETY: Only the executing EL1 reads its virtual counter. An ISB
     // orders the sample. No portable clock exists. Audit: UNSAFE-2026-0015.
@@ -220,7 +229,7 @@ fn count() -> u64 {
     now
 }
 
-fn budget(hz: u64) -> impl FnMut() -> bool {
+pub(crate) fn budget(hz: u64) -> impl FnMut() -> bool {
     let start = count();
     let mut polls = 0..20_000_000;
     move || polls.next().is_some() && count().wrapping_sub(start) < hz
@@ -327,6 +336,12 @@ extern "C" fn tyrne_run_ready() {
             fail()
         }
         Decision::Execute => {}
+    }
+    #[cfg(feature = "memory-check")]
+    {
+        crate::mmu::shared::execute(&here);
+        guard(&here);
+        mode::check_stop();
     }
     let initial = mode::initial(&here);
     // SAFETY: The naked entry reserved the complete slot above this

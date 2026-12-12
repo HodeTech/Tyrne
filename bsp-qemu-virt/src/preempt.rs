@@ -353,6 +353,8 @@ pub(crate) fn boot(count: u32, target: u32, mixed: &LoadedImage) {
     remote::prepare(&here, count as usize);
     // C1 records a distinct, empty bootstrap scheduler on each core.
     crate::SCHED.init(&here, RefCell::new(tyrne_kernel::sched::Scheduler::new()));
+    #[cfg(feature = "memory-check")]
+    mmu::shared::prepare();
     mmu::seal();
     require(startup::launch(
         count,

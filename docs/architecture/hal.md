@@ -69,7 +69,7 @@ The EL0 path is live: [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.
 
 `map` accepts a kernel-provided `FrameProvider` for intermediate tables. Each implementation guarantees zeroed, aligned, exclusively owned frames with backing for the life of the allocation under [ADR-0047](../decisions/0047-frame-provider-ownership-contract.md). The unsafe `FrameProvider` implementation establishes that proof for the frame. The unsafe `Mmu` implementation guarantees mapping effects, accurate leaf identity and rights, root association and completed local invalidation. The current format is 4 KiB VMSAv8 with lazy intermediate tables; map does not split an existing block mapping. Pure [descriptor encoders](../../hal/src/mmu/vmsav8.rs) implement permission bits and are host-tested.
 
-`map` returns a `MapperFlush`. On success, `unmap` returns the token and removed frame. Callers pass the minting MMU and live target to `flush(mmu, target)`. A matching root invalidates the VA on the current core using ASID 0. A mismatch returns the pending token with no invalidation. Bulk callers explicitly defer with `ignore()` and finish with a full invalidation. Current activation shares ASID 0 across roots and invalidates local translations. See [memory management](memory-management.md).
+`map` returns a `MapperFlush`. On success, `unmap` returns the token and removed frame. Callers pass the minting MMU and live target to `flush(mmu, target)`. A matching root invalidates at least the VA on the current core using ASID 0. Under [ADR-0054](../decisions/0054-shared-translation-completion.md) the isolated driver also completes a full sweep and the synchronization reports of all active members before returning. A generic driver cannot walk, activate or edit a tagged root. A mismatch returns the pending token with no invalidation. Bulk callers explicitly defer with `ignore()` and finish with a full invalidation. Current activation shares ASID 0 across roots and invalidates local translations. See [memory management](memory-management.md).
 
 #### `IrqController`
 
@@ -135,7 +135,7 @@ A narrow HAL reduces portable kernel coupling but leaves substantial privileged 
 
 The [BSP coordinator](../../bsp-qemu-virt/src/startup.rs) retains exclusive PSCI authority under [ADR-0050](../decisions/0050-qemu-secondary-start.md). It guards the original EL, full affinity and GICv2 topology. Only the primary initializes the distributor. Every CPU initializes its own bank and masks its timer before reporting readiness.
 
-Per-core task state and shootdown belong to [Phase C](../roadmap/phases/phase-c.md); hardware trap-state/cache/translation correctness belongs to [Phase D](../roadmap/phases/phase-d.md). Device-tree handoff, errata organization, power management and an implemented IOMMU require concrete platform requirements and decision records. Today's signatures must not be treated as a promise that these additions require no changes.
+Pinned state and bounded shared translation completion are specific to QEMU virt. Physical trap-state/cache/translation correctness belongs to [Phase D](../roadmap/phases/phase-d.md). Device-tree handoff, errata organization, power management and an implemented IOMMU require concrete platform requirements and decision records. Today's signatures must not be treated as a promise that these additions require no changes.
 
 ## References
 

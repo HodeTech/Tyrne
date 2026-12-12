@@ -300,10 +300,11 @@ def exercise(elf, n, console, case):
     return args.busy
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def matrix(description, feature, cases_all, marker, inject, trial, check_image, members):
+    """Build clean guests and single-byte-selected controls in separate exports."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--artifacts", type=Path, required=True)
-    parser.add_argument("--case", choices=CASES)
+    parser.add_argument("--case", choices=cases_all)
     args = parser.parse_args()
     dest = args.artifacts.resolve()
     dest.mkdir(parents=True, exist_ok=True)
@@ -312,21 +313,21 @@ def main():
     archive = subprocess.check_output(["git", "archive", tree_id], cwd=ROOT)
     llvm = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], cwd=ROOT, text=True).strip()).parent / "bin"
     for controls in (False, True):
-        cases = CASES[1:] if controls else CASES[:1]
+        cases = cases_all[1:] if controls else cases_all[:1]
         if args.case and args.case not in cases:
             continue
-        with tempfile.TemporaryDirectory(prefix="tyrne-remote-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="tyrne-run-") as tmp:
             tree = Path(tmp)
             subprocess.run(["tar", "-xf", "-"], input=archive, cwd=tree, check=True)
             if controls:
-                private(tree)
+                inject(tree)
             target = tree / "target"
             env = dict(os.environ, CARGO_TARGET_DIR=str(target))
             for profile in ("debug", "release"):
                 flags = ["--release"] if profile == "release" else []
                 subprocess.run(["tools/build-userland.sh", *flags], cwd=tree, env=env, check=True)
                 for console in ((False,) if controls else (False, True)):
-                    features = ["--features", "remote-ipc,debug-console" if console else "remote-ipc"]
+                    features = ["--features", feature + (",debug-console" if console else "")]
                     if not controls:
                         subprocess.run(["cargo", "clippy", "--target", "aarch64-unknown-none", "-p",
                                         "tyrne-bsp-qemu-virt", *flags, *features, "--", "-D", "warnings"],
@@ -340,18 +341,23 @@ def main():
                         elf = dest / f"{profile}-{label}.elf"
                         if controls:
                             data = built.read_bytes()
-                            require(data.count(MARKER) == 1, "private selector not unique")
-                            elf.write_bytes(data.replace(MARKER, MARKER[:-1] + bytes([CASES.index(case)])))
-                            exercise(elf, 4 if case == "panic" else 2, console, case)
+                            require(data.count(marker) == 1, "private selector not unique")
+                            elf.write_bytes(data.replace(marker, marker[:-1] + bytes([cases_all.index(case)])))
+                            trial(elf, members(case), console, case)
                         else:
                             shutil.copyfile(built, elf)
                             dis = subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn",
                                                            "--print-imm-hex", elf], text=True)
-                            irq.check_frame(dis, preempt=True)
-                            for count in (1, 2, 4):
-                                busy = sum(exercise(elf, count, console, case) for _ in range(1 if count == 1 else 3))
-                                require(count == 1 or busy > 0, "no work SGI during EL0 execution")
+                            check_image(dis, elf, console)
+
+
+def check_image(dis, elf, console):
+    irq.check_frame(dis, preempt=True)
+    for count in (1, 2, 4):
+        busy = sum(exercise(elf, count, console, "normal") for _ in range(1 if count == 1 else 3))
+        require(count == 1 or busy > 0, "no work SGI during EL0 execution")
 
 
 if __name__ == "__main__":
-    main()
+    matrix(__doc__, "remote-ipc", CASES, MARKER, private, exercise, check_image,
+           lambda case: 4 if case == "panic" else 2)

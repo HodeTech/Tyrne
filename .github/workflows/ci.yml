@@ -351,6 +351,10 @@ jobs:
         run: |
           python3 tools/test-remote-ipc.py --artifacts "$SMOKE_EVIDENCE/remote" 2>&1 | tee "$SMOKE_EVIDENCE/remote.log"
           python3 tools/reproduce-svc-stack-budget.py --revision HEAD --remote --tested "$SMOKE_EVIDENCE/remote" 2>&1 | tee "$SMOKE_EVIDENCE/remote/stack.log"
+      - name: Check shared translations, lifetime and completion before IPC
+        run: |
+          python3 tools/test-memory.py --artifacts "$SMOKE_EVIDENCE/memory" 2>&1 | tee "$SMOKE_EVIDENCE/memory.log"
+          python3 tools/reproduce-svc-stack-budget.py --revision HEAD --memory --tested "$SMOKE_EVIDENCE/memory" 2>&1 | tee "$SMOKE_EVIDENCE/memory/stack.log"
       - name: Check actual BSP MMU address-range errors in EL1
         env:
           CARGO_TARGET_DIR: target/mmu-range

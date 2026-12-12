@@ -30,6 +30,8 @@
 
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "memory-check")]
+pub(crate) mod shared;
 
 use tyrne_hal::mmu::vmsav8::{
     descriptor_bits_to_flags, flags_to_descriptor_bits, output_address_fits, page_descriptor,
@@ -80,7 +82,7 @@ pub(crate) fn seal() {
     SEALED.store(true, Ordering::Release);
 }
 
-fn editable(root: PhysFrame) -> bool {
+fn boot_editable(root: PhysFrame) -> bool {
     crate::cpu::affinity() == 0 && !SEALED.load(Ordering::Acquire) && !bootstrap_table(root)
 }
 
@@ -116,6 +118,10 @@ pub(crate) fn activate_run(here: &crate::primary::Local, target: Option<&crate::
         crate::run::fail();
     }
     let space = target.map(|root| root.for_owner(here));
+    #[cfg(feature = "memory-check")]
+    if space.is_some_and(|s| s.generation != 0) {
+        crate::run::fail();
+    }
     let expected = space.map_or_else(empty_root, |s| s.root.as_usize());
     if !installed(expected) {
         switch_low(space);
@@ -130,6 +136,14 @@ pub(crate) fn idle_installed() -> bool {
     installed(empty_root())
 }
 
+fn switch_failure() -> ! {
+    #[cfg(feature = "memory-check")]
+    if crate::run::started() {
+        crate::run::fail();
+    }
+    crate::cpu::park()
+}
+
 // Keep a single auditable instruction sequence for every driver instance.
 #[inline(never)]
 fn switch_low(space: Option<&QemuVirtAddressSpace>) {
@@ -139,7 +153,7 @@ fn switch_low(space: Option<&QemuVirtAddressSpace>) {
     // Audit: UNSAFE-2026-0023.
     unsafe { asm!("mrs {}, daif", out(reg) mask, options(nostack)) };
     if mask & 0x3c0 != 0x3c0 || space.is_some_and(|s| bootstrap_table(s.root)) {
-        crate::cpu::park();
+        switch_failure();
     }
     let empty = empty_root();
     let next = space.map_or(empty, |s| s.root.as_usize());
@@ -162,7 +176,7 @@ fn switch_low(space: Option<&QemuVirtAddressSpace>) {
             tmp=out(reg) _, options(nostack));
     }
     if !installed(next) {
-        crate::cpu::park();
+        switch_failure();
     }
 }
 
@@ -211,6 +225,9 @@ pub(crate) fn finish_switch_test() {
 #[derive(Copy, Clone, Debug)]
 pub struct QemuVirtAddressSpace {
     root: PhysFrame,
+    // A copied isolated identity never authorizes a walk after retirement.
+    #[cfg(feature = "memory-check")]
+    generation: u32,
 }
 
 impl QemuVirtAddressSpace {
@@ -269,32 +286,58 @@ impl QemuVirtAddressSpace {
     /// [adr-0028]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md
     #[must_use]
     pub unsafe fn from_existing_root(root: PhysFrame) -> Self {
-        Self { root }
+        Self {
+            root,
+            #[cfg(feature = "memory-check")]
+            generation: 0,
+        }
     }
 }
 
 /// QEMU virt 4 KiB `VMSAv8` mapper with four levels and 48-bit virtual addresses.
 ///
-/// `kernel_main_high` constructs this stateless driver. Its operations
+/// `kernel_main_high` constructs an ordinary driver without edit authority after sealing. Its operations
 /// use caller-supplied table backing and core-local MMU state.
 /// Task roots use TTBR0, while TTBR1 supplies the shared kernel half.
 #[derive(Copy, Clone, Debug, Default)]
-pub struct QemuVirtMmu;
+pub struct QemuVirtMmu {
+    #[cfg(feature = "memory-check")]
+    permit: Option<shared::Permit>,
+}
 
 impl QemuVirtMmu {
     /// Construct a `QemuVirtMmu`.
     #[must_use]
     pub const fn new() -> Self {
-        Self
+        Self {
+            #[cfg(feature = "memory-check")]
+            permit: None,
+        }
+    }
+
+    fn editable(
+        &self,
+        space: &QemuVirtAddressSpace,
+        va: VirtAddr,
+        mapping: Option<(PhysFrame, MappingFlags)>,
+    ) -> bool {
+        #[cfg(feature = "memory-check")]
+        if space.generation != 0 || self.permit.is_some() {
+            return self.permit.is_some_and(|p| p.edit(space, va, mapping));
+        }
+        let _ = (self, va, mapping);
+        boot_editable(space.root)
     }
 }
 
 /// Uses the live root and its hardware-format leaves to identify mappings.
 // SAFETY: map commits the leaf last, unmap returns the frame read from the
 // removed leaf, and translate decodes only the actual present leaf. Tokens
-// retain the live root and VA. Local TLBI completes with DSB and ISB. An
+// retain the live root and VA. Ordinary local TLBI completes with DSB
+// and ISB. Isolated roots require an exact owner lease or closed edit
+// permit. The latter completes maintenance with all member reports. An
 // alignment check cannot verify any of those effects.
-// Audit: UNSAFE-2026-0025 + UNSAFE-2026-0024.
+// Audit: UNSAFE-2026-0025, UNSAFE-2026-0024 and UNSAFE-2026-0047.
 unsafe impl Mmu for QemuVirtMmu {
     type AddressSpace = QemuVirtAddressSpace;
 
@@ -318,7 +361,11 @@ unsafe impl Mmu for QemuVirtMmu {
         // declaration's contract; the zero-fill responsibility is the
         // caller's (kernel `cap_create_address_space`, covered by
         // UNSAFE-2026-0026's PMM zero-fill).
-        QemuVirtAddressSpace { root }
+        QemuVirtAddressSpace {
+            root,
+            #[cfg(feature = "memory-check")]
+            generation: 0,
+        }
     }
 
     fn address_space_root(&self, as_: &Self::AddressSpace) -> PhysFrame {
@@ -327,6 +374,10 @@ unsafe impl Mmu for QemuVirtMmu {
 
     fn activate(&self, as_: &Self::AddressSpace) {
         crate::primary::require_primary();
+        #[cfg(feature = "memory-check")]
+        if as_.generation != 0 || self.permit.is_some() {
+            switch_failure();
+        }
         switch_low(Some(as_));
     }
 
@@ -360,7 +411,7 @@ unsafe impl Mmu for QemuVirtMmu {
             return Err(MmuError::InvalidFlags);
         }
 
-        if !editable(as_.root) || bootstrap_table(pa) {
+        if !self.editable(as_, va, Some((pa, flags))) || bootstrap_table(pa) {
             return Err(MmuError::ProtectedTable);
         }
 
@@ -378,8 +429,8 @@ unsafe impl Mmu for QemuVirtMmu {
         // `ENTRIES_PER_TABLE - 1` (= 511), so every `add(idx)` stays
         // within the 4 KiB frame. Ordering: the leaf descriptor is
         // written last after intermediate table descriptors are
-        // installed, so a translation walk cannot race against a
-        // half-built path. Per-VA TLB invalidate is the caller's
+        // installed on detached trees. On a shared live tree, only an
+        // existing path is used after the lease drain. Invalidation is the caller's
         // responsibility, enforced via the `MapperFlush` token this
         // method returns. options(nostack, nomem) is *not* applicable
         // here; the asm is `core::ptr::write_volatile` on raw
@@ -401,7 +452,7 @@ unsafe impl Mmu for QemuVirtMmu {
         if !ttbr0_contains(va) {
             return Err(MmuError::AddressOutOfRange);
         }
-        if !editable(as_.root) {
+        if !self.editable(as_, va, None) {
             return Err(MmuError::ProtectedTable);
         }
         // SAFETY: same argument as `map`, but on the unmap path: walk
@@ -433,6 +484,12 @@ unsafe impl Mmu for QemuVirtMmu {
         as_: &Self::AddressSpace,
         va: VirtAddr,
     ) -> Result<(PhysFrame, MappingFlags), MmuError> {
+        #[cfg(feature = "memory-check")]
+        if (as_.generation != 0 || self.permit.is_some())
+            && !self.permit.is_some_and(|p| p.read(as_))
+        {
+            return Err(MmuError::ProtectedTable);
+        }
         if !ttbr0_contains(va) {
             return Err(MmuError::AddressOutOfRange);
         }
@@ -452,6 +509,8 @@ unsafe impl Mmu for QemuVirtMmu {
         // table frame discovered at the prior level; every index is
         // `(va >> shift) & 0x1FF < ENTRIES_PER_TABLE`; all accesses are reads
         // through the high-half direct map and no descriptor is written.
+        // The lease check above pins isolated backing. Other accessible
+        // roots remain live and immutable once published.
         // Audit: UNSAFE-2026-0025 (read-only walk).
         let l3_table = unsafe {
             let l1 = walk_or_alloc_table(
@@ -492,10 +551,19 @@ unsafe impl Mmu for QemuVirtMmu {
         let leaf_pa = leaf & PAGE_OA_MASK_L3;
         let frame = PhysFrame::from_aligned(PhysAddr(leaf_pa as usize))
             .ok_or(MmuError::MisalignedAddress)?;
+        #[cfg(feature = "memory-check")]
+        if let Some(permit) = self.permit {
+            permit.translated(frame);
+        }
         Ok((frame, descriptor_bits_to_flags(leaf)))
     }
 
     fn invalidate_tlb_address(&self, va: VirtAddr) {
+        #[cfg(feature = "memory-check")]
+        if let Some(permit) = self.permit {
+            permit.complete();
+            return;
+        }
         // The existing VAE1 operand encodes the page number and ASID 0.
         // Tokens verify the live root before calling this local primitive.
         let arg = tlbi_vae1_operand(va);
@@ -528,6 +596,11 @@ unsafe impl Mmu for QemuVirtMmu {
     }
 
     fn invalidate_tlb_all(&self) {
+        #[cfg(feature = "memory-check")]
+        if let Some(permit) = self.permit {
+            permit.complete();
+            return;
+        }
         // SAFETY: TLBI VMALLE1 invalidates stage-1 EL1 translations on
         // the current core. DSB ISHST orders preceding descriptor stores
         // before it. DSB ISH and ISB complete and synchronize the sequence.

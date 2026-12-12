@@ -66,7 +66,17 @@ def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK
         for name, address in aliases:
             names[address] = name
 
+    walker = 'tyrne_bsp_qemu_virt::mmu::walk_or_alloc_table'
+    inlined = 'tyrne_bsp_qemu_virt::mmu::walk_and_install_leaf'
+    provider = ' as tyrne_hal::mmu::FrameProvider>::alloc_frame'
+
     def resolve_indirect(function, operation, register, previous):
+        if function in (walker, inlined) and entry == 'tyrne_run_ready' and stem.endswith(('-memory', '-memory-console')):
+            if function == walker:
+                assert (operation, register) == ('blr', 'x8') and previous == ('ldr', 'x8, [x22, #0x18]'), previous
+            else:
+                assert (operation, register) == ('blr', 'x6')
+            return prefix('<tyrne_bsp_qemu_virt::mmu::shared::owner::Tables' + provider)
         if 'syscall::dispatch::dispatch' in function and operation == 'blr' and register == 'x8':
             assert previous == ('ldr', 'x8, [x8, #0x18]'), previous
             return exact(uart_name)
@@ -130,6 +140,13 @@ def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK
             if op in ('blr', 'br'):
                 target = resolve_indirect(function, op, args, previous_indirect_load)
                 targets = {target}
+                if function in (walker, inlined):
+                    # Masked run phase. The allocator supplies the inventory
+                    # before map. The walker only sees Tables or the null
+                    # provider used on a non-allocating walk.
+                    # Include even the boot PMM in the upper bound.
+                    targets.update(addr for name, addr in symbols.items() if provider in name)
+                    assert len(targets) == 3
                 # The same indirect console call has two possible vtables
                 # in run mode. Include even the currently empty peer sink.
                 if entry == 'tyrne_svc_entry' and 'syscall::dispatch::dispatch' in function:
@@ -216,7 +233,7 @@ def capture_image(directory, profile, variant, feature, llvm, output, tested):
     }
     for suffix, command in commands.items():
         (output / f"{stem}.{suffix}").write_bytes(run(command, directory))
-    if feature.startswith(("preempt", "remote-ipc")):
+    if feature.startswith(("preempt", "remote-ipc", "memory-check")):
         for entry, spill in (("tyrne_run_ready", 832), ("tyrne_timer_entry", 832),
                              ("tyrne_svc_entry", 832), ("tyrne_idle_check", 832)):
             verify(output, stem, entry, spill, 16384 - 16)
@@ -234,12 +251,13 @@ def main():
     parser.add_argument("--revision", default=SOURCE, help="Git revision to rebuild and review")
     parser.add_argument("--irq", action="store_true", help="check the isolated C3 IRQ and terminal stacks")
     parser.add_argument("--preempt", action="store_true", help="bound C3 preemptive run-mode stacks")
+    parser.add_argument("--memory", action="store_true", help="bound C5 shared-memory and run-mode stacks")
     parser.add_argument("--remote", action="store_true", help="bound C4 run-mode stacks")
     parser.add_argument("--tested", type=Path, help="compare the test-irq.sh guest images with bounded text")
     args = parser.parse_args()
     if args.tested:
-        if not (args.irq or args.preempt or args.remote):
-            parser.error("--tested requires --irq, --preempt or --remote")
+        if not (args.irq or args.preempt or args.remote or args.memory):
+            parser.error("--tested requires --irq, --preempt, --remote or --memory")
         args.tested = args.tested.resolve()
     if not __debug__:
         parser.error("run without Python optimization so verification assertions are enabled")
@@ -263,6 +281,10 @@ def main():
             if args.irq or args.preempt:
                 parser.error("select only one run mode")
             features = (("remote", "remote-ipc"), ("remote-console", "remote-ipc,debug-console"))
+        if args.memory:
+            if args.irq or args.preempt or args.remote:
+                parser.error("select only one run mode")
+            features = (("memory", "memory-check"), ("memory-console", "memory-check,debug-console"))
         for profile in ("debug", "release"):
             for variant, feature in features:
                 capture_image(directory, profile, variant, feature, llvm, output, args.tested)

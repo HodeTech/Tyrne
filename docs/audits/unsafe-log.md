@@ -1321,3 +1321,33 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Attribution (2026-12-12, T-083).** The initial implementation was 9f90c5d. The first review corrections were committed in cae5940. The disposable early-exit actor paths date to cae5940.
 
 **Review recording (2026-12-12, T-083):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-remote.md) cover UNSAFE-2026-0045 and 0046 plus amended 0019, 0021, 0035 and 0040 through 0044 and the corresponding amendments.
+
+### UNSAFE-2026-0047 — Closed membership and shared completion
+
+- **Introduced:** 2026-12-12, T-084 under ADR-0054.
+- **Location:** `bsp-qemu-virt/src/mmu/shared.rs` complete and participate, `run.rs` memory_stop, `run_vectors.s` failure tail, `tools/memory-proof.rs` pending.
+- **Operation:** Order accesses and complete local or inner-shareable invalidation, context synchronization and owner reports. Publish a nonreturning stop against the controller handoff. A disposable comparison observes the pending break after DSB.
+- **Invariants:** All admitted PEs in one regime with masks set and high stacks. Single writer after the last software access, no lease skipped on close, full hardware completion then exact per-member synchronization before another edit or reuse. No outstanding software use or PMM guard across dependent reuse. No release can overwrite abort. The pending comparison never reuses storage or resumes.
+- **Rejected alternatives:** A local flush omits peers. Hardware completion alone cannot end a high alias copy. A separate failure flag cannot serialize release against an intervening fault.
+- **Reviewed by:** Implementing agent, independent verdicts recorded after source review.
+- **Status:** Active.
+
+### UNSAFE-2026-0048 — Installed translation and permission observations
+
+- **Introduced:** 2026-12-12, T-084 under ADR-0054.
+- **Location:** `bsp-qemu-virt/src/mmu/shared.rs` probe and access, `tools/memory-proof.rs` disposable C ABI probes.
+- **Operation:** Issue AT S1E0R and S1E0W and read PAR_EL1 after ISB. Access an aligned low word using LDR and STR. Pin the two fault PCs with assembly labels.
+- **Invariants:** Masked EL1 on verified owner and root. No competing PAR consumer. Only initialized normal scratch backing, no conflicting Rust references, exclusive store interval. Disposable faults or stale observations retain the original pages through permanent stop. A private descriptor or data change affects only the expected scratch allocation.
+- **Rejected alternatives:** A software walk and the high alias both bypass the cached low translation. AT alone cannot qualify eviction of a primed load or store.
+- **Reviewed by:** Implementing agent, independent verdicts recorded after source review.
+- **Status:** Active.
+
+### UNSAFE-2026-0049 — Isolated page inventory
+
+- **Introduced:** 2026-12-12, T-084 under ADR-0054.
+- **Location:** `bsp-qemu-virt/src/mmu/shared/owner.rs` take, Tables, recycle_leaf and retire.
+- **Operation:** Inspect zero fill, seed initialized words, transfer exclusive table backing and return retired pages to the PMM.
+- **Invariants:** Seven distinct, owned pages per live tree. Three zeroed intermediate allocations transferred once. No competing borrower or concurrent allocator access. Inventory values confer no live data access. Leaf return follows break, replacement and completion. Whole-tree return also requires verified detach, final sweep, retirement of both software generations and consumption of all pending tokens. A failed step cannot resume reclamation.
+- **Rejected alternatives:** PA equality alone cannot prove retirement or initialization. A general free operation on a copied handle would lose ownership and intermediate-table accounting.
+- **Reviewed by:** Implementing agent, independent verdicts recorded after source review.
+- **Status:** Active.

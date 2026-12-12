@@ -216,3 +216,17 @@ python3 tools/reproduce-svc-stack-budget.py --revision HEAD --remote --tested "$
 ```
 
 The first command builds the opt-in `remote-ipc` image and checks one local pair plus repeated two- and four-CPU pairs. Filter with `--case normal` for these runs only. Disposable exports use [private hooks](../../tools/remote-proof.rs) with one linked mode byte. The `sleep` and `no-work` controls require QMP to witness CPU 1 asleep before the same delivery. The first interrupt on resume must complete the CPU 0 work token before any tick. Suppressing it leaves the peer there while the sender completes four timer interrupts and holds under masks for a stable observation. The `retry` case holds the domain over a rejected offer and forces the valid offer through Busy before one commit. In `early`, a waiting receiver exits and the sender retains its offered ticket after StaleHandle. The workload must be rejected after retirement. The `panic` control requires actual contention on CPU 2 while CPU 1 sleeps. It forces CPU 2 through the retry cutoff after the owner fails. The `fault` control stops after committing and unlocking. `no-stop`, `late` and `missing` distinguish a lost wake, a new failure despite full acknowledgement and a missing acknowledgement despite a parked PC. The `setup` case requires completion and rejection of a premature work token before entry. Each control prints the tested ELF digest, terminal state and raw GIC events. Deadline diagnostics restrict the QMP capture to CPU number, PC, SP when present and PSTATE. A missed sleep sample is a failed run.
+
+## Verify shared translation completion
+
+Start from a clean checkout of the revision under review. The guest builder exports the Git index. The stack comparison rebuilds HEAD and requires matching executable bytes.
+
+```sh
+dest=$(mktemp -d)
+python3 tools/test-memory.py --artifacts "$dest/memory"
+python3 tools/reproduce-svc-stack-budget.py --revision HEAD --memory --tested "$dest/memory"
+```
+
+Use `--case normal` on the first command for only the 12 debug/release, console off/on and 1/2/4 CPU runs. Each `memory-check` image performs the [C5 protocol](../architecture/memory-management.md#shared-translation-completion) and then the C4 IPC workload. The log includes the tree, ELF digest, CPU reports, three counter samples and the terminal verdict. The samples are elapsed virtual ticks for the entire memory interval, the summed maintenance sections and those sections including the synchronization rounds. They overlap. Do not add them.
+
+The [private cases](../../tools/memory-proof.rs) run from a separate export in both profiles. Compare `cached` and `break` for the same primed load before and after invalidation. Require retained old data in the former and a level-three translation fault in the latter. The `permission` store must fault on the same physical backing after downgrade. The observer checks the exception PC, address, syndrome and originating CPU. The `data` and `rights` controls require rejection of a wrong replacement word or a still-writable descriptor. In `delay` and `missing`, QMP must catch CPU 0 waiting for CPU 1 before any reuse. Only the delayed case may resume normally. The `before` and `after` controls order abort on either side of application release. Both require a terminal failure and complete stop reports. A missed intermediate observation is inconclusive and fails the command.
