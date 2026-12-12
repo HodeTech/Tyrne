@@ -65,3 +65,12 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 ## PR 51 clarification, 2026-12-12
 
 [PR 51 recheck](../../reports/2026-12-12-pr51-recheck.md) and [control coverage](../../reports/2026-12-12-phase-c-checklist.md). ADR-0055 steps 0–4 map to admission, saved masks, exception origin, handoff and idle selection. ADR-0056 steps 1–4 map to the owner arm, cancel, re-arm and foreign-handle controls. Maintainer review, merge, first-main verification and explicit closure authorization remain outstanding.
+
+## PR 51 scope decisions, 2026-12-12
+
+The maintainer explicitly approved two limited decisions during the second PR review.
+
+- Keep actionlint for workflow validation only, at the pinned version and SHA-256 in [CI](../../../../.github/workflows/ci.yml). The change first appeared in `43a62aa`. Approval starts with this review and does not backdate that installation. Include the original change in both new reviews. No other tool, runtime dependency or settings change is covered.
+- For PR 51 alone retain the raw evidence in two owner-only directories on this machine under the [local recovery procedure](../../reports/2026-12-12-pr51-recheck.md#evidence-access-and-recovery). The maintainer accepts loss of both copies on machine failure. This is a scoped exception to independent recovery, with no public upload, history rewrite or payload deletion. A fresh clone has the catalog and reproduction procedures only. Later deliveries retain their ordinary storage requirements.
+
+The [delivery rider](../../../decisions/0049-phase-c-reviewed-delivery.md#delivery-record-for-pr-51-2026-12-12) preserves the earlier sequencing exception record. These decisions grant no phase completion or merge approval.

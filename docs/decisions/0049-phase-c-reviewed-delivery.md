@@ -88,3 +88,7 @@ The five purpose identities and the C/D hardware handoff remain unchanged. No ot
 - [Phase C exposure gates](../roadmap/phases/phase-c.md#execution-order-and-exposure-gates)
 - [B.2 exit bar](0040-phase-b2-consolidation-bridge.md)
 - [Evidence retention](0044-review-evidence-retention.md)
+
+## Delivery record for PR 51, 2026-12-12
+
+The [first corrective review](../analysis/reports/2026-12-12-pr51-recheck.md) records an ordering deviation for ADR-0055 and ADR-0056. Their later acceptance governs the reviewed behavior going forward. It cannot establish prior approval. The deviations remain in the historical record. All subsequent design changes require an independently reviewed proposal and separate acceptance before dependent implementation. This rider grants no standing exception, closure or merge authority.
