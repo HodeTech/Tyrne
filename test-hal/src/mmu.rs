@@ -429,8 +429,8 @@ impl Mmu for OutOfFramesMmu {
 /// hitting a block descriptor for a configured set of virtual addresses.
 ///
 /// A VA registered via [`Self::block`] (or [`Self::with_blocked`]) makes
-/// [`Mmu::map`] return [`MmuError::AlreadyMapped`], and [`Mmu::unmap`]
-/// and [`Mmu::translate`] return [`MmuError::BlockMapped`]. The block is
+/// [`Mmu::map`] return [`MmuError::AlreadyMapped`] after input validation,
+/// and [`Mmu::unmap`] and [`Mmu::translate`] return [`MmuError::BlockMapped`]. The block is
 /// checked before any mutation or frame consumption. Any VA not in
 /// the blocked set delegates to the inner [`FakeMmu`] unchanged, so the
 /// success path and the `NotMapped` / `AlreadyMapped` / alignment
@@ -484,8 +484,9 @@ impl BlockMappedMmu {
         }
     }
 
-    /// Register `va` so that `map` returns [`MmuError::AlreadyMapped`]
-    /// while `unmap` and `translate` return [`MmuError::BlockMapped`].
+    /// Register `va` so that a validated `map` request returns
+    /// [`MmuError::AlreadyMapped`], while `unmap` and `translate` return
+    /// [`MmuError::BlockMapped`].
     pub fn block(&mut self, va: VirtAddr) {
         self.blocked.insert(va);
     }
@@ -536,8 +537,8 @@ impl Mmu for BlockMappedMmu {
         flags: MappingFlags,
         frames: &mut dyn FrameProvider,
     ) -> Result<MapperFlush, MmuError> {
-        // Reject an occupied VA before any state change: no mapping at `va`,
-        // `pa` not consumed — honours the Mmu::map failure contract.
+        // Reject an occupied VA without changing its translation or consuming
+        // a frame, as required by the Mmu::map failure contract.
         if self.is_blocked(va) {
             validate_map_input(va, flags)?;
             return Err(MmuError::AlreadyMapped);

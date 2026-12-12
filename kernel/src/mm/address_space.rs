@@ -691,7 +691,7 @@ pub fn cap_create_address_space<M: Mmu>(
 /// [UNSAFE-2026-0025] (the `QemuVirtMmu::map` page-table-walker
 /// descriptor writes) when a real caller arms it. The v1
 /// cooperative IPC demo never invokes `cap_map` (all tasks share
-/// `BOOTSTRAP_ADDRESS_SPACE_HANDLE` and ride the bootstrap
+/// the live bootstrap address-space handle and ride the bootstrap
 /// mappings); host tests + Miri pin the path. UNSAFE-2026-0025's
 /// `Pending QEMU smoke verification` note lifts via Amendment
 /// when the first B5+ userspace task with a per-task `AddressSpace`
