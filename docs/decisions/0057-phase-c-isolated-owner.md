@@ -1,6 +1,6 @@
 # 0057 — Claim one isolated memory owner per boot
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik (technical decision delegated to Codex)
 
@@ -82,3 +82,7 @@ The HAL and shared translation completion sequence remain unchanged. A registrat
 ## References
 
 [Memory architecture](../architecture/memory-management.md), [secondary admission](0050-qemu-secondary-start.md) and [bounded kernel work](../standards/security-review.md).
+
+## Acceptance, 2026-12-12
+
+Independent design reviewer `second_design` requested precise completion and retry semantics at `1957a68` and approved the clarification and task mapping at `9eab2c1`. Accepted under delegated Phase C authority after re-reading. Implementation and integration verification remain separate.
