@@ -1,8 +1,10 @@
 # 0050 — Secondary startup and bootstrap ownership on QEMU virt
 
-- **Status:** Accepted
+- **Status:** Superseded by 0055 (cooperative IRQ unmask only)
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik (Phase C technical decision delegated to Codex)
+
+> **Partially superseded by [ADR-0055](0055-cooperative-interrupt-mask.md) (2026-12-12).** The original step 6 unmask and the subsequent permission for primary IRQ-handler access do not apply to cooperative dispatch or idle. Admission, masked peers and the accepted arbitration refinement remain in force.
 
 ## Context
 
@@ -154,3 +156,5 @@ On Cortex-A72 the strong compare-exchange in `1870b50` emits a potentially unbou
 - Give a failed claim a separate sticky rejection word. Every losing entry performs a single release store of the same rejection value before parking. No entry clears it or writes another CPU's payload. Check rejection while polling and before authorizing each request. An already authorized request may overlap a concurrent rejection.
 - After all other checks the primary's last acquire of that word decides admission. In the word's coherence order, rejection before this point prevents Complete. A rejection ordered later cannot revoke the decision or modify a completed record. The primary alone publishes its result to the terminal phase with release ordering. Invalid input, timeout and repeated admission cannot turn a failed boot into success.
 - Exercise duplicate rejection during polling, between the last poll and admission, and after completion. Inspect linked code for the bounded claim, single rejection store and lack of strong exclusives in the coordinator. This preserves the public success and failure contract and replaces the shared phase CAS in the original decision.
+
+**Review provenance amendment, 2026-12-12.** The original T-079 refinement above records R1. The fresh start_r2_code, start_r2_evidence and start_r2_security review covered `1e40745` with verification through `58cb8d1`. See [startup code and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-startup.md) and [the separate checklist](../analysis/reviews/security-reviews/2026-12-12-phase-c-startup.md).

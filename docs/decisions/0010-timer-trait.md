@@ -1,8 +1,10 @@
 # 0010 — `Timer` HAL trait signature (v1)
 
-- **Status:** Accepted
+- **Status:** Superseded by 0056 (QEMU pinned timer ownership only)
 - **Date:** 2026-04-20
 - **Deciders:** @cemililik
+
+> **Partially superseded by [ADR-0056](0056-pinned-timer-handles.md) (2026-12-12).** The pinned QEMU BSP uses the current-core interface with one published handle per CPU. Clock reads may be shared. Deadline changes require owner identity. Fail-stop shutdown is separate. All unrelated clock and conversion rules remain in force.
 
 ## Context
 

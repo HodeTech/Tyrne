@@ -1,6 +1,6 @@
 # 0055 — Mask interrupts through cooperative dispatch and idle
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik (Phase C technical decision delegated to Codex)
 
@@ -72,3 +72,7 @@ PSCI, the syscall register ABI, secondary membership and the C3–C5 execute gat
 ## References
 
 - [Exception architecture](../architecture/exceptions.md), [cooperative entry](0037-el0-entry-context.md) and [bounded IRQ return](0052-pinned-preemption.md).
+
+## Acceptance, 2026-12-12
+
+The proposal at `ceb3aa3` received independent kernel, contract and tooling review at `45315fd`. The reviewers required saved-mask evidence and precise idle limits. The updated decision and implementation at `ad578a6` passed cumulative review including both missing-I guests and the linked check. Accepted under delegated technical authority. This records the correction after review and does not imply earlier approval of the implementation or permission to close Phase C.

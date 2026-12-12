@@ -1,6 +1,6 @@
 # 0056 — Bind QEMU deadline updates to the executing CPU
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik (Phase C technical decision delegated to Codex)
 
@@ -64,3 +64,7 @@ The arithmetic, one-shot semantics, interrupt interval and clock source are unch
 ## References
 
 [Timer HAL](../../hal/src/timer.rs), [pinned storage](0051-pinned-core-state.md), [exception architecture](../architecture/exceptions.md).
+
+## Acceptance, 2026-12-12
+
+The proposal at `ff777c2` and clarified decision at `b95bf3f` received separate kernel and assurance review. Independent debug and release runs passed owner delivery and both wrong-handle controls with no entry to the requested update. Accepted under delegated technical authority. This records the correction after review and does not imply earlier approval of the implementation or permission to close Phase C.

@@ -1393,3 +1393,44 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Status:** Active.
 
 **Review recording (2026-12-12, T-084):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-memory.md) cover UNSAFE-2026-0047 through 0049 plus amended 0010, 0023 through 0026, 0030, 0035, 0041, 0042 and 0044 and the corresponding amendments.
+
+## PR 51 amendment register, 2026-12-12
+
+The following register supplements all 93 Phase C amendment headings on the [original PR head](https://github.com/HodeTech/Tyrne/blob/b853420b7df03abb731e84dff0ae047da84fb5ab/docs/audits/unsafe-log.md). Each pair is the UNSAFE-2026 suffix and physical line at that immutable revision. The left column identifies the commit introducing that amendment text. A separately named implementation revision in a paragraph can precede its recording. This covers all 27 headings without a revision, including the two paragraphs with a later inline citation. Earlier entries retain their original wording.
+
+| Recording revision | Entry @ line on `b853420` |
+|---|---|
+| `1849b83` | 0002 @ 43, 0007 @ 121, 0008 @ 153, 0010 @ 197, 0011 @ 226, 0013 @ 258, 0014 @ 339, 0017 @ 434, 0019 @ 491, 0020 @ 546, 0025 @ 756, 0026 @ 808, 0028 @ 895, 0034 @ 1130 |
+| `e185b02` | 0006 @ 105, 0007 @ 125, 0010 @ 203, 0013 @ 262, 0014 @ 343, 0014 @ 345, 0014 @ 347, 0019 @ 497, 0020 @ 550, 0023 @ 653, 0023 @ 655, 0025 @ 760, 0026 @ 812, 0028 @ 899, 0029 @ 936, 0030 @ 1004, 0032 @ 1075, 0034 @ 1134, 0036 @ 1166 |
+| `d8b9fd2` | 0007 @ 127, 0015 @ 376, 0019 @ 499, 0020 @ 552, 0021 @ 583, 0036 @ 1168, 0038 @ 1200, 0040 @ 1230, 0041 @ 1246, 0042 @ 1266 |
+| `03bad2d` | 0008 @ 155 |
+| `c550148` | 0010 @ 199, 0035 @ 1146 |
+| `604360d` | 0010 @ 205, 0023 @ 659, 0024 @ 700, 0025 @ 762, 0026 @ 814, 0030 @ 1008, 0035 @ 1154, 0041 @ 1254, 0042 @ 1278, 0044 @ 1317, 0047 @ 1363, 0048 @ 1379 |
+| `1870b50` | 0015 @ 374, 0017 @ 438, 0019 @ 495, 0021 @ 581, 0031 @ 1031 |
+| `cae5940` | 0019 @ 501, 0021 @ 585, 0035 @ 1150, 0040 @ 1232, 0041 @ 1252, 0042 @ 1276, 0043 @ 1292, 0044 @ 1313, 0045 @ 1329, 0046 @ 1347 |
+| `02e4a64` | 0023 @ 657, 0030 @ 1006, 0036 @ 1170, 0038 @ 1202, 0041 @ 1248, 0042 @ 1272, 0043 @ 1290, 0044 @ 1305 |
+| `e363155` | 0025 @ 764, 0026 @ 816, 0047 @ 1365, 0048 @ 1381 |
+| `a294bb9` | 0037 @ 1182 |
+| `2a4af80` | 0037 @ 1186, 0037 @ 1188 |
+| `4c5f922` | 0039 @ 1214 |
+| `f6bbb84` | 0039 @ 1216 |
+| `e89fba5` | 0042 @ 1268 |
+| `beb1b99` | 0042 @ 1274, 0044 @ 1307 |
+
+### PR 51 amendments to active entries
+
+**Amendment (2026-12-12, commit 3b7d672).** The following scope changes apply to the existing active entries. They add no general permission for CPU restart, migration, foreign timer writes or editing live task tables.
+
+| Active entries | New or clarified invariant and evidence |
+|---|---|
+| 0007, 0008, 0010, 0013, 0014, 0035, 0038 | The historical StaticCell implementation is gone. The entries follow its active successors, the checked primary owner and pinned per-CPU banks. The private cooperative bridge disables IRQs before mutation, carries only the saved mask value across a switch and restores on the returning CPU or on early error. No guard, active scheduler borrow or PMM borrow spans a transfer. Host tests observe activation and the actual switch. |
+| 0017, 0023, 0032 | The primary selects SP_EL1 under masks. Bootstrap clears SCTLR_EL1.UMA with the MMU enable, synchronizes and reads back before user execution. Each peer clears it before the high jump. Admission checks the reported bit. No EL0 caller may change its masks. |
+| 0019, 0021 | The driver checks the GICv2 distributor identity before accepting its topology and reads back local interface state. Deadline arm and cancel are no longer primary-only in run mode. They check the pinned executing CPU handle and use its initialized local GIC bank under IRQ exclusion, ordering timer updates before PPI changes. Wrong ownership stops before the requested update. Terminal masking and notification follow the separate stop contract. Clock reads stay shareable. The private CPU 1 qualification checks compare, control and enabled state and real delivery. |
+| 0020, 0029, 0030 | Only lower AArch64 EL0t SVC zero can borrow the cooperative frame. Current EL goes to the fatal vector. The GPR and FP areas remain 272 and 528 bytes respectively. The postmortem reason is one payload-free atomic word written only by the rejecting primary. Negative guests check table and root failure before a return. |
+| 0025, 0028, 0034, 0049 | Bootstrap identity checks use the exact two linker roots. Isolated registrations bind the domain and root. Only a detached construction may allocate from its three tracked table frames. A closed edit must find the pre-existing path. Removal checks the permitted frame against the live descriptor before clearing it. Mismatches preserve inventory and descriptor ownership. Range tests exercise installed roots and fixed inventory. |
+| 0036, 0037 | An invalid post-map claim publishes the sticky rejection on the mapped rendezvous before terminal park. The PC witness is the exact linked leaf returning its own address in the AAPCS64 result register. The observer checks the instructions, record address and target-to-affinity mapping. |
+| 0041, 0042, 0044, 0045 | Startup failure publishes the release word and completes DSB SY and SEV. Ready waiters acquire the abort and stop without setup. Returning entry, idle and finish callbacks require unique masked assembly entry with the documented private frame and stack. The stop and notify tails check complete hardware affinity before indexing or targeting, including Aff3. Only private controls add setup-time SGIR traffic. |
+
+**Amendment (2026-12-12, commit ad578a6).** For 0020, 0029 and 0032 the lower trampoline now checks all saved DAIF bits with the already spilled x2 before calling Rust. The linked disassembly, positive returns and two missing-mask guests distinguish it from the current-EL rejection. For 0041, 0042, 0044 and 0047 an observer that acquires an abort branches to the masked assembly stop without publishing an initiating cause. Both before-release and after-release controls require exactly one initiator and both stopped owners. For 0045 the private setup probe uses the same configured source and target banks under masks before Execute. It cannot authorize a production send.
+
+[Startup controls](../../tools/test-startup-timer.py), [EL0 controls](../../tools/test-el0-boundaries.py), [linked frame check](../../tools/check-svc-fp-state.py), [scheduler](../../kernel/src/sched/mod.rs), [MMU](../../bsp-qemu-virt/src/mmu.rs), [isolated owner](../../bsp-qemu-virt/src/mmu/shared/owner.rs) and [control matrix](../analysis/reports/2026-12-12-phase-c-checklist.md).
