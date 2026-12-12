@@ -7,7 +7,7 @@
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** none
-- **ADRs required:** none
+- **ADRs required:** [ADR-0046](../../../decisions/0046-compile-time-assembly-layout-checks.md) (Accepted before implementation)
 
 ---
 
@@ -28,7 +28,7 @@ The audit log currently understates this gap in both directions. UNSAFE-2026-002
 - [ ] A failing assert is a compile error: temporarily changing one expected offset (or swapping two fields) makes `cargo kernel-build` fail at const evaluation. The command and the error line are recorded in the review history; the change is not committed.
 - [ ] The comments in `vectors.s` that name the guard (lines 120-126 for the IRQ trampoline, 173-176 for the SVC trampoline) say that size and every field offset are pinned; the human-readable layout tables stay as the authority.
 - [ ] Audit log: Amendments on UNSAFE-2026-0020 and UNSAFE-2026-0029 record that the trampoline/Rust layout agreement is now compile-time pinned per field, and which earlier statement they correct (log lines 396 and 659). The original text is not edited (`git diff` of the log shows no removed line); each Amendment uses the `**Amendment (YYYY-MM-DD, commit SHA): <short title>.**` header and a `Reviewed by` line, and states the second-reviewer requirement, per [`unsafe-policy.md`](../../../standards/unsafe-policy.md) section 3 and Review items 3-4.
-- [ ] Policy: `docs/standards/unsafe-policy.md` gains a subsection after section 5a (before section 6) requiring `size_of` plus per-field `offset_of!` const asserts for any `#[repr(C)]` type whose layout is hard-coded by hand-written asm or `naked_asm!`, citing `cpu.rs`, `exceptions.rs` and `syscall.rs` as the exemplars. The route taken (see Design notes) is recorded in the review history.
+- [ ] Policy: `docs/standards/unsafe-policy.md` gains a subsection after section 5a (before section 6) requiring `size_of` plus per-field `offset_of!` const asserts for any `#[repr(C)]` type whose layout is hard-coded by hand-written asm or `naked_asm!`, citing `cpu.rs`, `exceptions.rs` and `syscall.rs` as the exemplars. For storage supplied by assembly, the policy also requires that the assembly-guaranteed alignment satisfy the Rust type alignment. Assert this for both frames and cite ADR-0046 in the standard.
 - [ ] Tests and review: `cargo kernel-build`, `cargo kernel-clippy` and `tools/smoke.sh --int` pass with an unchanged trace (the assertions add no code); the security review required for asm/Rust layout at the EL0-to-EL1 boundary ([`security-review.md`](../../../standards/security-review.md): syscalls, boot, `unsafe` regions) is filed and named in the commit's `Security-Review:` trailer.
 
 ## Out of scope
@@ -57,7 +57,7 @@ Beyond the acceptance criteria:
 
 ## Design notes
 
-- **Open decision, how the policy rule lands.** `propose-standard-change` says a substantive standards change is ADR-first. `unsafe-policy.md` section 5a itself was added without an ADR (commit `6f258fb`, 2026-04-21, with the BSP boot checklist). Choose between following the skill (write or identify the motivating ADR, then edit the standard) and treating this as a clarification in the section 5a mould, and record the ruling in the review history before editing the standard. The code and audit work does not wait on it.
+- **Policy route:** ADR-0046 is Accepted. Apply the standard after that decision and reference it in the implementation commit.
 - **Re-verification (2026-10-11).** The documented layouts are cited as whole tables rather than single rows: IRQ table `vectors.s:98-110` with `stp` at `:129-141` and `ldp` at `:146-158`; SVC table `:173-185` with `stp` at `:197-216` and `ldp` at `:232-251`. The `exceptions.rs:112` and `syscall.rs:90` locations in the plan item are the existing size asserts, not the struct definitions (`exceptions.rs:48`, `syscall.rs:63`).
 - **Sequencing.** [T-038](T-038-console-write-x2-clobber.md) and [T-071](T-071-unsafe-contract-hardening.md) also append Amendments to `unsafe-log.md`; keep each entry's Amendments in date order on merge. [T-072](T-072-doc-comment-hygiene.md) edits a different line of `exceptions.rs`.
 

@@ -1,10 +1,10 @@
 # Phase B.2 remaining work — preflight review and delivery plan
 
-- **Status:** Proposed. Implementation has not started.
+- **Status:** Execution authorized on 2026-12-12. Task and review records track implementation.
 - **Date:** 2026-12-12 (Europe/Istanbul).
 - **Baseline:** clean `development` at `cdf7d5dae68c4a7aa457993ad52cd7e7a085b709`, with `origin/main` at `52fa323d20d92531add563561376a22ae607a537`.
 - **Scope:** 26 open tasks, T-038–T-044 and T-057–T-075. The 20 completed task records and the whole-phase C/D gate remain authoritative.
-- **Proposals:** [ADR-0045](../../decisions/0045-phase-b2-reviewed-delivery.md) for the single-PR dependency rule and [ADR-0046](../../decisions/0046-compile-time-assembly-layout-checks.md) for the T-070 layout standard. Acceptance is a separate change after maintainer approval and careful re-read.
+- **Accepted decisions:** [ADR-0045](../../decisions/0045-phase-b2-reviewed-delivery.md) for the single-PR dependency rule and [ADR-0046](../../decisions/0046-compile-time-assembly-layout-checks.md) for the T-070 layout standard. The maintainer delegated the Phase B.2 decisions on 2026-12-12. Both records were re-read before their separate Acceptance change.
 
 ## Existing-document review
 

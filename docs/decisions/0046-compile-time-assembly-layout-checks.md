@@ -1,6 +1,6 @@
 # 0046 — Compile-time checks for layouts shared with assembly
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik
 
@@ -22,7 +22,7 @@ Exception and syscall assembly saves registers into memory that Rust interprets 
 
 ## Decision outcome
 
-Proposed choice: **Option B**. A `#[repr(C)]` Rust layout with fixed offsets in hand-written assembly or `naked_asm!` must have a compile-time `size_of` check and an `offset_of!` assertion for every field. Expected offsets come from the documented assembly layout independently of the Rust declaration. When assembly supplies the storage for the Rust type, also assert that the assembly-guaranteed storage alignment satisfies `align_of::<T>()`. Review checks that the assembly instructions and their layout description agree and verifies initialization and access invariants separately. The checks constrain Rust layout drift and add no runtime code. [T-070](../analysis/tasks/phase-b2/T-070-trap-frame-offset-assertions.md) applies the rule to the IRQ and syscall frames, adds the unsafe-policy subsection, and records the associated audit amendments. The context-switch layout is the existing size-and-offset exemplar.
+Chosen option: **Option B**. A `#[repr(C)]` Rust layout with fixed offsets in hand-written assembly or `naked_asm!` must have a compile-time `size_of` check and an `offset_of!` assertion for every field. Expected offsets come from the documented assembly layout independently of the Rust declaration. When assembly supplies the storage for the Rust type, also assert that the assembly-guaranteed storage alignment satisfies `align_of::<T>()`. Review checks that the assembly instructions and their layout description agree and verifies initialization and access invariants separately. The checks constrain Rust layout drift and add no runtime code. [T-070](../analysis/tasks/phase-b2/T-070-trap-frame-offset-assertions.md) applies the rule to the IRQ and syscall frames, adds the unsafe-policy subsection, and records the associated audit amendments. The context-switch layout is the existing size-and-offset exemplar.
 
 ### Simulation
 

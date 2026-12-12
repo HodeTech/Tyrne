@@ -1,6 +1,6 @@
 # 0045 — Reviewed delivery of the remaining Phase B.2 work
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik
 
@@ -22,9 +22,9 @@ The maintainer requested the remaining Phase B.2 work on `development`, with two
 
 ## Decision outcome
 
-Proposed choice: **Option B**. This exception applies only to the remaining work in the [Phase B.2 delivery plan](../analysis/reports/2026-12-12-phase-b2-remaining-preflight-and-plan.md), including any readiness pull-forward admitted through T-074 and explicitly added to T-075's dependencies. It extends ADR-0040's execution policy within B.2 and preserves the scope, exit bar, ADR requirements and the dependency rules outside this delivery. Acceptance will append a dated cross-reference to ADR-0040 and reconcile the binding B.2 task index and T-075 contract in the same change.
+Chosen option: **Option B**. This exception applies only to the remaining work in the [Phase B.2 delivery plan](../analysis/reports/2026-12-12-phase-b2-remaining-preflight-and-plan.md), including any readiness pull-forward admitted through T-074 and explicitly added to T-075's dependencies. It extends ADR-0040's execution policy within B.2 and preserves the scope, exit bar, ADR requirements and the dependency rules outside this delivery.
 
-1. Start each task with a source recheck and a settled acceptance contract. Any proposed new ADR or technical decision record requires the maintainer's approval before the corresponding implementation. Use the task index's hard dependencies and the plan's review boundaries.
+1. Start each task with a source recheck and a settled acceptance contract. The maintainer explicitly delegated Phase B.2 decisions for this delivery on 2026-12-12. Record the reasoning, review the proposal and accept it in a separate commit before dependent implementation. The delegation covers this phase's technical decisions and does not transfer merge or `Done` authority. Use the task index's hard dependencies and the plan's review boundaries.
 2. On `development`, commit each implementation step after its applicable local checks. Run separate ordinary code and security reviews for sensitive changes, using fresh independent agents in both rounds. Fix verified findings, commit the fixes and give round two the cumulative committed revision. Confirm round-two fixes on their committed source before advancing. A materially changed design or unresolved verified finding returns to review. An agent's review is recorded as such. The maintainer's applicable solo-phase review and merge authorization remain PR gates.
 3. A dependent step may start after the prerequisite is committed, has passed its applicable checks and both independent rounds, and has no unresolved verified finding on the reviewed cumulative source. The prerequisite may still be `In Review`. Keep each completion criterion and evidence source traceable to its owning task. The exception ends with this delivery.
 4. Prepare [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md)'s verification report, consolidated reviews, final test matrix and post-merge update list before the PR handoff. The pre-merge report attributes proposed fixes to task IDs and reviewed commits. It leaves PR merge, first-main evidence, live pointer restoration and `Done` criteria open. T-075 may reach `In Review` once the pre-merge package is ready. After the maintainer merges the implementation PR, verify the actual merged source, complete the merge attribution and first-main evidence, and obtain explicit completion authorization. The authorized closure update records the task promotions and live pointer changes on `development`, with the merge SHA distinct from the bookkeeping commit. That update follows the B.2-2 bookkeeping precedent and does not itself advance `main`. Scope reduction under ADR-0040 rule 8 still requires a superseding ADR.
