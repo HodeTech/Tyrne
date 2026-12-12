@@ -144,7 +144,7 @@ tyrne: userspace task exited
 tyrne: all tasks complete
 ```
 
-The real EL0 task makes two expected SVC exceptions (console and exit); these are not CPU faults. No panic, translation/permission fault, data/prefetch abort or unallocated instruction should appear. The smoke script checks exact exit and completion markers and rejects panic or fault patterns. Pass `--debug-console` for an ELF built with the feature. The `--release` flag selects the profile independently. The `QEMU debug + release smoke (nightly)` CI job runs both profiles with `--int` and uploads traces, including failures; see [CI guide](ci.md#guest-smoke-and-diagnostic-artifacts). It does not assert an exact SVC count or exit code.
+The real EL0 task makes two expected SVC exceptions (console and exit); these are not CPU faults. No panic, translation/permission fault, data/prefetch abort or unallocated instruction should appear. The smoke script checks exact exit and completion markers and rejects panic or fault patterns. Pass `--debug-console` for an ELF built with the feature. The `--release` flag selects the profile independently. The `QEMU debug + release smoke (nightly)` CI job runs both profiles with `--int` and uploads traces, including failures; see [CI guide](ci.md#guest-smoke-and-diagnostic-artifacts). The one-core marker script does not assert an exact SVC count or guest exit code. The separate linked observer requires exactly two SVCs from EL0 on CPU 0 in the ordinary boot lanes.
 
 Run the argument regression checks without QEMU or a build:
 
