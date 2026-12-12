@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-3
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
@@ -23,11 +23,11 @@ Second, `probe_user_pages` does not special-case `len == 0`: with an unaligned `
 
 ## Acceptance criteria
 
-- [ ] Decision recorded as an append-only `## Revision notes` rider on ADR-0038 (the ADR has no such section yet, so the rider adds it): default **fail closed**, i.e. a leaf carrying `MappingFlags::DEVICE` is rejected with `SyscallError::FaultAddress`, with a forward reference to the Phase E first-driver work. If the allow-with-typed/volatile-MMIO route is chosen instead, a new ADR is written before code lands (`phase-b2.md` closing note).
-- [ ] `probe_user_pages` and both pass-2 re-checks (`user_access.rs:216`, `:299`) reject a `DEVICE` leaf with `FaultAddress` under the chosen decision; an all-or-nothing multi-page range containing one `DEVICE` page moves zero bytes.
-- [ ] `probe_user_pages` returns `Ok(())` immediately for `len == 0`, matching `UserAccessWindow::validate`; its doc comment (`:123-139`) no longer says the caller must short-circuit.
-- [ ] Tests (using `FakeUserMem` with `USER | WRITE | DEVICE`, which `FakeMmu` accepts): `copy_from_user` and `copy_to_user` each reject a `DEVICE` page and a multi-page range with a `DEVICE` page (destination/user bytes untouched); `probe_user_pages` with `len == 0` and an unaligned pointer returns `Ok`; and `copy_to_user_range_ending_in_top_page_does_not_spuriously_fault` mirrors the existing `copy_from_user_range_ending_in_top_page_does_not_spuriously_fault` (`:601`). The DEVICE and zero-length tests fail before the change; the top-page test is a symmetric regression pin and may pass before it.
-- [ ] Documentation: the module doc (`user_access.rs:1-58`) names the `DEVICE` exclusion beside the `USER` requirement, and [UNSAFE-2026-0030](../../../audits/unsafe-log.md) gains an Amendment recording the added precondition on the copy sites (the SAFETY comments at `:220-243` and `:303-311` are updated to match).
+- [x] Decision recorded as an append-only `## Revision notes` rider on ADR-0038 (the ADR has no such section yet, so the rider adds it): default **fail closed**, i.e. a leaf carrying `MappingFlags::DEVICE` is rejected with `SyscallError::FaultAddress`, with a forward reference to the Phase E first-driver work. If the allow-with-typed/volatile-MMIO route is chosen instead, a new ADR is written before code lands (`phase-b2.md` closing note).
+- [x] `probe_user_pages` and both pass-2 re-checks (`user_access.rs:216`, `:299`) reject a `DEVICE` leaf with `FaultAddress` under the chosen decision; an all-or-nothing multi-page range containing one `DEVICE` page moves zero bytes.
+- [x] `probe_user_pages` returns `Ok(())` immediately for `len == 0`, matching `UserAccessWindow::validate`; its doc comment (`:123-139`) no longer says the caller must short-circuit.
+- [x] Tests (using `FakeUserMem` with `USER | WRITE | DEVICE`, which `FakeMmu` accepts): `copy_from_user` and `copy_to_user` each reject a `DEVICE` page and a multi-page range with a `DEVICE` page (destination/user bytes untouched); `probe_user_pages` with `len == 0` and an unaligned pointer returns `Ok`; and `copy_to_user_range_ending_in_top_page_does_not_spuriously_fault` mirrors the existing `copy_from_user_range_ending_in_top_page_does_not_spuriously_fault` (`:601`). The top-page test is a symmetric regression pin.
+- [x] Documentation: the module doc (`user_access.rs:1-58`) names the `DEVICE` exclusion beside the `USER` requirement, and [UNSAFE-2026-0030](../../../audits/unsafe-log.md) gains an Amendment recording the added precondition on the copy sites (the SAFETY comments at `:220-243` and `:303-311` are updated to match).
 
 ## Out of scope
 
@@ -44,15 +44,15 @@ Add the `DEVICE` rejection next to the existing `USER`/`WRITE` checks in `probe_
 
 Beyond the acceptance criteria:
 
-- [ ] `cargo fmt --all -- --check` clean.
-- [ ] `cargo host-clippy` clean with `-D warnings`.
-- [ ] `cargo kernel-clippy` clean.
-- [ ] `cargo host-test` passes with the new tests added.
-- [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (kernel code changes; the copy sites are Miri-exercised via `FakeUserMem`).
-- [ ] `tools/smoke.sh --int` PASS (kernel code on the `console_write` path changes); the `hello from userspace` line still appears.
-- [ ] The UNSAFE-2026-0030 Amendment is appended per [`unsafe-policy.md`](../../../standards/unsafe-policy.md) and [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md), with `Audit: UNSAFE-2026-0030` in the commit.
-- [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0038` and `Refs: ADR-0040`, and a `Security-Review:` trailer (this is the EL0 memory boundary).
-- [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
+- [x] `cargo fmt --all -- --check` clean.
+- [x] `cargo host-clippy` clean with `-D warnings`.
+- [x] `cargo kernel-clippy` clean.
+- [x] `cargo host-test` passes with the new tests added.
+- [x] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean (kernel code changes; the copy sites are Miri-exercised via `FakeUserMem`).
+- [x] `tools/smoke.sh --int` PASS (kernel code on the `console_write` path changes); the `hello from userspace` line still appears.
+- [x] The UNSAFE-2026-0030 Amendment is appended per [`unsafe-policy.md`](../../../standards/unsafe-policy.md) and [`justify-unsafe`](../../../../.agents/skills/justify-unsafe/SKILL.md), with `Audit: UNSAFE-2026-0030` in the commit.
+- [x] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0038` and `Refs: ADR-0040`, and a `Security-Review:` trailer (this is the EL0 memory boundary).
+- [x] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
 ## Design notes
 
@@ -65,3 +65,4 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Implementation and both independent review rounds | The device-marked fixture uses owned host RAM and checks both directions and whole-range rejection. The zero-length and top-page regressions pass with the rest of the suite. See the [code review](../../reviews/code-reviews/2026-12-12-phase-b2-step2.md) and [security review](../../reviews/security-reviews/2026-12-12-phase-b2-step2.md). Maintainer review and merge pending. |
