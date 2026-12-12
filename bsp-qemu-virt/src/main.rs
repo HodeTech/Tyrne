@@ -773,12 +773,10 @@ extern "C" {
 
     /// L0 root translation-table frame, reserved in `linker.ld`'s
     /// `.bss` section by T-016. `mmu_bootstrap()` populates it with
-    /// the bootstrap kernel mappings + writes its address to
-    /// `TTBR0_EL1`. T-018 commit 5 reads its PA here to wrap the
-    /// already-live topology in an [`AddressSpace<QemuVirtMmu>`]
-    /// kernel object — per ADR-0028 §Simulation row 0, the wrap
-    /// must NOT call `Mmu::create_address_space` (which would
-    /// re-zero the L0 frame).
+    /// the bootstrap kernel mappings and installs it in `TTBR0_EL1`.
+    /// High-half boot wraps the populated, reserved frame after retiring
+    /// that translation regime. The existing-root wrapper preserves the
+    /// descriptors required by ADR-0028 §Simulation row 0.
     static __boot_pt_l0: [u64; 512];
 }
 

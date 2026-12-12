@@ -442,11 +442,9 @@ fn resolve_address_space_cap(
 /// Per [ADR-0028 §Simulation row 1][adr-0028]. The wrapper:
 ///
 /// 1. Looks up `parent_cap_handle` in the capability table and checks its
-///    kind. In v1 the kernel-init holds an AS cap on slot 0
-///    (the bootstrap AS) that grants creation authority. Future
-///    B4+ work introduces an `Untyped`-style frame ownership
-///    discipline; v1 adopts the simplest "any AS cap grants AS
-///    creation" shape.
+///    kind. The kernel-init's bootstrap address-space capability is
+///    the initial parent. An address-space parent with DERIVE authorizes
+///    creation within its rights and derivation-depth limits.
 /// 2. Rights + depth checks (preflight, no state change):
 ///    (2a) parent must hold [`CapRights::DERIVE`] to mint any child
 ///    cap (mirrors [`CapabilityTable::cap_derive`]'s discipline;

@@ -94,11 +94,9 @@ impl QemuVirtAddressSpace {
     /// Companion to [`Mmu::create_address_space`] for the bootstrap
     /// case (per [ADR-0028 §Simulation row 0][adr-0028]). `mmu_bootstrap`
     /// activates the L0/L1/L2 frames via `MSR TTBR0_EL1` before any
-    /// `AddressSpace<QemuVirtMmu>` value exists at the kernel layer;
-    /// this constructor lets `kernel_entry` wrap the already-live root
-    /// without going through the unsafe `create_address_space` trait
-    /// method (whose contract requires a *zero-filled* root — true for
-    /// post-PMM-alloc frames, false for the live bootstrap root).
+    /// `AddressSpace<QemuVirtMmu>` value exists at the kernel layer.
+    /// After retiring that regime, `kernel_main_high` uses this
+    /// constructor to preserve the populated bootstrap descriptors.
     ///
     /// # Safety
     ///
@@ -122,8 +120,8 @@ impl QemuVirtAddressSpace {
     /// This contract is **distinct** from [`Mmu::create_address_space`]'s:
     /// `create_address_space` requires the root to be *zero-filled*
     /// (and the kernel-half mappings to be populated by the caller
-    /// post-construction); `from_existing_root` requires the root to
-    /// be *already populated and live*. Both are caller-side
+    /// post-construction); `from_existing_root` requires a populated
+    /// root with live backing. Both are caller-side
     /// preconditions the type system cannot enforce.
     ///
     /// v1's only caller is `bsp-qemu-virt/src/main.rs::kernel_main_high`,
