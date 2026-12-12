@@ -553,6 +553,10 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
   **Amendment (2026-12-12, commit `8a578e3`): local scope and root-checked token (T-040).** The existing `VAE1` and `VMALLE1` mnemonics without the `IS` suffix invalidate on the executing core. The current `DSB ISHST` orders completed descriptor stores before local invalidation. The following `DSB ISH` and `ISB` complete and synchronize the operation. These barriers do not turn the instructions into broadcasts. The blocks use `options(nostack)` and retain the compiler memory clobber, superseding the original `nomem` description. The same distinction applies to activation in UNSAFE-2026-0023. A successful normal token dispatch retains the existing ASID 0 instruction and operand. The kernel wrappers may invoke the existing full invalidate after a mismatched token for an already committed mutation. Both paths rely on one executing core. [Arm Architecture Reference Manual, TLBI encodings](https://documentation-service.arm.com/static/6245c734b059dc5ff9a8bdab).
 
+**Amendment (2026-12-12, `7554d78`): Require completed MMU invalidation.** QEMU's MMU implementation now explicitly warrants completed local invalidation to generic callers. Both existing TLBI paths retain their barriers. A token requiring full local invalidation cannot cause a per-address flush.
+
+- **Reviewed by:** implementing agent, following `b2step7_r1_code` and `b2step7_r1_security`. Independent second security reviewer required before merge.
+
 ### UNSAFE-2026-0025 — `QemuVirtMmu::map` / `unmap` page-table descriptor writes
 
 - **Introduced:** 2026-05-08, [T-016 — MMU activation](../analysis/tasks/phase-b/T-016-mmu-activation.md) Stage 4 (page-table-walk body of `Mmu::map` / `Mmu::unmap`).
@@ -597,6 +601,10 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 - **Reviewed by:** implementing agent; independent second security reviewer required before merge.
 
+**Amendment (2026-12-12, `7554d78`): Audit the trusted MMU implementation boundary.** `hal/src/mmu/mod.rs:Mmu` now requires an unsafe implementation. QEMU installs leaves after every fallible step, unmap returns the exact removed PA, translation decodes the located leaf, and root identity is stable for the live context. Tokens carry the changed VA and root or request the existing full invalidation. The root consumer uses the transferred provider backing. The dev-only fake provider and MMUs document how real frame backing or opaque simulation identities meet their specific contracts.
+
+- **Reviewed by:** implementing agent, following `b2step7_r1_code` and `b2step7_r1_security`. Independent second security reviewer required before merge.
+
 ### UNSAFE-2026-0026 — PMM frame-zeroing via `core::ptr::write_bytes` in `Pmm::alloc_frame`
 
 - **Introduced:** 2026-05-10, [T-017 — Physical Memory Manager](../analysis/tasks/phase-b/T-017-physical-memory-manager.md) commit 2 (`kernel/src/mm/pmm.rs`'s `alloc_frame` body). New entry rather than an Amendment of UNSAFE-2026-0001 per the [ADR-0035 §Dependency chain step 5](../decisions/0035-physical-memory-manager.md#dependency-chain) adjudication-deferred verdict — UNSAFE-2026-0001's original scope ("`Pl011Uart::new(PL011_UART_BASE)` — wraps the MMIO base of the QEMU virt PL011 in the BSP's concrete `Console` type") is semantically distant from PMM frame-zeroing (writing 4 KiB of zeros to a PA derived from a freshly-allocated frame). The two operations share the surface-level shape "kernel-static / identity-mapped raw-pointer access" but differ on what they touch (typed MMIO base wrapper vs. RAM zero-fill), what they prove ownership through (well-known QEMU virt PL011 MMIO base address vs. just-set bitmap bit), and what their failure mode is (MMIO write to a wrong base = silent firmware confusion vs. RAM write to a wrong PA = bitmap-or-extent corruption). The honest record is a fresh entry with its own Operation / Invariants / Rejected-alternatives shape.
@@ -626,6 +634,10 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, `796fcb1`): Enforce mapped extent ownership and reclamation.** Location includes `kernel/src/mm/pmm.rs:Pmm::new`, `free_frame` and its unsafe provider implementation, BSP boot's constructor call, and four reclaim calls in `kernel/src/obj/task_loader.rs`. The caller of new proves exclusive ownership of direct-mapped RAM, excluding live and firmware ranges. The allocator keeps its claim-bit-before-zero-fill protocol. Reclaim requires the original allocation and completion of all uses. Failed leaf installation commits no leaf, and rollback unmaps earlier leaves and discharges local invalidation before freeing them. Range, reservation and double-free checks remain. Numeric geometry and a bitmap bit cannot establish ownership or the absence of users.
 
 - **Reviewed by:** implementing agent; independent second security reviewer required before merge.
+
+**Amendment (2026-12-12, `7554d78`): Clarify lifetime and the permanent direct map.** A releasing caller must end old mappings, borrows and uses and complete invalidation. The kernel's permanent direct map remains installed for the allocator. Generic rollback relies on the audited MMU's failure and unmap semantics, including synchronous local invalidation. Loader test fixtures drop the backing after the allocator and simulated address-space arena.
+
+- **Reviewed by:** implementing agent, following `b2step7_r1_code` and `b2step7_r1_security`. Independent second security reviewer required before merge.
 
 ### UNSAFE-2026-0027 — task-loader frame byte-copy via `core::ptr::copy_nonoverlapping` in `task_loader::load_image`
 
@@ -767,6 +779,10 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 - **Reviewed by:** implementing agent; independent second security reviewer required before merge.
 
+**Amendment (2026-12-12, `7554d78`): Put byte backing on the copying caller.** `copy_from_user`, `copy_to_user` and `SyscallCaller::bound` now expose the remaining initialization, backing, aliasing and mapping lifetime obligations. The BSP selects the active task's PMM-backed image and stack and holds the proof for one interrupts-masked dispatch. The empty fallback has no copying authority. The two raw memory moves remain direction-specific and follow the same range and flag validation.
+
+- **Reviewed by:** implementing agent, following `b2step7_r1_code` and `b2step7_r1_security`. Independent second security reviewer required before merge.
+
 ### UNSAFE-2026-0031 — boot-time high-half migration trampoline + `TTBR0_EL1` free
 
 - **Introduced:** 2026-05-30, [T-022 — high-half kernel mapping](../analysis/tasks/phase-b/T-022-high-half-kernel-mapping.md) / [ADR-0033](../decisions/0033-kernel-high-half-migration.md). The boot-time migration that moves the running kernel from the low identity (`TTBR0_EL1`) to the high half (`TTBR1_EL1`), freeing `TTBR0_EL1` for per-task userspace.
@@ -819,6 +835,10 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, `c36793f`): Check stack geometry before context initialization.** In `kernel/src/sched/mod.rs:Scheduler::add_user_task`, invalid kernel or user stack geometry returns a typed error before touching context or registration. The caller still supplies lifetime-valid kernel backing and the mapped EL0 entry and stack. Enqueue errors cannot leave a seeded context. Debug assertions alone give no release-mode guard. The trampoline and accepted register values are unchanged.
 
 - **Reviewed by:** implementing agent; independent second security reviewer required before merge.
+
+**Amendment (2026-12-12, `53f4e0c`): Keep queue publication after context initialization.** A read-only capacity check returns QueueFull before touching the context. A possible host context initializer unwind cannot publish an uninitialized task. Context and queue are exclusive during registration. Malformed stack checks still precede these steps.
+
+- **Reviewed by:** implementing agent, following `b2step7_r1_code` and `b2step7_r1_security`. Independent second security reviewer required before merge.
 
 ### UNSAFE-2026-0033 — `tyrne-user` EL0 syscall `svc #0` shims
 
