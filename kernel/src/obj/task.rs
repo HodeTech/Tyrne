@@ -8,8 +8,8 @@
 //!
 //! [adr-0016]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0016-kernel-object-storage.md
 
-use super::arena::{Arena, SlotId};
-use super::{ObjError, TASK_ARENA_CAPACITY};
+use super::arena::typed_object_arena;
+use super::TASK_ARENA_CAPACITY;
 use crate::mm::AddressSpaceHandle;
 
 /// The v1 `Task` kernel object.
@@ -60,48 +60,22 @@ impl Task {
     }
 }
 
+typed_object_arena! {
+object: Task, capacity: TASK_ARENA_CAPACITY,
 /// Typed handle referring to a task in a [`TaskArena`].
 ///
 /// `TaskHandle` is intentionally not convertible to or from other kinds'
 /// handles: the type system prevents e.g. passing a `TaskHandle` where
 /// an `EndpointHandle` is expected.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct TaskHandle(SlotId);
-
-impl TaskHandle {
-    pub(crate) const fn from_slot(slot: SlotId) -> Self {
-        Self(slot)
-    }
-
-    pub(crate) const fn slot(self) -> SlotId {
-        self.0
-    }
-
-    /// Construct a handle from raw `(index, generation)` for tests that
-    /// need to compose capabilities without allocating through a real
-    /// arena. Production code obtains handles via [`create_task`].
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) const fn test_handle(index: u16, generation: u32) -> Self {
-        Self(SlotId::from_parts(index, generation))
-    }
-}
-
+handle: TaskHandle,
+/// Construct a handle from raw `(index, generation)` for tests that
+/// need to compose capabilities without allocating through a real
+/// arena. Production code obtains handles via [`create_task`].
+test_handle,
 /// The concrete arena type for tasks. Capacity is [`TASK_ARENA_CAPACITY`].
-pub type TaskArena = Arena<Task, TASK_ARENA_CAPACITY>;
-
+arena: TaskArena,
 /// Allocate a task in `arena`, returning a [`TaskHandle`] that names it.
-///
-/// # Errors
-///
-/// [`ObjError::ArenaFull`] when every slot is in use.
-pub fn create_task(arena: &mut TaskArena, task: Task) -> Result<TaskHandle, ObjError> {
-    arena
-        .allocate(task)
-        .map(TaskHandle::from_slot)
-        .ok_or(ObjError::ArenaFull)
-}
-
+create: create_task,
 /// Free the task at `handle`, returning the stored value.
 ///
 /// v1 does not itself walk capability tables to enforce reachability;
@@ -112,18 +86,10 @@ pub fn create_task(arena: &mut TaskArena, task: Task) -> Result<TaskHandle, ObjE
 /// the check into this function once the kernel owns a registry of
 /// tables.
 ///
-/// # Errors
-///
-/// [`ObjError::InvalidHandle`] when `handle` is stale or already freed.
-pub fn destroy_task(arena: &mut TaskArena, handle: TaskHandle) -> Result<Task, ObjError> {
-    arena.free(handle.slot()).ok_or(ObjError::InvalidHandle)
-}
-
+destroy: destroy_task,
 /// Return a reference to the task at `handle`, or `None` if the handle
 /// is stale.
-#[must_use]
-pub fn get_task(arena: &TaskArena, handle: TaskHandle) -> Option<&Task> {
-    arena.get(handle.slot())
+get: get_task,
 }
 
 #[cfg(test)]

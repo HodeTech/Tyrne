@@ -232,6 +232,68 @@ impl<T, const N: usize> Arena<T, N> {
     }
 }
 
+// Generate the typed arena API while keeping each kind's contract at its declaration.
+macro_rules! typed_object_arena {
+    (
+        object: $object:ident, capacity: $capacity:ident,
+        $(#[$handle_doc:meta])* handle: $handle:ident,
+        $(#[$test_doc:meta])* test_handle,
+        $(#[$arena_doc:meta])* arena: $arena:ident,
+        $(#[$create_doc:meta])* create: $create:ident,
+        $(#[$destroy_doc:meta])* destroy: $destroy:ident,
+        $(#[$get_doc:meta])* get: $get:ident $(,)?
+    ) => {
+        $(#[$handle_doc])*
+        #[derive(Copy, Clone, Debug, Eq, PartialEq)]
+        pub struct $handle($crate::obj::arena::SlotId);
+
+        impl $handle {
+            pub(crate) const fn from_slot(slot: $crate::obj::arena::SlotId) -> Self {
+                Self(slot)
+            }
+
+            pub(crate) const fn slot(self) -> $crate::obj::arena::SlotId {
+                self.0
+            }
+
+            $(#[$test_doc])*
+            #[cfg(test)]
+            #[allow(dead_code, reason = "uniform test fixture API across object kinds")]
+            #[must_use]
+            pub(crate) const fn test_handle(index: u16, generation: u32) -> Self {
+                Self($crate::obj::arena::SlotId::from_parts(index, generation))
+            }
+        }
+
+        $(#[$arena_doc])*
+        pub type $arena = $crate::obj::arena::Arena<$object, $capacity>;
+
+        $(#[$create_doc])*
+        /// # Errors
+        ///
+        /// A full arena returns [`ObjError::ArenaFull`][super::ObjError::ArenaFull].
+        pub fn $create(arena: &mut $arena, object: $object) -> Result<$handle, $crate::obj::ObjError> {
+            arena.allocate(object).map($handle::from_slot).ok_or($crate::obj::ObjError::ArenaFull)
+        }
+
+        $(#[$destroy_doc])*
+        /// # Errors
+        ///
+        /// Stale or freed handles return [`ObjError::InvalidHandle`][super::ObjError::InvalidHandle].
+        pub fn $destroy(arena: &mut $arena, handle: $handle) -> Result<$object, $crate::obj::ObjError> {
+            arena.free(handle.slot()).ok_or($crate::obj::ObjError::InvalidHandle)
+        }
+
+        $(#[$get_doc])*
+        #[must_use]
+        pub fn $get(arena: &$arena, handle: $handle) -> Option<&$object> {
+            arena.get(handle.slot())
+        }
+    };
+}
+
+pub(crate) use typed_object_arena;
+
 #[cfg(test)]
 #[allow(
     clippy::arithmetic_side_effects,
