@@ -619,7 +619,8 @@ impl FakeUserMem {
     ///
     /// # Panics
     ///
-    /// Same as [`Self::new`], or if the fake MMU rejects a flag combination.
+    /// Same as [`Self::new`], or if an address overflows or the fake MMU
+    /// rejects a flag combination.
     #[must_use]
     pub fn with_page_flags(
         base_va: usize,
@@ -631,39 +632,48 @@ impl FakeUserMem {
             base_va.is_multiple_of(PAGE_SIZE),
             "base_va must be page-aligned"
         );
-        let layout = std::alloc::Layout::from_size_align(npages * PAGE_SIZE, PAGE_SIZE)
-            .expect("valid layout");
+        let size = npages
+            .checked_mul(PAGE_SIZE)
+            .expect("user-memory fixture size overflow");
+        let layout = std::alloc::Layout::from_size_align(size, PAGE_SIZE).expect("valid layout");
+        let mmu = FakeMmu::new();
+        // SAFETY: FakeMmu::create_address_space stores the root, never derefs it.
+        let as_ =
+            unsafe { mmu.create_address_space(PhysFrame::from_aligned(PhysAddr(0x1000)).unwrap()) };
         // SAFETY: non-zero size, power-of-two alignment; null checked below.
         let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
         assert!(!ptr.is_null(), "alloc_zeroed failed");
-        let mmu = FakeMmu::new();
-        // SAFETY: FakeMmu::create_address_space stores the root, never derefs it.
-        let mut as_ =
-            unsafe { mmu.create_address_space(PhysFrame::from_aligned(PhysAddr(0x1000)).unwrap()) };
-        let mut fp = VecFrameProvider::new(Vec::new());
-        for i in 0..npages {
-            // `ptr as usize` exposes provenance; the page-aligned host address
-            // doubles as the PhysFrame the rebase recovers.
-            let host_page = (ptr as usize) + i * PAGE_SIZE;
-            let frame = PhysFrame::from_aligned(PhysAddr(host_page)).expect("page-aligned");
-            mmu.map(
-                &mut as_,
-                VirtAddr(base_va + i * PAGE_SIZE),
-                frame,
-                flags_for_page(i),
-                &mut fp,
-            )
-            .expect("fake map must succeed")
-            .ignore();
-        }
-        Self {
+        // Own the allocation before any callback or map can unwind.
+        let mut mem = Self {
             ptr,
             layout,
             base_va,
             npages,
             mmu,
             as_,
+        };
+        let mut fp = VecFrameProvider::new(Vec::new());
+        for i in 0..npages {
+            // `ptr as usize` exposes provenance; the page-aligned host address
+            // doubles as the PhysFrame the rebase recovers.
+            let offset = i * PAGE_SIZE;
+            let host_page = (mem.ptr as usize) + offset;
+            let frame = PhysFrame::from_aligned(PhysAddr(host_page)).expect("page-aligned");
+            let va = base_va
+                .checked_add(offset)
+                .expect("user-memory fixture VA overflow");
+            mem.mmu
+                .map(
+                    &mut mem.as_,
+                    VirtAddr(va),
+                    frame,
+                    flags_for_page(i),
+                    &mut fp,
+                )
+                .expect("fake map must succeed")
+                .ignore();
         }
+        mem
     }
 
     /// Write `bytes` into the backing region at byte offset `off`.

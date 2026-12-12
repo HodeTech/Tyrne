@@ -550,8 +550,8 @@ Separate from Track B.2-2's architecture-level documentation, this track is the 
 - **[⚪ LOW]** `load_image`'s public-fn contract omits that a mis-sourced image slice can panic the kernel via `kernel_va_to_phys`, not return `LoadError` — `kernel/src/obj/task_loader.rs:589-608` (row 4 preflight), `:604` (`kernel_va_to_phys` call site); `hal/src/mmu/mod.rs` `kernel_va_to_phys`
   **Action:** Add a one-line `# Panics` section to `load_image`'s rustdoc cross-referencing `kernel_va_to_phys`'s own panic contract, so a future caller passing a non-kernel-owned image slice discovers the precondition from the doc rather than from a kernel abort.
 
-- **[⚪ LOW]** console_write's doc comment implies a partial-write result but v1's kernel semantics are strictly all-or-nothing — `userland/tyrne-user/src/lib.rs:72-77`
-  **Action:** Tighten the doc to state the v1 guarantee explicitly, e.g. "Returns `buf.len()` on success (v1 is all-or-nothing: a partial write never happens) or the raw kernel status word on rejection."
+- **[⚪ LOW]** The console wrapper needs to distinguish validation failure from the count accepted for submission — `userland/tyrne-user/src/lib.rs`
+  **Action:** State [ADR-0031's v1 guarantee](../../decisions/0031-initial-syscall-set.md#2026-12-12--debug-console-request-bound): the syscall accepts the whole validated buffer or rejects it before submission. UART delivery is best effort.
 
 - **[⚪ LOW]** `tyrne-user`'s `#![no_std]` is unconditional, contradicting its own doc comment's claim to mirror the kernel's `cfg_attr(not(test), no_std)` discipline — `userland/tyrne-user/src/lib.rs:21` and `:27`
   **Action:** Either change line 21 to `#![cfg_attr(not(test), no_std)]` to actually match the kernel's discipline, or fix the comment to stop claiming a pattern the code doesn't use.

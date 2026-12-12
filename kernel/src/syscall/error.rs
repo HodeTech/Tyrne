@@ -68,10 +68,9 @@ pub enum SyscallError {
     /// An argument was structurally invalid. The debug `console_write` syscall
     /// uses this status for requests larger than its permitted byte length.
     BadArgument,
-    /// A user pointer (or `[ptr, ptr + len)` range) fell outside the active
-    /// address space's accessible region, or the range wrapped past
-    /// `usize::MAX`. Produced by `copy_from_user` / `copy_to_user`; the kernel
-    /// never dereferenced the pointer.
+    /// A user range wrapped, lay outside the accessible window, or failed
+    /// translation or permission checks for normal memory. The full-range
+    /// probe rejects invalid requests before the generic copy touches memory.
     FaultAddress,
     /// A capability-table failure, composed from [`CapError`] via [`From`].
     /// Carries the exact cap-side variant (e.g. a `console_write` debug-console

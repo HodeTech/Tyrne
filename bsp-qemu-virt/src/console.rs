@@ -72,11 +72,9 @@ impl Console for Pl011Uart {
             // Audit: UNSAFE-2026-0005.
             unsafe {
                 // `saturating_add` for the base + register-offset
-                // arithmetic, matching the MMIO idiom in `gic.rs` and
-                // `main.rs` (C7-004 consistency). Overflow is impossible
-                // here — `base` is the fixed `0x0900_0000` and the offsets
-                // are tiny compile-time constants — but a uniform idiom
-                // keeps the MMIO-arithmetic audit surface small.
+                // arithmetic matches the BSP MMIO idiom. The constructor
+                // requires a valid PL011 window, whether addressed through
+                // the early mapping or the persistent high-half alias.
                 let fr = self.base.saturating_add(UARTFR) as *const u32;
                 if read_volatile(fr) & UARTFR_TXFF != 0 {
                     return false;
