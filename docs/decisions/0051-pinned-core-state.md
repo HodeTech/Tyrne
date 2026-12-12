@@ -9,7 +9,7 @@
 This files [ADR-C2-per-core-state](../roadmap/phases/phase-c.md#adr-c2-per-core-state).
 [Secondary boot](0050-qemu-secondary-start.md) identifies up to four coherent QEMU CPUs. C1 permits only CPU 0 to access a scheduler. [The scheduler](../../kernel/src/sched/mod.rs) uses parallel slot arrays and raw stable table pointers. An unchecked index can confuse different generations. A valid tuple alone cannot keep an arena or a translated page alive. The retained bootstrap low root still maps kernel memory and must stay out of task execution.
 
-This ADR supersedes [ADR-0028](0028-address-space-data-structure.md) only for the steady-state QEMU activation sequence and [ADR-0030](0030-syscall-abi.md) only for the BSP binding preconditions. Their AS objects, capability checks and wire ABI stand. The earlier low-root replacement did not exclude speculative refill under the outgoing root. Treating an unverified execution context as a recoverable missing authority could return to user code under the wrong mapping.
+This ADR supersedes [ADR-0028](0028-address-space-data-structure.md) only for the steady-state QEMU activation sequence and [ADR-0030](0030-syscall-abi.md) only for the BSP binding preconditions. Their AS objects, capability checks and wire ABI stand. The earlier implementation installed the incoming root while old same-ASID translations could still be cached. Use an empty-root interval to separate those regimes. Flushing before replacing the outgoing root would instead permit speculative refill. Treating an unverified execution context as a recoverable missing authority could return to user code under the wrong mapping.
 
 ## Decision drivers
 
