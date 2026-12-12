@@ -45,7 +45,8 @@ No HDMI UI, login prompt, shell, network connection or general application loade
 |---|---|
 | [Combined E workload](phases/phase-e.md#phase-e-closure) | Build and exercise a disconnected sensor prototype. |
 | F1, F2, offline F3 selection and [applicable G prerequisites](phases/phase-g.md#deployment-prerequisites) | Connect to the selected hub in an isolated lab. |
-| Target update design and applicable G activation checks | Rehearse F5 on the bench. Require F3 first only if the update path uses it. |
+| Accepted target update design | Rehearse delivery on the bench. For network delivery require offline F3 selection and [G checks](phases/phase-g.md#deployment-prerequisites) for the update channel first. A hub-dependent path also needs a successful F3 hub trial. |
+| G activation checks for the actual target | Rehearse F5 activation and recovery regardless of the delivery method. |
 | Successful F3 and F5 on the target | Complete the [installation rehearsal](phases/phase-f.md#before-installation) and obtain the operator's decision. |
 | Complete rehearsal, applicable G evidence and explicit approval | Perform [on-site setup](phases/phase-f.md#on-site-setup) with the operator. |
 | Verified site setup and working alerts | Start the [supervised field window](phases/phase-f.md#seven-day-field-window) with a defined way to stop and restore. |

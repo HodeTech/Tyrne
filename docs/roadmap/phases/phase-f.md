@@ -14,7 +14,8 @@ Choose the actual device, operator, power source, expected event rate, failure b
 |---|---|
 | Completion of the disconnected prototype | F1 and F2 observations, defined safe state, bounded resource use and repeatable recovery by the operator |
 | First hub trial | Disconnected prototype, offline F3 selection, E6 board link and [applicable G evidence](phase-g.md#deployment-prerequisites) including preliminary G5, reviewed G2 and the protected channel |
-| Update activation on the bench | F5 design for the intended target and the [G activation checks](phase-g.md#deployment-prerequisites). Require F3 first if the update path depends on it. |
+| Update delivery on the bench | Accepted F5 design. Network delivery requires offline F3 selection and [G connection checks](phase-g.md#deployment-prerequisites) for the update service. Complete the F3 hub trial first if delivery depends on that integration. |
+| Update activation on the bench | [G activation checks](phase-g.md#deployment-prerequisites) on the target for every delivery method, including offline updates |
 | Installation | Successful F3 lab trial, F5 recovery on the target configuration, [complete bench rehearsal](#before-installation), reviewed release and restoration instructions, explicit operator go-ahead |
 | Start of measurement | [Successful setup on site](#on-site-setup) and a recorded start time |
 | Closure | F4 field record and G5 feedback handoff. Final G5 review follows the observation period. |
@@ -38,7 +39,8 @@ Accept separate [I2C](#adr-f2-i2c-service) and [SPI](#adr-f2-spi-service) decisi
 Use a physical Pi 4 on the bench matching the intended deployment, including firmware, storage, layout, keys appropriate to the test environment and the actual boot chain. No installed F4 system is needed. Accept [the field update decision](#adr-f5-field-update) covering delivery, update authority, protected metadata, trust root, version policy, activation and recovery. Define and test capability checks for initiating an update, writing the inactive slot and requesting activation. Reconcile storage with E4 and E5. Identify a writable path for update state and verify compatibility of retained configuration with both the new and restored images. D5's RAM layout does not select the persistent slot format.
 
 - Deliver a candidate to a running device without a physical reflash. Authenticate it with reviewed primitives before activation. Verify rejected candidates leave the active image unchanged.
-- Stage in the inactive A/B slot. Confirm a valid new image only after reboot and observable application progress. Separate local health from peer availability so an offline hub alone cannot cause repeated rollback. Demonstrate automatic return to the known-good slot after a failed boot.
+- Stage in the inactive A/B slot. Confirm a valid new image only after reboot and defined local health checks that include observable application progress. Verify that hub unavailability alone cannot trigger rollback.
+- Test a failed boot and a valid candidate that boots but stops making progress before health confirmation. On the target, require automatic return to the known-good slot within predeclared time and attempt limits, without help from the stalled candidate or manual power cycling. Independently verify local application progress after recovery. The [F4 rehearsal](#before-installation) repeats the test on the assembled candidate and checks delivery of a fresh reading to the hub.
 - Rehearse interrupted delivery and activation, loss of power during a controlled lab test, and operator restoration. Record booted versions, retained state, attempt limits and time to recovery. Resolve the difference between authorized recovery and unacceptable version rollback.
 - Preserve a repeatable record for the release configuration. Recheck any deployment differences before installation. Keep the trial on the bench if any required trust or recovery assumption is unresolved.
 

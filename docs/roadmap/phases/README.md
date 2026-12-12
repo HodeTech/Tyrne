@@ -45,7 +45,7 @@ flowchart TD
 
 ### Deployment and expansion
 
-Prepare G evidence alongside the disconnected prototype. Confirm the exact subset against the offline F3 decision before connection. F4 assembly can precede F5. If the update design uses F3, complete that dependency before relying on it in F5. Both results are required before installation.
+Prepare G evidence alongside the disconnected prototype. Confirm the exact subset against the offline F3 decision before connection. F4 assembly can precede F5. Apply [G connection checks](phase-g.md#deployment-prerequisites) before each networked trial, including updates. A hub-dependent update needs the F3 hub trial first. All update paths need G activation checks. F3 and F5 must both pass before installation.
 
 ```mermaid
 flowchart TD
@@ -53,7 +53,7 @@ flowchart TD
     E --> Prep["G5 initial review and G checks for F3"]
     Lab --> Hub["F3 · Protected lab trial"]
     Prep --> Hub
-    E --> Update["Update design and G checks for F5"]
+    E --> Update["F5 · Delivery and activation prerequisites"]
     Update --> Recover["F5 · Update and rollback on target"]
     Hub --> Bench["F4 · Bench rehearsal, G checks and operator approval"]
     Recover --> Bench
