@@ -42,6 +42,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** The panic handler checks full affinity before selecting a UART alias. Other CPUs enter a terminal masked wait to avoid concurrent diagnostics.
 
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
 ### UNSAFE-2026-0003 — `unsafe impl Send for Pl011Uart`
 
 - **Introduced:** 2026-04-20, Phase 4c bring-up commit.
@@ -116,6 +118,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** In `bsp-qemu-virt/src/cpu.rs`, affinity reads all four MPIDR fields. The terminal park masks DAIF and repeats WFE. Disable, restore and wait retain compiler ordering. No safe intrinsic supplies these privileged accesses.
 
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
 ### UNSAFE-2026-0008 — context-switch assembly in `context_switch_asm` and callers
 
 - **Introduced:** 2026-04-21, T-004 / A5 context-switch implementation.
@@ -143,6 +147,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** In `kernel/src/sched/mod.rs`, start, yield and receive mask directly before activation. Only the returning task restores its saved value on its pinned CPU. Keeping an owning guard on a suspended or abandoned stack would extend exclusion across a switch.
 
 **Amendment (2026-12-12, following 539ced1): Context pointer lifetime.** The HAL trait, QEMU implementation, scheduler first/exit dispatch, yield and receive paths now pass raw slot pointers through to the naked stub. The recording fake in `test-hal/src/context_switch.rs` writes only the outgoing flag while it owns that slot. CPU 0 keeps storage stable and IRQs masked during transfer. The caller ensures distinct, aligned, live slots, an exclusive save and an initialized restore. No pointer is dereferenced on return. Reference parameters could overlap a later switch before a suspended call returns. A split borrow within one call cannot establish this lifetime.
+
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
 ### UNSAFE-2026-0009 — context initialisation in `QemuVirtCpu::init_context` and callers
 
@@ -186,6 +192,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, following 1849b83): Checked primary context.** Only `primary::require_primary` constructs the non-Send, non-Sync Access witness. The BSP checks identity at pinned entry and reuses that witness for related slot reads. No migration is allowed. This amortizes repeated privileged reads without treating a compiler-cached register value as a substitute for the affinity check.
 
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
 ### UNSAFE-2026-0011 — `unsafe impl Sync for TaskStack`
 
 - **Introduced:** 2026-04-21, T-004 / A5 BSP bootstrap.
@@ -206,6 +214,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
   - Third task stack (`TASK_IDLE_STACK`) added by T-007 (2026-04-22, commit `25cfaf4`) is also covered by this entry.
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** TaskStack::top verifies affinity zero before deriving the pointer. Each statically distinct task stack is registered once and remains reserved. A shared boot stack would alias the active frame.
+
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
 ### UNSAFE-2026-0012 — `&mut` aliasing on shared kernel state across cooperative yields
 
@@ -236,6 +246,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 - **Status:** Active — this helper is the foundation on which UNSAFE-2026-0012's retirement rests.
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** Owned::as_mut_ptr in `bsp-qemu-virt/src/primary.rs` replaces the unchecked cast. It checks primary affinity, publication and absence of outstanding checked borrows. The pointer names the stable RefCell payload. All dereferences still need ADR-0021 non-overlap. A checked guard cannot live across the switch.
+
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
 ### UNSAFE-2026-0014 — Scheduler free-function momentary `&mut` pattern
 
@@ -313,6 +325,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Review recording (2026-12-12, PR #50):** Independent approvals for the scheduler bridge ownership amendments in this entry are recorded by [Step 10](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) `b2step10_r2_security` at `a1c3a34`. These are scoped agent verdicts.
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** The ordinary and perf bridges retain raw switch pointers. Task registration uses bounded borrows. BSP syscall entry drops scheduler, address-space, endpoint, queue and fallback borrows before interpreting the effect. Only the selected task table uses a registered raw pointer. An exclusive borrow across dispatch effects would alias a resumed task.
+
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
 ### UNSAFE-2026-0015 — generic-timer system-register reads (`CNTPCT_EL0`, `CNTFRQ_EL0`)
 
@@ -397,6 +411,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** `boot.s` masks DAIF then rejects nonzero Aff3–Aff0 before SP, BSS or Rust. Rust cannot safely perform this first check on an unowned stack.
 
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
 ### UNSAFE-2026-0018 — `tyrne_hal::cpu::current_el` safe wrapper around `MRS CurrentEL`
 
 - **Introduced:** 2026-04-27, T-013. Provides a safe-Rust entry point for code that needs to read the Exception Level — formalises the inline-asm pattern UNSAFE-2026-0016 introduced inside `QemuVirtCpu::new`.
@@ -450,6 +466,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** `QemuVirtGic::cpu_count` performs a volatile read of the read-only GICD_TYPER through the already mapped high device window before PMM and fixture selection. Only QEMU GICv2 supplies the assumed topology contract. A normal load could be optimized away.
 
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
 ### UNSAFE-2026-0020 — EL1 exception vector table install + asm trampolines
 
 - **Introduced:** 2026-04-28, T-012. The vector table assembled in [`bsp-qemu-virt/src/vectors.s`](../../bsp-qemu-virt/src/vectors.s) plus the Rust handlers in [`bsp-qemu-virt/src/exceptions.rs`](../../bsp-qemu-virt/src/exceptions.rs) (`irq_entry`, `panic_entry`, `TrapFrame`) plus the `MSR VBAR_EL1` + `MSR DAIFClr` blocks in [`bsp-qemu-virt/src/main.rs`](../../bsp-qemu-virt/src/main.rs)'s `kernel_entry`.
@@ -494,6 +512,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Review recording (2026-12-12, PR #50):** Independent approvals for the EL0 and IRQ annotations amendments in this entry are recorded by [Step 11](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step11.md) `b2step11_r2_security` at `981ab5c`. These are scoped agent verdicts.
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** `kernel_main_high` now clears DAIF.I only after GIC and all primary objects are published. The instruction has compiler memory effects. The IRQ handler obtains GIC through the checked accessor. An earlier unmask exposes incomplete state.
+
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
 ### UNSAFE-2026-0021 — EL1 virtual generic-timer compare-register writes
 
@@ -681,6 +701,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** `bsp-qemu-virt/src/mmu.rs` rejects edits to bootstrap roots and leaf aliases of reserved tables before walking or allocation. Both roots reach the same L2s. A mutable handle alone cannot establish physical exclusivity.
 
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
+
 ### UNSAFE-2026-0026 — PMM frame-zeroing via `core::ptr::write_bytes` in `Pmm::alloc_frame`
 
 - **Introduced:** 2026-05-10, [T-017 — Physical Memory Manager](../analysis/tasks/phase-b/T-017-physical-memory-manager.md) commit 2 (`kernel/src/mm/pmm.rs`'s `alloc_frame` body). New entry rather than an Amendment of UNSAFE-2026-0001 per the [ADR-0035 §Dependency chain step 5](../decisions/0035-physical-memory-manager.md#dependency-chain) adjudication-deferred verdict — UNSAFE-2026-0001's original scope ("`Pl011Uart::new(PL011_UART_BASE)` — wraps the MMIO base of the QEMU virt PL011 in the BSP's concrete `Console` type") is semantically distant from PMM frame-zeroing (writing 4 KiB of zeros to a PA derived from a freshly-allocated frame). The two operations share the surface-level shape "kernel-static / identity-mapped raw-pointer access" but differ on what they touch (typed MMIO base wrapper vs. RAM zero-fill), what they prove ownership through (well-known QEMU virt PL011 MMIO base address vs. just-set bitmap bit), and what their failure mode is (MMIO write to a wrong base = silent firmware confusion vs. RAM write to a wrong PA = bitmap-or-extent corruption). The honest record is a fresh entry with its own Operation / Invariants / Rejected-alternatives shape.
@@ -722,6 +744,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Review recording (2026-12-12, PR #50):** Independent approvals for the PMM extent and reclamation amendments in this entry are recorded by [Step 7](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step7.md) `b2step7_r2_security` at `89fdd4b` and audit recording `1f026c0`. These are scoped agent verdicts.
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** The only live PMM reserves the new stack extent as well as all six tables. Exclusive scratch use precedes publication. Both loaders own an IRQ-masked transaction through scan, zeroing, accounting, transfer and rollback. Atomic bitmap updates alone would leave the other state unsynchronized.
+
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
 ### UNSAFE-2026-0027 — task-loader frame byte-copy via `core::ptr::copy_nonoverlapping` in `task_loader::load_image`
 
@@ -799,6 +823,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Review recording (2026-12-12, PR #50):** Independent approvals for the retained bootstrap root amendments in this entry are recorded by [Step 10](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step10.md) `b2step10_r2_security` at `a1c3a34`. These are scoped agent verdicts.
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** `from_existing_root` now requires one of the two live reserved bootstrap roots. A copied handle is still frozen by physical identity. Wrapping an arbitrary tree would bypass the fresh-child invariant.
+
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
 ### UNSAFE-2026-0029 — `SVC` sync trap trampoline + `syscall_entry` register-frame access
 
@@ -1019,6 +1045,7 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** `check_frozen` wraps both populated linker roots, attempts edits through copies and verifies rejection before the first provider request. Only real reserved tables can exercise the BSP identity check.
 
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
 ### UNSAFE-2026-0035 — scoped IRQ-masked exclusion
 
@@ -1031,3 +1058,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Status:** Active.
 
 **Amendment (2026-12-12, following 1849b83): Bounded acquisition.** In `IrqLock::try_with` and `acquire`, observe an owner once or try up to eight weak operations on lost reservations. A strong CAS generated an unbounded exclusive-store loop on Cortex-A72. The scoped HAL mask restores after the inner release, even for a nested busy result.
+
+**Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.

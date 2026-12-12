@@ -200,8 +200,8 @@ pub enum SchedError {
     /// 2. The ready queue is empty AND the registered idle task **is
     ///    the calling task itself**. Idle is structurally the bottom
     ///    fallback per [ADR-0026], so dispatching to itself would
-    ///    self-context-switch (aliasing the same slot as `&mut` and
-    ///    `&` in the switch-window split borrow — release-mode UB).
+    ///    self-context-switch, violating the HAL requirement for
+    ///    distinct outgoing and incoming slots.
     ///    [`ipc_recv_and_yield`] rejects this and rolls back instead.
     /// 3. Preemption / SMP edge cases (not v1).
     ///
@@ -1050,8 +1050,8 @@ unsafe fn run_dispatched<C: ContextSwitch + Cpu>(
     // Scheduler<C>` is live — the context pointer is derived from the raw
     // `sched` pointer. Rejected alternatives: the context-switch primitive is
     // register-save assembly; no safe-Rust abstraction can express it (see
-    // UNSAFE-2026-0008's audit entry), and `&mut` to `contexts[next_idx]` is
-    // avoided by using raw-pointer arithmetic. Audit: UNSAFE-2026-0008.
+    // UNSAFE-2026-0008's audit entry). Project the incoming slot without
+    // borrowing the array or its elements. Audit: UNSAFE-2026-0008.
     unsafe {
         let slots = core::ptr::addr_of!((*sched).contexts).cast::<C::TaskContext>();
         cpu.context_switch(&raw mut throwaway, slots.add(next_idx));
@@ -1472,8 +1472,8 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
         // *distinct* task from current. If idle == current (e.g., the
         // idle task somehow called ipc_recv_and_yield), treating it as
         // a dispatch candidate would produce next_idx == current_idx —
-        // the split-borrow at the context-switch site would alias the
-        // same context slot as `&mut` and `&`, which is UB in release.
+        // the save and restore would target the same slot in violation
+        // of the HAL contract, even though the arguments are raw.
         // The debug_assert at the switch site catches this in debug but
         // not in release, so we reject the self-dispatch here.
         if let Some(next_handle) = s
@@ -1558,7 +1558,7 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
         // the ready queue before dequeue); both indices in range. Rejected
         // alternatives: context-switch is register-save assembly, no safe
         // Rust equivalent (UNSAFE-2026-0008); the slot projection uses
-        // raw-pointer arithmetic to avoid two `&mut` into `contexts` per
+        // raw-pointer arithmetic to avoid any live context borrow per
         // the Shared safety contract. Audit: UNSAFE-2026-0008.
         unsafe {
             let slots = core::ptr::addr_of_mut!((*sched).contexts).cast::<C::TaskContext>();
@@ -2656,8 +2656,8 @@ mod tests {
     /// R-Fix-4 regression: when the registered idle task is itself the
     /// current task (e.g. idle erroneously calls a blocking primitive),
     /// the dispatcher must not pick idle as the next task — doing so
-    /// would self-context-switch and alias the same context slot as
-    /// `&mut` and `&` (release-mode UB; `debug_assert` tripwire fires).
+    /// would self-context-switch and break the distinct-slot contract
+    /// even in release builds without the debug assertion.
     /// The fix at the `or_else(|| s.idle.filter(...))` guard rejects
     /// the self-dispatch and falls back to the Deadlock rollback.
     #[test]

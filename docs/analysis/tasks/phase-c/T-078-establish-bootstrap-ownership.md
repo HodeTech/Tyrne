@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C1
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-077](T-077-decide-secondary-start-contract.md)
@@ -23,12 +23,12 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 
 ## Acceptance criteria
 
-- [ ] The C1 ADR is Accepted before implementation; implement its complete bootstrap inventory and initialization order, including ordinary, fallback, panic and perf paths, with no unchecked cross-core mutable StaticCell access.
-- [ ] Serialize or prove the full PMM claim/free protocol: unique claims, scan/hint/counters, reserved ranges, zeroing and publication, exhaustion and lifetime before reuse. Host concurrent tests verify no duplicate live frame and metadata consistency, including wrap-around.
-- [ ] Share bootstrap page tables immutably or serialize edits by physical root, including copies of a BSP address-space handle. Check shared child tables across distinct roots. Ensure publication and compiler/hardware ordering are explicit. Core stacks and bootstrap tables cannot be returned by PMM allocation.
-- [ ] Reusable ownership/lock/accessor logic is host-testable and exercised under Miri. Define IRQ-safe acquisition and core-affine mask restoration without breaking Cpu object safety or allowing guards/shared exclusive references to span a task switch.
-- [ ] A one-core regression checks ordinary boot, SVC behavior and applicable debug/release/feature/perf builds against T-077's baseline; no peer dispatch is enabled by this task.
-- [ ] Update safety contracts, architecture references and affected audit entries with the implemented access rules, supported failure paths and remaining C2 work.
+- [x] The C1 ADR is Accepted before implementation; implement its complete bootstrap inventory and initialization order, including ordinary, fallback, panic and perf paths, with no unchecked cross-core mutable StaticCell access.
+- [x] Serialize or prove the full PMM claim/free protocol: unique claims, scan/hint/counters, reserved ranges, zeroing and publication, exhaustion and lifetime before reuse. Host concurrent tests verify no duplicate live frame and metadata consistency, including wrap-around.
+- [x] Share bootstrap page tables immutably or serialize edits by physical root, including copies of a BSP address-space handle. Check shared child tables across distinct roots. Ensure publication and compiler/hardware ordering are explicit. Core stacks and bootstrap tables cannot be returned by PMM allocation.
+- [x] Reusable ownership/lock/accessor logic is host-testable and exercised under Miri. Define IRQ-safe acquisition and core-affine mask restoration without breaking Cpu object safety or allowing guards/shared exclusive references to span a task switch.
+- [x] A one-core regression checks ordinary boot, SVC behavior and applicable debug/release/feature/perf builds against T-077's baseline; no peer dispatch is enabled by this task.
+- [x] Update safety contracts, architecture references and affected audit entries with the implemented access rules, supported failure paths and remaining C2 work.
 
 ## Out of scope
 
@@ -40,11 +40,11 @@ Implement the smallest C1 ownership foundation selected by the ADR, keeping prim
 
 ## Definition of done
 
-- [ ] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
-- [ ] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
-- [ ] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
-- [ ] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
-- [ ] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
+- [x] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
+- [x] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
+- [x] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
+- [x] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
+- [x] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
 
 ## Design notes
 
@@ -57,3 +57,4 @@ PC-01/02/05/09. A host interleaving test does not verify architectural barriers 
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
+| 2026-12-12 | Independent code and security reviewers | [Both code rounds and linked evidence](../../reviews/code-reviews/2026-12-12-phase-c-ownership.md) and [security verdict](../../reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve the revised implementation through `03bad2d`. No peer dispatch. |

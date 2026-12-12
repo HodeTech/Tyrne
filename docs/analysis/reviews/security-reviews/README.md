@@ -31,6 +31,7 @@ A security review is a **separate pass** from the code review — it is performe
 
 | Date | Scope | Verdict | File |
 |------|-------|---------|------|
+| 2026-12-12 | Phase C ownership, both independent rounds | Approve | [2026-12-12-phase-c-ownership.md](2026-12-12-phase-c-ownership.md) |
 | 2026-12-12 | Phase C start design, both independent rounds | Approve | [2026-12-12-phase-c-start-design.md](2026-12-12-phase-c-start-design.md) |
 | 2026-12-12 | Phase C planning preflight, sequential advisory security pass | Changes requested for planning; no runtime approval | [2026-12-12-phase-c-preflight.md](2026-12-12-phase-c-preflight.md) |
 | 2026-10-15 | B.2-2 integrated Step13 ab847ee..7d1eca0; both fresh rounds, one Low fixed/verified, zero new R2 or unresolved findings; final-tip/human gates separate | Approve | [2026-10-15-phase-b2-track2-integration.md](2026-10-15-phase-b2-track2-integration.md) |

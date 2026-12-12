@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C1
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-078](T-078-establish-bootstrap-ownership.md)
