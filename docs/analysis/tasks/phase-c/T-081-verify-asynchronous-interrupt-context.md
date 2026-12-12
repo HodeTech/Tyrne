@@ -7,7 +7,7 @@
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-080](T-080-establish-per-core-task-ownership.md)
 - **Informs:** [T-082](T-082-enable-preemptive-scheduling.md)
-- **ADRs required:** [ADR-C3-scheduler-topology](../../../roadmap/phases/phase-c.md#adr-c3-scheduler-topology) (stable planned identity; file and obtain Acceptance before dependent implementation)
+- **ADRs required:** [ADR-C3-scheduler-topology](../../../roadmap/phases/phase-c.md#adr-c3-scheduler-topology) filed as [ADR-0052](../../../decisions/0052-pinned-preemption.md), requiring Acceptance before dependent implementation
 
 ---
 
@@ -57,3 +57,4 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
+| 2026-12-12 | Codex | ADR-0052 simulation mapping in row order. 1. Admission and first-entry observations. 2. EL0 and EL1 IRQ, register, stack and spurious controls. 3–5. T-082 rotation, suspension, retirement, idle and stop tests. |
