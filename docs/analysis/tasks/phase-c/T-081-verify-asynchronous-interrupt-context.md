@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C3
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-080](T-080-establish-per-core-task-ownership.md)
@@ -23,12 +23,12 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 
 ## Acceptance criteria
 
-- [ ] File and obtain Acceptance for the C3 ADR before implementation, including scheduler topology, C4-compatible affinity/migration, kernel preemption or safe points, full context requirements, IRQ nesting and interim fault-stop policy, with first-entry/syscall/exit/idle transition simulations.
-- [ ] Implement initialized, aligned asynchronous frame storage and ADR-0046 layout pins. Protect all state required for any interrupted EL, including compiler FP/SIMD use, before enabling the first new IRQ; enforce and test any unsupported-register/use restriction.
-- [ ] Implement core-local timer/PPI setup, real IRQ entry/return, source rearm, complete acknowledgement/EOI ordering and spurious/no-EOI behavior without enabling scheduling. Restrict the fixture to isolated per-core state, immutable inputs and bounded failure until the interim stop protocol protects shared mutation. Observe actual entry with a task TTBR0 active and TTBR1 kernel reachability intact.
-- [ ] Distinct sentinels verify GPR/system, FP/SIMD and FPCR/FPSR preservation on supported interrupted paths. Establish EL0 thread-ID save/restore requirements and core-local-register protection for T-082; synchronous ADR-0048 coverage remains separate.
-- [ ] Bound compiled SP_EL1 use for the selected worst path, including the retained 272-byte GPR plus 528-byte SVC spill and allowed IRQ nesting; use runtime canaries/high-water evidence and validate DAIF restoration and no repeated unacknowledged timer storm.
-- [ ] Record 1/2/4-core delivery evidence with timeout and unexpected-exception controls, applicable profiles/features and exact ELF identity; update exception/HAL architecture and unsafe audits before T-082 enables preemption.
+- [x] File and obtain Acceptance for the C3 ADR before implementation, including scheduler topology, C4-compatible affinity/migration, kernel preemption or safe points, full context requirements, IRQ nesting and interim fault-stop policy, with first-entry/syscall/exit/idle transition simulations.
+- [x] Implement initialized, aligned asynchronous frame storage and ADR-0046 layout pins. Protect all state required for any interrupted EL, including compiler FP/SIMD use, before enabling the first new IRQ; enforce and test any unsupported-register/use restriction.
+- [x] Implement core-local timer/PPI setup, real IRQ entry/return, source rearm, complete acknowledgement/EOI ordering and spurious/no-EOI behavior without enabling scheduling. Restrict the fixture to isolated per-core state, immutable inputs and bounded failure until the interim stop protocol protects shared mutation. Observe actual entry with a task TTBR0 active and TTBR1 kernel reachability intact.
+- [x] Distinct sentinels verify GPR/system, FP/SIMD and FPCR/FPSR preservation on supported interrupted paths. Establish EL0 thread-ID save/restore requirements and core-local-register protection for T-082; synchronous ADR-0048 coverage remains separate.
+- [x] Bound compiled SP_EL1 use for the selected worst path, including the retained 272-byte GPR plus 528-byte SVC spill and allowed IRQ nesting; use runtime canaries/high-water evidence and validate DAIF restoration and no repeated unacknowledged timer storm.
+- [x] Record 1/2/4-core delivery evidence with timeout and unexpected-exception controls, applicable profiles/features and exact ELF identity; update exception/HAL architecture and unsafe audits before T-082 enables preemption.
 
 ## Out of scope
 
@@ -40,11 +40,11 @@ Separate IRQ correctness from scheduler changes. First establish frame/state and
 
 ## Definition of done
 
-- [ ] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
-- [ ] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
-- [ ] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
-- [ ] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
-- [ ] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
+- [x] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
+- [x] `cargo fmt --all -- --check`, `cargo host-clippy`, `cargo kernel-clippy` and affected userland clippy pass; host tests and the task-specific guest/Miri checks pass.
+- [x] Any unsafe/assembly change follows [unsafe-policy.md](../../../standards/unsafe-policy.md), updates the [audit log](../../../audits/unsafe-log.md), and completes ordinary and separate security review before dependency completion.
+- [x] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
+- [x] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
 
 ## Design notes
 
@@ -59,3 +59,4 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Codex | ADR-0052 simulation mapping in row order. 1. Admission and first-entry observations. 2. EL0 and EL1 IRQ, register, stack and spurious controls. 3–5. T-082 rotation, suspension, retirement, idle and stop tests. |
 | 2026-12-12 | Independent design reviewers | [Code](../../reviews/code-reviews/2026-12-12-phase-c-scheduler-design.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-scheduler-design.md) reviewed ADR-0052 in two rounds. Implementation gates remain open. |
+| 2026-12-12 | Codex and two independent rounds | [Implementation, evidence and corrections](../../reviews/code-reviews/2026-12-12-phase-c-irq.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-irq.md). In Review pending maintainer integration. |

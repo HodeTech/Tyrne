@@ -12,8 +12,8 @@ Tasks belonging to [Phase C](../../../roadmap/phases/phase-c.md).
 | [T-078](T-078-establish-bootstrap-ownership.md) | Establish bootstrap ownership | C1 | In Review |
 | [T-079](T-079-start-secondary-cores.md) | Start secondary cores | C1 | In Review |
 | [T-080](T-080-establish-per-core-task-ownership.md) | Establish per-core task ownership | C2 | In Review |
-| [T-081](T-081-verify-asynchronous-interrupt-context.md) | Verify asynchronous interrupt context | C3 | In Progress |
-| [T-082](T-082-enable-preemptive-scheduling.md) | Enable preemptive scheduling | C3 | Draft |
+| [T-081](T-081-verify-asynchronous-interrupt-context.md) | Verify asynchronous interrupt context | C3 | In Review |
+| [T-082](T-082-enable-preemptive-scheduling.md) | Enable preemptive scheduling | C3 | In Progress |
 | [T-083](T-083-implement-cross-core-ipc.md) | Implement cross-core IPC | C4 | Draft |
 | [T-084](T-084-complete-cross-core-memory-protocol.md) | Complete the cross-core memory protocol | C5 | Draft |
 | [T-085](T-085-verify-phase-c-integration.md) | Verify Phase C integration | C5 | Draft |

@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C3
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-081](T-081-verify-asynchronous-interrupt-context.md)

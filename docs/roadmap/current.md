@@ -7,23 +7,25 @@ The live pointer to selected work, task states and review triggers. Dated banner
 
 - **Active phase:** [C — Multi-core](phases/phase-c.md).
 - **Selected track:** C3
-- **Active task:** [T-081](../analysis/tasks/phase-c/T-081-verify-asynchronous-interrupt-context.md), In Progress.
+- **Active task:** [T-082](../analysis/tasks/phase-c/T-082-enable-preemptive-scheduling.md), In Progress.
 - **Working branch:** development.
 - **Last closed phase:** [B.2](phases/phase-b2.md), 47 tasks Done after [merged-source verification](../analysis/reports/2026-12-12-pr50-merged-source.md) and explicit authorization.
-- **Phase inventory:** 9 tasks — 4 In Review, 1 In Progress, 4 Draft; see the [task index](../analysis/tasks/phase-c/README.md).
+- **Phase inventory:** 9 tasks — 5 In Review, 1 In Progress, 3 Draft; see the [task index](../analysis/tasks/phase-c/README.md).
 
 ### Selected task states
 
 | Task | Status |
 |------|--------|
-| [T-081](../analysis/tasks/phase-c/T-081-verify-asynchronous-interrupt-context.md) | In Progress |
-| [T-082](../analysis/tasks/phase-c/T-082-enable-preemptive-scheduling.md) | Draft |
+| [T-081](../analysis/tasks/phase-c/T-081-verify-asynchronous-interrupt-context.md) | In Review |
+| [T-082](../analysis/tasks/phase-c/T-082-enable-preemptive-scheduling.md) | In Progress |
 
 ### Next work and review triggers
 
-Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. C2 passed local milestone review. Verify [ADR-0052](../decisions/0052-pinned-preemption.md) interrupt entry and timer delivery before scheduling changes. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
+Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local execution. T-081 passed local review. Apply [ADR-0052](../decisions/0052-pinned-preemption.md) scheduling, interim stop and the T-067 exposure gate before admitting cross-core application mutation. Observe the [exposure gates](phases/phase-c.md#execution-order-and-exposure-gates) and the [readiness inventory](phases/phase-c.md#phase-c-readiness-index).
 
 ### Last reviews
+
+C3 [interrupt qualification](../analysis/reviews/code-reviews/2026-12-12-phase-c-irq.md) and [security review](../analysis/reviews/security-reviews/2026-12-12-phase-c-irq.md) verify T-081 through `e89fba5`.
 
 C3 [design](../analysis/reviews/code-reviews/2026-12-12-phase-c-scheduler-design.md) and [independent security](../analysis/reviews/security-reviews/2026-12-12-phase-c-scheduler-design.md) reviews cover the interrupt and scheduling contract.
 
