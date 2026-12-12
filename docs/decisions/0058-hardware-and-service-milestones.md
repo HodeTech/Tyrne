@@ -1,0 +1,88 @@
+# 0058 — Hardware and service milestones
+
+- **Status:** Proposed
+- **Date:** 2026-12-13
+- **Deciders:** @cemililik (requested roadmap revision, drafted by Codex)
+
+## Context
+
+The [strategic review](../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md) found two long feedback delays after Phase C. A first physical observation came late in the Pi 4 plan. Even a fixed userspace service experiment then waited for full multicore parity. Farther out, the plan allowed a real home installation to precede demonstrated recovery.
+
+The project has one primary development target, QEMU `virt`, and one next hardware target, Pi 4. A solo maintainer needs one selected milestone at a time, useful alternatives when equipment is unavailable and unambiguous evidence for each claim.
+
+## Decision drivers
+
+- Distinguish build, first observable reset, useful software and repeatable hardware parity.
+- Make service progress possible during procurement or board diagnosis without bypassing the fixed workload limits.
+- Preserve one release standard, the existing support tiers, all published IDs and the mandatory B.2 edges.
+- Avoid a circular dependency between field experience and the prerequisites for collecting it.
+
+## Considered options
+
+1. **A. Finish the port first.** Keep numeric D order and make D8 a prerequisite of every E activity.
+2. **B. Build the service stack first.** Postpone physical work until a useful QEMU appliance exists.
+3. **C. Shorten the first board experiment and allow bounded overlap.** Separate physical and software evidence, then require both before device integration.
+
+## Decision outcome
+
+Choose **C**. Under [ADR-0013](0013-roadmap-and-planning.md), this supersedes the blanket D → E edge, the implied numeric execution orders in D and F, and the assumption that deployment protections can wait until after installation in the roadmap at `d464072`. All existing phases, mandatory exit criteria and Accepted decisions remain in force. Eligibility permits selecting work at a review. Only [current focus](../roadmap/current.md) records the actual selection.
+
+1. **First observation.** D1 settles the entry contract and builds a parked ELF. Prefer D3 bounded serial output next, then D7 a reproducible physical cold boot. Continue through D2 interrupts, D4 timer, D6 boot data, D5 translation and D8 parity. Host preparation can proceed during a board delay. D7 and later physical verdicts require the board. D8 independently repeats A6, B6 and all of C1–C5 against the [integrated baseline](../analysis/reports/2026-12-12-pr51-merged-source.md#hardware-handoff).
+2. **Software.** After D1 review and C closure, E0 can establish a fixed service contract and demonstration on `virt`. E1–E3 can follow there subject to their own authority, lifetime and restart decisions. If D1 itself is blocked on physical facts, a recorded planning review may select E0 against C alone. This exception shifts no hardware criterion. Prefer the short D7 experiment when its inputs are ready. Record the resume condition for any interrupted work. D8 has no dependency on E.
+3. **Join.** D8 and E0–E3 are both required before E4–E6 device integration. Repeat the early software contract on Pi 4 at the join. A board service failure holds integration open even if D8 passed. Require a real transport before connected F trials.
+4. **Deployment.** After E, use F lab work and G deployment preparation together. Require a reviewed threat assessment and the applicable G primitives and channel before connected trials. Require verified activation and recovery on the device (F5) before the F4 field run. G5 closes with the field results. Neither the final G5 review nor the independent proof pilot is a prerequisite for collecting those results.
+5. **Expansion.** H can start after D8, with the tested E service subset required on each port before credit. I waits for F, G and H. J remains optional after E and G, with explicit opt-in and only the hooks each use case actually needs. No earlier phase depends on J.
+
+### Simulation
+
+Not applicable. This decision governs planning order.
+
+### Dependency chain
+
+- [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md) cleared the shared gate for C and D under [ADR-0040](0040-phase-b2-consolidation-bridge.md).
+- [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md) established the exact comparison source and its fixed-workload limits.
+- [T-086](../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md) and [T-087](../analysis/tasks/phase-d/T-087-scaffold-pi4-bsp.md) identify the first decision and implementation boundary. Both are Draft. Their completion gates the normal branch point, not adoption of this planning decision.
+
+The decision changes milestone eligibility only. It creates no runtime interface, new tool, purchase, publication permission, platform support claim or task approval.
+
+## Consequences
+
+### Positive
+
+- A minimal serial capture narrows board diagnosis before memory and interrupt work accumulate.
+- A fixed service graph exposes bootstrap and observation needs while hardware work can pause.
+- End users inherit a rehearsed update path on the actual configuration.
+
+### Negative
+
+- Switching work costs attention. Select one milestone, keep a resume note and reassess at its review.
+- A model and the board can diverge. Repeat early contracts on the board and block the join on discrepancies.
+- Recovery and protected transport can delay a field trial. Keep a useful disconnected demonstration and report the outstanding gates.
+
+### Neutral
+
+- Execution order differs from numeric sorting. The [phase index](../roadmap/phases/README.md) owns the dependency view.
+- Priority within eligible work may change without renumbering or changing exit criteria.
+
+## Pros and cons of the options
+
+### Option A
+
+- One integration environment and few context switches.
+- Firmware mistakes surface late and board access controls unrelated software progress.
+
+### Option B
+
+- Fast repeatable service iterations and an earlier interactive demo.
+- Hardware assumptions accumulate across multiple abstractions before the first physical check.
+
+### Option C
+
+- Early evidence for both portability and utility with a single integration checkpoint.
+- Requires maintaining separate evidence and repeating the service scenario at the join.
+
+## References
+
+- [Target platforms](0004-target-platforms.md) and [optional AI stance](0015-ai-integration-stance.md).
+- [QEMU virt](https://www.qemu.org/docs/master/system/arm/virt.html) and [emulated Pi boards](https://www.qemu.org/docs/master/system/arm/raspi.html).
+- [Firmware update architecture](https://www.rfc-editor.org/rfc/rfc9019.html).
