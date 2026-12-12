@@ -12,7 +12,7 @@ The live pointer to selected work, task states and review triggers. Dated banner
 - **Last completed work:** Track B.2-2 / T-045–T-056, Done on 2026-10-16 (Europe/Istanbul) after [PR49](https://github.com/HodeTech/Tyrne/pull/49) merge at `52fa323`, verified first-main gates and explicit authorization. Track B.2-1 / T-030–T-037 remains Done after PR48.
 - **Historical completion:** [T-029](../analysis/tasks/phase-b/T-029-perf-microbench.md), Phase 1 [PR #44](https://github.com/HodeTech/Tyrne/pull/44) and Phase 2 [PR #45](https://github.com/HodeTech/Tyrne/pull/45), both merged 2026-06-01. Its recovered dated banner is in the archive.
 - **Last completed milestone:** B6 / Phase B, closed by [PR #43](https://github.com/HodeTech/Tyrne/pull/43) on 2026-06-01 at `ca932ac`; b6-closure is merged and retired. No Phase B closure review remains pending.
-- **In review:** T-038–T-044, T-057–T-063, T-066, T-070 and T-071. **Phase inventory:** 46 tasks — 20 Done, 4 Ready, 17 In Review, 5 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
+- **In review:** T-038–T-044, T-057–T-063, T-066, T-070 and T-071. **Phase inventory:** 46 tasks — 20 Done, 5 Ready, 17 In Review, 4 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
 
 ### Selected task states
 
@@ -26,7 +26,7 @@ The live pointer to selected work, task states and review triggers. Dated banner
 | [T-062](../analysis/tasks/phase-b2/T-062-linker-and-boot-consistency-checks.md) | In Review |
 | [T-063](../analysis/tasks/phase-b2/T-063-syscall-error-taxonomy-polish.md) | In Review |
 | [T-064](../analysis/tasks/phase-b2/T-064-tyrne-user-api-polish.md) | Ready |
-| [T-065](../analysis/tasks/phase-b2/T-065-debug-console-feature-flag.md) | Draft |
+| [T-065](../analysis/tasks/phase-b2/T-065-debug-console-feature-flag.md) | Ready |
 | [T-066](../analysis/tasks/phase-b2/T-066-bsp-syscall-context-extraction.md) | In Review |
 | [T-067](../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) | Draft |
 | [T-068](../analysis/tasks/phase-b2/T-068-kernel-tests-and-nits-bundle.md) | Ready |

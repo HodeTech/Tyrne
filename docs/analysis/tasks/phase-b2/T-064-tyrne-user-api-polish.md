@@ -5,7 +5,7 @@
 - **Status:** Ready
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
-- **Dependencies:** [T-037](T-037-userland-bare-metal-cfg-gate.md), [T-038](T-038-console-write-x2-clobber.md) (same files; land first to avoid conflicts)
+- **Dependencies:** [T-063](T-063-syscall-error-taxonomy-polish.md), [T-037](T-037-userland-bare-metal-cfg-gate.md), [T-038](T-038-console-write-x2-clobber.md) (same files; land first to avoid conflicts)
 - **Informs:** none
 - **ADRs required:** none
 
@@ -65,3 +65,4 @@ Add the newtype and thread it through the three signatures; keep the packed-hand
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated design decision | Use an opaque transparent CapWord with explicit raw conversion and a typed error kind with capability and IPC families. Preserve raw status for unknown codes and retain unconditional no_std. |

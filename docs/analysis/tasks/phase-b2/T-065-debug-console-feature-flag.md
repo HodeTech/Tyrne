@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** Draft
+- **Status:** Ready
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-030](T-030-ci-release-profile-gate.md) (the release gate must exist to catch a mistake here)
@@ -40,7 +40,7 @@ The kernel crate has no features today; the BSP has one, `perf-bench` (`bsp-qemu
 
 ## Approach
 
-Introduce a default-off `debug-console` Cargo feature and replace the `cfg!(debug_assertions)` match guard with `cfg!(feature = "debug-console")` (keeping `cfg!`, not `#[cfg]`, so the `ConsoleWrite` arm stays compiled and referenced in every build, as `abi.rs:69-76` explains). Only the `cargo kernel-build` / dev workflows enable it explicitly, via a `kernel-build-debug` alias. Define the kernel feature in `tyrne-kernel` and have the BSP forward it, following the `perf-bench` precedent; settle the remaining items below in the rider first.
+Introduce a default-off `debug-console` Cargo feature and replace the `cfg!(debug_assertions)` match guard with `cfg!(feature = "debug-console")` (keeping `cfg!`, not `#[cfg]`, so the `ConsoleWrite` arm stays compiled and referenced in every build, as `abi.rs:69-76` explains). Use the explicit `kernel-build-debug` diagnostic alias. Plain kernel builds leave the feature off. Define the kernel feature in `tyrne-kernel` and have the BSP forward it, following the `perf-bench` precedent; settle the remaining items below in the rider first.
 
 ## Definition of done
 
@@ -49,7 +49,7 @@ Introduce a default-off `debug-console` Cargo feature and replace the `cfg!(debu
 - [ ] `cargo host-test` passes, and the feature-on test run (command recorded in the rider) passes.
 - [ ] `cargo test --release` passes (T-030's release tests, re-keyed).
 - [ ] `cargo miri test -p tyrne-hal -p tyrne-kernel -p tyrne-test-hal` clean.
-- [ ] `tools/build-userland.sh && cargo kernel-build-debug && tools/smoke.sh --int` PASS (alias name per the rider), plus the release / feature-off smoke result recorded.
+- [ ] `tools/smoke.sh --debug-console --int` PASS (alias name per the rider), plus the release / feature-off smoke result recorded.
 - [ ] Commit message follows [`commit-style.md`](../../../standards/commit-style.md) with `Refs: ADR-0031` and a `Security-Review:` trailer.
 - [ ] Task status updated to `In Review`; [`current.md`](../../../roadmap/current.md) updated.
 
@@ -66,3 +66,4 @@ Introduce a default-off `debug-console` Cargo feature and replace the `cfg!(debu
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
+| 2026-12-12 | Delegated design decision | Accept the ADR-0031 feature rider. Seed the capability only in enabled builds. Keep the normal aliases default-off and make the smoke feature expectation independent of profile. |
