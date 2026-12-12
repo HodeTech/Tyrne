@@ -112,6 +112,19 @@ fn commit_and_notify_straddle_every_idle_boundary() {
     }
 }
 
+// Even without an owner, eight weak reservations can all fail spuriously.
+// Retry admission only. Busy guarantees the operation did not run. A real
+// exclusion failure still fails the test after a finite number of probes.
+fn expect_admission(mut attempt: impl FnMut() -> Result<(), tyrne_kernel::sync::Busy>) {
+    for _ in 0..128 {
+        if attempt().is_ok() {
+            return;
+        }
+        std::thread::yield_now();
+    }
+    panic!("uncontended transaction never admitted");
+}
+
 #[test]
 #[allow(
     clippy::unwrap_used,
@@ -139,41 +152,42 @@ fn notification_follows_unlocked_publication() {
     let mut saved = Some(version.sample());
     let work = IrqNumber(Signal::Work as u32);
     gic.enable(work);
-    wake::try_commit(
-        &domain,
-        &cpu,
-        |locked| {
-            assert!(!cpu.irqs_enabled());
-            let (outcome, target) = locked
-                .send(send, &mut tx, Message::default(), None)
-                .unwrap();
-            assert_eq!(outcome, SendOutcome::Delivered);
-            version.publish().unwrap();
-            assert!(domain.try_with(&peer, |_| ()).is_err());
-            assert_eq!(gic.pending_count(), 0);
-            ((), Some(target))
-        },
-        |target| {
-            assert!(cpu.irqs_enabled());
-            assert!(domain.try_with(&peer, |_| ()).is_ok());
-            assert_ne!(saved, Some(version.sample()));
-            assert_eq!(Signal::Work.directed(0, target.cpu, 2), Some(0x20001));
-            gic.inject(work);
-        },
-    )
-    .unwrap();
+    expect_admission(|| {
+        wake::try_commit(
+            &domain,
+            &cpu,
+            |locked| {
+                assert!(!cpu.irqs_enabled());
+                let (outcome, target) = locked
+                    .send(send, &mut tx, Message::default(), None)
+                    .unwrap();
+                assert_eq!(outcome, SendOutcome::Delivered);
+                version.publish().unwrap();
+                assert!(domain.try_with(&peer, |_| ()).is_err());
+                assert_eq!(gic.pending_count(), 0);
+                ((), Some(target))
+            },
+            |target| {
+                assert!(cpu.irqs_enabled());
+                expect_admission(|| domain.try_with(&peer, |_| ()));
+                assert_ne!(saved, Some(version.sample()));
+                assert_eq!(Signal::Work.directed(0, target.cpu, 2), Some(0x20001));
+                gic.inject(work);
+            },
+        )
+    });
     let ack = gic.acknowledge().unwrap();
     assert_eq!(ack.line(), work);
     gic.end_of_interrupt(ack);
     assert!(version.take(&mut saved, false));
-    domain
-        .try_with(&peer, |locked| {
+    expect_admission(|| {
+        domain.try_with(&peer, |locked| {
             assert!(matches!(
                 locked.recv(owner, recv, &mut rx),
                 Ok(RecvOutcome::Received { .. })
             ));
             assert!(locked.retire(owner));
         })
-        .unwrap();
+    });
     assert_eq!(gic.eoi_history(), vec![work]);
 }
