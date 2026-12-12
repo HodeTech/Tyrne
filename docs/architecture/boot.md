@@ -21,7 +21,7 @@ The QEMU virt BSP takes a low physical ELF entry to a shared high-half EL1 kerne
 
 ### Bootstrap ownership
 
-The historical [StaticCell](../glossary.md) has been retired. [Primary and Owned](../../bsp-qemu-virt/src/primary.rs) check the full affinity, one-shot initialization and local borrow scopes. Only the raw switch and registered task-table handoffs use stable pointers. All caller, scheduler and IPC state remains on CPU 0. The PMM excludes bootstrap tables and all four stacks before it serves the loader. The measurement and MMU range workloads require one configured CPU. C2 must supply independent peer ownership before any peer dispatch.
+The historical [StaticCell](../glossary.md) has been retired. [Primary and Owned](../../bsp-qemu-virt/src/primary.rs) check the full affinity, one-shot initialization and local borrow scopes. Only the raw switch and registered task-table handoffs use stable pointers. Each admitted CPU has a distinct scheduler and device bank. CPU 0 owns the live demo tasks, caller tables and IPC state. The PMM excludes bootstrap tables and all four stacks before it serves the loader. The measurement and MMU range workloads require one configured CPU. The perf image checks single-core membership before dispatch.
 
 ### Secondary startup
 
@@ -35,7 +35,7 @@ A firmware error, duplicate claim during startup, invalid report or expired dead
 
 The whole image is linked uniformly at `KBASE = 0xFFFF_FFFF_4008_0000`, loaded at `0x4008_0000`, with one `0xFFFF_FFFF_0000_0000` offset for image and direct map. Before migration, PC-relative references resolve to low runtime aliases. After migration, function/static references resolve high. The BSP compile-time assertion pins its offset to the HAL constant.
 
-Low bootstrap tables use four frames; high L0/L1 use two more and share the low layout's L2 tables. The BSP enables TTBR1 walks, rebases SP and VBAR, then branches to the high function. Once PC/SP/vectors are high, it writes TTBR0=0, sets EPD0 and invalidates. Per-task activation later installs a low root, clears EPD0 and flushes ASID-0 translations. TTBR1 remains privileged and shared. The EL1 demo/idle root has USER-clear mappings; hello gets separate USER pages.
+Low bootstrap tables use four frames; high L0/L1 use two more and share the low layout's L2 tables. The BSP enables TTBR1 walks, rebases SP and VBAR, then branches to the high function. Once PC/SP/vectors are high, it writes TTBR0=0, sets EPD0 and invalidates. A seventh reserved frame holds the immutable empty L0 used for EL1 tasks and idle. [ADR-0051](../decisions/0051-pinned-core-state.md) requires switching through that root and completing local invalidation before installing an incoming user root and clearing EPD0. TTBR1 stays privileged and shared. Hello gets separate USER pages.
 
 The direct-map offset/migration mask are limited to physical addresses below 4 GiB. A future BSP with larger RAM/high peripherals must revisit them. Initial kernel RAM is RWX-equivalent; per-section permissions remain reserved as ADR-0034 in the [ADR index](../decisions/README.md).
 
@@ -79,7 +79,7 @@ The linker defines physical load addresses and high VMAs separately; dynamic sec
 | Kernel `.text` start / reset | `0x4008_0000` | `KBASE = 0xFFFF_FFFF_4008_0000`; ELF entry remains low. |
 | Vectors | Inside text, 2-KiB aligned | Low VBAR before migration, high VBAR after. |
 | `.rodata`, `.data`, `.bss` | Following text at linker-derived LMAs | Corresponding VMA minus/plus the same offset. |
-| Bootstrap tables | Six 4-KiB frames inside `.bss` | `__boot_pt_start..__boot_pt_end`, 24 KiB; no separate output `.boot_pt` section. |
+| Bootstrap tables | Seven 4-KiB frames inside `.bss` | `__boot_pt_start..__boot_pt_end`, 28 KiB; no separate output `.boot_pt` section. |
 | Secondary stacks | Three 16 KiB slots from `__secondary_stacks` | Page aligned and reserved even for one CPU. |
 | Primary stack | 64 KiB above secondary stacks | Page-aligned `__stack_top`, rebased before disabling TTBR0. |
 | Task kernel stacks | Static 4-KiB buffers in the kernel image | Separate A/B/idle/hello stacks; hello's stack is SP_EL1. |
@@ -105,7 +105,7 @@ The EL drop preserves masked DAIF through SPSR. PC-relative link/load uniformity
 
 ### Linker script responsibilities
 
-[`linker.ld`](../../bsp-qemu-virt/linker.ld) uses `ENTRY(_start_phys)`, high section addresses and low `AT()` LMAs. `.text.boot` is retained first; `.text.vectors` is retained/aligned to 2048. BSS boundaries are 8-byte aligned, table frames 4096-byte aligned, and the bootstrap stack top 16-byte aligned. The six table frames are BSS reservations; no memory-discovery or generic BootInfo map is produced. Unwinding/comment/note sections are discarded under the bare-metal abort profile.
+[`linker.ld`](../../bsp-qemu-virt/linker.ld) uses `ENTRY(_start_phys)`, high section addresses and low `AT()` LMAs. `.text.boot` is retained first; `.text.vectors` is retained/aligned to 2048. BSS boundaries are 8-byte aligned, table frames 4096-byte aligned, and the bootstrap stack top 16-byte aligned. The seven table frames are BSS reservations; no memory-discovery or generic BootInfo map is produced. Unwinding/comment/note sections are discarded under the bare-metal abort profile.
 
 ### Panic path
 

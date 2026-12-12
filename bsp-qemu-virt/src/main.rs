@@ -320,6 +320,25 @@ const USERSPACE_IMAGE_BASE_VA: usize = 0x0080_0000;
 /// wrapper needs a defined `sp`).
 const USERSPACE_STACK_PAGES: usize = 1;
 
+/// Under exclusive boot ownership check both generations, the Task's
+/// binding and root uniqueness before touching a context or ready queue.
+fn preflight_user(
+    here: &primary::Access,
+    task: tyrne_kernel::obj::TaskHandle,
+    space: tyrne_kernel::mm::AddressSpaceHandle,
+) {
+    assert_eq!(
+        tyrne_kernel::obj::task::get_task(&TASK_ARENA.borrow(here), task)
+            .map(Task::address_space_handle),
+        Some(space)
+    );
+    assert!(tyrne_kernel::mm::unique_root(
+        &AS_ARENA.borrow(here),
+        MMU.get(here),
+        space
+    ));
+}
+
 /// Switch the low half only after verifying the selected task against
 /// both live arenas. Never install the privileged bootstrap identity root.
 fn activate_address_space(handle: tyrne_kernel::mm::AddressSpaceHandle) {
@@ -1150,7 +1169,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
     // demo + EL0 task below is compiled out (the `#[cfg(not(...))]` block), so
     // the production kernel (feature off) is byte-identical to before T-029.
     #[cfg(feature = "perf-bench")]
-    perf_bench::run(cpu, console, bootstrap_as_handle);
+    perf_bench::run(cpu, console, bootstrap_as_handle, count);
 
     #[cfg(not(feature = "perf-bench"))]
     {
@@ -1358,6 +1377,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
         EP_CAP_B.init(ep_cap_b);
         // The EL0 task's own table — published before `add_user_task` records
         // its `*mut` (gate #3) and before `start()`.
+        preflight_user(&here, user_task_handle, user_as_handle);
         USER_TASK_TABLE.init(user_task_table);
 
         // ── Scheduler setup ───────────────────────────────────────────────────────

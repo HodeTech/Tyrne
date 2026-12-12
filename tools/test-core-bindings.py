@@ -37,6 +37,43 @@ def control(tree, case):
             return Err(MmuError::AlreadyMapped);
         }
 """ + anchor)
+        loader = tree / "kernel/src/obj/task_loader.rs"
+        anchor = "    // Unmap stack pages first (reverse install order)."
+        replace(loader, anchor, """    let CapObject::AddressSpace(failed) = table.lookup(loaded_as_cap).unwrap().object()
+        else { panic!("wrong capability"); };
+    let space = crate::mm::get_address_space(as_arena, failed).unwrap();
+    let root = space.root_frame(mmu);
+    let before_rollback = pmm.stats().free_frames;
+    assert_eq!((image_pages_mapped, stack_pages_mapped), (1, 0));
+    assert!(mmu.translate(space.inner(), image_base_va).is_ok());
+""" + anchor)
+        anchor = "    let _ = table.cap_drop(loaded_as_cap);"
+        replace(loader, anchor, anchor + """
+    assert!(table.lookup(loaded_as_cap).is_err());
+    assert!(!table.references_object(CapObject::AddressSpace(failed)));
+    let retained = crate::mm::get_address_space(as_arena, failed).unwrap();
+    assert_eq!(retained.root_frame(mmu), root);
+    for va in [image_base_va, stack_base_va] {
+        assert_eq!(mmu.translate(retained.inner(), va), Err(tyrne_hal::MmuError::NotMapped));
+    }
+    assert_eq!(pmm.stats().free_frames, before_rollback + 1);
+    ROLLBACK_VERIFIED.store(true, core::sync::atomic::Ordering::Release);""")
+        with loader.open("a") as out:
+            out.write("""
+/// Private boot witness, sampled only after the PMM transaction ends.
+pub static ROLLBACK_VERIFIED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+""")
+        anchor = 'PMM.get(&here)\n                .try_with(cpu,'
+        replace(main, anchor, 'let attempted = ' + anchor)
+        anchor = '.expect("PMM busy during exclusive boot")'
+        replace(main, anchor, anchor + r""";
+            assert!(tyrne_kernel::obj::task_loader::ROLLBACK_VERIFIED
+                .load(core::sync::atomic::Ordering::Acquire));
+            let free = PMM.get(&here).try_with(cpu, |pmm| pmm.stats().free_frames).unwrap();
+            assert_eq!(free + 4, pmm_stats.free_frames);
+            console.write_bytes(b"tyrne: rollback verified, four table frames retained\n");
+            attempted""")
     elif case == "wrong-root":
         anchor = "        let root = space.root().as_usize();"
         replace(svc, anchor, anchor + r'''
@@ -69,12 +106,16 @@ def verify(log, trace, count, console, symbols, cpus, case):
     guest.check_park(cpus[0], symbols["tyrne_reject_wait"])
     require(guest.EXIT not in log and guest.COMPLETE not in log and guest.HELLO not in log,
             "invalid state reached a normal outcome")
+    require(not any(marker in trace for marker in ("fault", "Abort", "Undefined Instruction")),
+            "unexpected exception diagnostic")
     if case == "wrong-root":
         require(log.count(MISMATCH) == 1 and "panic" not in log and events == [guest.SVC]
                 and guest.SVC + "\n...from EL0 to EL1" in trace
                 and "Exception return" not in trace.split(guest.SVC)[-1], "mismatched SVC returned")
     else:
-        require(not events and guest.DISPATCH not in log and "tyrne: core " not in log
+        require(log.count("tyrne: rollback verified, four table frames retained") == 1
+                and log.index("rollback verified") < log.index("!! tyrne panic !!")
+                and not events and guest.DISPATCH not in log and "tyrne: core " not in log
                 and log.count("!! tyrne panic !!") == 1 and "load_image failed" in log
                 and "MapFailed(MmuMapError(AlreadyMapped))" in log, "unproven failed load")
 
@@ -83,16 +124,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, help="retain private ELFs outside the source tree")
     args = parser.parse_args()
-    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
-    print("Source", subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    source = subprocess.check_output(["git", "write-tree"], cwd=ROOT, text=True).strip()
+    committed = subprocess.check_output(["git", "rev-parse", revision + "^{tree}"], cwd=ROOT, text=True).strip()
+    print("Source tree", source, "revision", revision if committed == source else "staged", flush=True)
     with tempfile.TemporaryDirectory(prefix="tyrne-binding-") as tmp:
+        archive = Path(tmp) / "source.tar"
+        subprocess.run(["git", "archive", "-o", archive, source], cwd=ROOT, check=True)
         for case in ("yield", "wrong-root", "partial-load"):
             tree = Path(tmp) / case
-            for raw in tracked.split(b"\0"):
-                if raw:
-                    relative = Path(os.fsdecode(raw))
-                    (tree / relative).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(ROOT / relative, tree / relative)
+            tree.mkdir()
+            subprocess.run(["tar", "-xf", archive, "-C", tree], check=True)
             control(tree, case)
             target = tree / "target"
             env = dict(os.environ, CARGO_TARGET_DIR=str(target))

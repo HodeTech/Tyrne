@@ -103,7 +103,9 @@ pub(crate) fn installed(root: usize) -> bool {
 }
 
 pub(crate) fn activate_empty() {
-    switch_low(None);
+    if !installed(empty_root()) {
+        switch_low(None);
+    }
 }
 
 // Keep a single auditable instruction sequence for every driver instance.
@@ -128,11 +130,14 @@ fn switch_low(space: Option<&QemuVirtAddressSpace>) {
     // Audit: UNSAFE-2026-0023.
     unsafe {
         asm!(
+            // linker.ld pins the high alias directly above the low
+            // 32-bit physical address. Make provenance visible in the ELF.
+            "adrp {empty}, __empty_l0", "and {empty}, {empty}, #0xffffffff",
             "dsb ish", "msr ttbr0_el1, {empty}", "isb",
             "tlbi vmalle1", "dsb ish", "isb",
             "msr ttbr0_el1, {next}", "mrs {tmp}, tcr_el1",
             "bic {tmp}, {tmp}, {epd0}", "msr tcr_el1, {tmp}", "isb",
-            empty=in(reg) empty, next=in(reg) next, epd0=const TCR_EL1_EPD0_BIT,
+            empty=out(reg) _, next=in(reg) next, epd0=const TCR_EL1_EPD0_BIT,
             tmp=out(reg) _, options(nostack));
     }
     if !installed(next) {

@@ -122,6 +122,9 @@ SECTIONS {
     . = . + 64K;
     __stack_top = .;
 
+    ASSERT(KERNEL_HH_OFFSET == 0xffffffff00000000 && (__empty_l0 & 4095) == 0 &&
+           __empty_l0 - KERNEL_HH_OFFSET < 0x100000000,
+           "empty L0 must have a low 32-bit physical address")
     ASSERT(__boot_pt_end <= __secondary_stacks && (__secondary_stacks & 4095) == 0 &&
         __stack_bottom - __secondary_stacks == 49152 && (__stack_top & 4095) == 0,
         "kernel: bootstrap tables and aligned stacks must be disjoint")

@@ -30,6 +30,19 @@ class WitnessTests(unittest.TestCase):
         observer.traces(self.log if log is None else log, self.trace if trace is None else trace,
                         2, False, self.sym, self.cpus)
 
+    def test_switch_requires_empty_root_before_next(self):
+        empty = observer.OFFSET + 4096
+        seq = (f"adrp x9, {empty:#x} <__empty_l0>;and x9, x9, #0xffffffff;dsb ish;"
+               "msr ttbr0_el1, x9;isb;tlbi vmalle1;dsb ish;isb;msr ttbr0_el1, x11;"
+               "mrs x8, tcr_el1;and x8, x8, #0xffffffffffffff7f;msr tcr_el1, x8;isb")
+        observer.validate_switch(seq.split(";"), empty)
+        for bad in (seq.replace("el1, x9", "el1, x11"), seq.replace("x11", "x9"),
+                    seq.replace(f"{empty:#x}", f"{empty + 4096:#x}"),
+                    seq.replace("and x9, x9", "and x9, x8"), seq.replace("isb;tlbi", "tlbi"),
+                    seq + ";msr ttbr0_el1, x8"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                observer.validate_switch(bad.split(";"), empty)
+
     def test_complete_synthetic_trace(self):
         self.check()
 

@@ -35,6 +35,7 @@ Registration and receive blocking use the following states. Exit stops dispatchi
 stateDiagram-v2
     [*] --> Idle: unregistered scheduler slot
     Idle --> Ready: add_task / add_user_task
+    Ready --> Retired: task exit
     Ready --> Ready: cooperative yield
     Ready --> Blocked: receive bridge, no message
     Blocked --> Ready: delivered message wakes receiver
@@ -44,7 +45,7 @@ stateDiagram-v2
 
 `add_user_task` additionally takes the AS handle and caller table pointer, initializes EL0 context/window and binds the kernel stack. It is live through [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.md), [T-024](../analysis/tasks/phase-b/T-024-task-create-from-image.md) and [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md), running the image built under [ADR-0039](../decisions/0039-userland-build-pipeline.md). Both profiles check stack geometry before registration. The caller must provide valid stack and context backing and keep the table and backing live for the registration lifetime.
 
-[ADR-0051](../decisions/0051-pinned-core-state.md) requires a matching live Task generation, registered AS, arena root and actual translation regime. A mismatch stops before dispatch or user return. The recorded table pointer is an opaque identity. The BSP verifies it against the owning slot and borrows that table for one call. A verified context missing its table or window receives empty authority and `NoCurrentTask` for control calls.
+[ADR-0051](../decisions/0051-pinned-core-state.md) requires a matching live Task generation, registered AS, arena root and actual translation regime. The boot and measurement paths reject different live AS handles naming the same physical root before user registration. Every handoff calls the validation hook, including transfers between kernel contexts. A verified empty root needs no repeat write. A mismatch stops before dispatch or user return. The recorded table pointer is an opaque identity. The BSP verifies it against the owning slot and borrows that table for one call. A verified context missing its table or window receives empty authority and `NoCurrentTask` for control calls.
 
 `unblock_receiver_on(ep)` scans the bounded state array and queues the first matching blocked receiver. Depth-one IPC supplies the single-waiter discipline.
 
@@ -73,9 +74,9 @@ These unsafe free functions take a raw scheduler pointer; actual signatures also
 | `ipc_recv_and_yield` | Attempt receive; Pending blocks, dispatches, then collects on resume; Deadlock rolls back. |
 | `start_prelude` | Private selection/state helper exercised by host tests. |
 
-The HAL takes raw save and restore addresses formed without borrowing the array. The assembly consumes them before transfer, so a suspended call holds no slot reference. Each helper materializes mutable references only inside bounded lexical blocks, ending before a switch. Debug entry checks diagnose null pointers before the first access. EL1 and EL0 registration reject a full queue before initializing the context. EL0 registration also checks the initial stack geometry in release. The pointer owners must supply valid, distinct storage and must not retain conflicting references. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) cover BSP pointer acquisition and momentary borrowing; Removed UNSAFE-2026-0012 records the earlier unsound receiver pattern. Existing Miri tests exercise host paths, not the complete assembly or all possible future interleavings.
+The HAL takes raw save and restore addresses formed without borrowing the array. The assembly consumes them before transfer, so a suspended call holds no slot reference. Both IPC bridges check the current registration before any queue mutation. Each helper materializes mutable references only inside bounded lexical blocks, ending before a switch. Debug entry checks diagnose null pointers before the first access. EL1 and EL0 registration reject a full queue before initializing the context. EL0 registration also checks the initial stack geometry in release. The pointer owners must supply valid, distinct storage and must not retain conflicting references. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) cover BSP pointer acquisition and momentary borrowing; Removed UNSAFE-2026-0012 records the earlier unsound receiver pattern. Existing Miri tests exercise host paths, not the complete assembly or all possible future interleavings.
 
-`task_exit_current` abandons the exiting syscall frame and replaces current. The old slot can still be Ready in metadata; Task/AS/table/frames are not destroyed. There is no general destroy-to-Idle lifecycle here. Kernel `task_exit` logs and dispatches away; arbitrary EL0 execution faults still panic the kernel, rather than reaching a supervisor.
+`task_exit_current` abandons the exiting syscall frame and replaces current. The old slot remains Retired, retaining its Task, AS, table and frames. There is no general destroy-to-Idle lifecycle here. Kernel `task_exit` logs and dispatches away; arbitrary EL0 execution faults still panic the kernel, rather than reaching a supervisor.
 
 ### Two-task dispatch trace
 

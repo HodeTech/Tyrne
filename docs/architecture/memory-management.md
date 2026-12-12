@@ -30,7 +30,7 @@ flowchart TB
     L2 --> D[GIC / UART device blocks]
 ```
 
-Six pre-zeroed frames (24 KiB) are reserved **inside `.bss`**: four low L0/L1/two L2 frames and two high L0/L1 frames. `__boot_pt_*` symbols name them; `.boot_pt` is not a separate output section. No allocator is needed to enable bootstrap translation. The high L0 entry is 511; high L1 entries 508/509 reach the shared device/RAM L2 tables.
+Seven pre-zeroed frames (28 KiB) are reserved **inside `.bss`**. Four serve the low L0/L1/two L2, two serve the high L0/L1 and the final frame is the empty L0. `__boot_pt_*` symbols name them; `.boot_pt` is not a separate output section. No allocator is needed to enable bootstrap translation. The high L0 entry is 511; high L1 entries 508/509 reach the shared device/RAM L2 tables.
 
 ### Identity ranges
 
@@ -103,7 +103,7 @@ Bad translation registers/descriptors can fault instruction fetch, stack or MMIO
 
 ## Frame allocation discipline
 
-[`Pmm<N,R>`](../../kernel/src/mm/pmm.rs), delivered by [T-017](../analysis/tasks/phase-b/T-017-physical-memory-manager.md), is a bitmap allocator with a hint and cached reserved spans. QEMU configures `N=4096`, `R=8`, 32,768 frames across 128 MiB. It reserves pre-image RAM and kernel-through-bootstrap-stack storage, including BSS/static stacks and all six table frames. A successful allocation zeroes the full frame. `PhysFrame` construction enforces page alignment before the call; `free_frame` checks the managed extent, reserved ranges and allocation bit.
+[`Pmm<N,R>`](../../kernel/src/mm/pmm.rs), delivered by [T-017](../analysis/tasks/phase-b/T-017-physical-memory-manager.md), is a bitmap allocator with a hint and cached reserved spans. QEMU configures `N=4096`, `R=8`, 32,768 frames across 128 MiB. It reserves pre-image RAM and kernel-through-bootstrap-stack storage, including BSS/static stacks and all seven table frames. A successful allocation zeroes the full frame. `PhysFrame` construction enforces page alignment before the call; `free_frame` checks the managed extent, reserved ranges and allocation bit.
 
 Initialization runs high after TTBR0 is disabled. [`phys_to_kernel_va`](../../hal/src/mmu/mod.rs) and [`phys_frame_kernel_ptr`](../../kernel/src/mm/mod.rs) are realized helpers, delivered by [T-022](../analysis/tasks/phase-b/T-022-high-half-kernel-mapping.md) under ADR-0033. PMM zero-fill and loader copy route physical frames through the high direct map. The **2026-05-30 Amendments of UNSAFE-2026-0026 and UNSAFE-2026-0027** in the [audit log](../audits/unsafe-log.md) record these address-regime changes; they are not future placeholders.
 

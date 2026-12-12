@@ -42,6 +42,15 @@ pub(crate) fn supported(count: u32, reset_el: u64, isolated: bool) -> bool {
         || (!isolated && reset_el == 1 && (2..=4).contains(&count))
 }
 
+pub(crate) fn membership(count: u32, complete: bool) -> (u32, u32) {
+    let present = if (1..=4).contains(&count) {
+        (1 << count) - 1
+    } else {
+        0
+    };
+    (present, if complete { present } else { 0 })
+}
+
 /// Hardware access is private to the board. `CPU_ON` has no caller-supplied
 /// entry or token. The host double can publish during the firmware call.
 pub(crate) trait Platform {
@@ -70,17 +79,7 @@ impl Rendezvous {
 
     pub(crate) fn masks(&self) -> (u32, u32) {
         let count = self.count.load(Ordering::Acquire);
-        let present = if (1..=4).contains(&count) {
-            (1 << count) - 1
-        } else {
-            0
-        };
-        let online = if self.phase.load(Ordering::Acquire) == COMPLETE {
-            present
-        } else {
-            0
-        };
-        (present, online)
+        membership(count, self.phase.load(Ordering::Acquire) == COMPLETE)
     }
 
     /// Only the primary may call this, once, after global initialization.

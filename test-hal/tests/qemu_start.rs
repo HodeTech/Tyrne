@@ -271,6 +271,9 @@ fn last_acquire_decides_admission_even_after_a_valid_ready() {
 
 #[test]
 fn masks_distinguish_presence_from_completed_admission() {
+    assert_eq!(protocol::membership(1, true), (1, 1));
+    assert_eq!(protocol::membership(1, false), (1, 0));
+    assert_eq!(protocol::membership(5, true), (0, 0));
     let model = Model::new(Fault::None);
     assert_eq!(model.boot.masks(), (0, 0));
     for bad in [0, 1, 4, usize::MAX] {

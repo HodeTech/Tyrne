@@ -1118,3 +1118,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Rejected alternatives:** Software walks and register readback cannot observe stale hardware data values.
 - **Reviewed by:** Implementing agent, independent verdicts follow source review.
 - **Status:** Active.
+
+**Amendment (2026-12-12, T-080, UNSAFE-2026-0014 and UNSAFE-2026-0023).** Both IPC bridges require a live current registration before endpoint mutation. Every handoff verifies the target against the retained arenas outside mutable scheduler borrows. Boot rejects physically aliased user roots. With all masks held, an already installed empty root needs no rewrite. The common writer derives the intermediate operand from the page-aligned linker symbol in a distinct early-clobber register. Link assertions bind the high alias to the low 32-bit PA, and linked checks cover the exact function extent, operands and barrier order.

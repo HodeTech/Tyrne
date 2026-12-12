@@ -309,6 +309,25 @@ pub fn get_address_space<M: Mmu>(
     arena.get(handle.slot())
 }
 
+/// Reject stale handles and physical aliases before publishing a pinned
+/// user context. Boot retains this arena and freezes it before dispatch.
+#[must_use]
+pub fn unique_root<M: Mmu>(
+    arena: &AddressSpaceArena<M>,
+    mmu: &M,
+    handle: AddressSpaceHandle,
+) -> bool {
+    let Some(space) = get_address_space(arena, handle) else {
+        return false;
+    };
+    let root = space.root_frame(mmu);
+    arena
+        .values()
+        .filter(|other| other.root_frame(mmu) == root)
+        .count()
+        == 1
+}
+
 /// Return a mutable reference to the address space at `handle`, or
 /// `None` if stale / freed.
 ///
@@ -788,6 +807,22 @@ mod tests {
         let address_space: AddressSpace<FakeMmu> = AddressSpace::wrap_bootstrap(inner);
 
         assert_eq!(address_space.root_frame(&mmu), root);
+    }
+
+    #[test]
+    fn physical_root_alias_is_not_a_distinct_user_domain() {
+        let mmu = FakeMmu::new();
+        let mut arena = AddressSpaceArena::new();
+        let root = frame(0x4000_0000);
+        let space = || AddressSpace::wrap_bootstrap(fake_inner(&mmu, root));
+        let a = create_address_space(&mut arena, space()).unwrap();
+        assert!(super::unique_root(&arena, &mmu, a));
+        let b = create_address_space(&mut arena, space()).unwrap();
+        assert_ne!(a, b);
+        assert!(!super::unique_root(&arena, &mmu, a));
+        assert!(!super::unique_root(&arena, &mmu, b));
+        destroy_address_space(&mut arena, b).unwrap();
+        assert!(!super::unique_root(&arena, &mmu, b));
     }
 
     #[test]

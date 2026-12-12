@@ -151,7 +151,12 @@ static EL0_ACCUM_NS: AtomicU64 = AtomicU64::new(0);
     clippy::panic,
     reason = "one-shot measurement-build setup aborts if trusted static image, capacity, or object invariants fail"
 )]
-pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressSpaceHandle) -> ! {
+pub fn run(
+    cpu: &QemuVirtCpu,
+    console: &Pl011Uart,
+    bootstrap_as_handle: AddressSpaceHandle,
+    count: u32,
+) -> ! {
     let here = crate::primary::require_primary();
     {
         let mut w = FmtWriter(console);
@@ -286,6 +291,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
     crate::TABLE_B.init(table_p);
     // Gate #3 sources this for the EL0 bench task; left empty — the rejected
     // no-op `svc` (number 0 → BadSyscallNumber) looks up no capability.
+    crate::preflight_user(&here, el0_task_h, el0_as_h);
     crate::USER_TASK_TABLE.init(CapabilityTable::new());
 
     // Scheduler: the EL0 bench task is added FIRST so `start` dispatches it
@@ -343,6 +349,15 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
     // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
     crate::SCHED.init(&here, core::cell::RefCell::new(sched));
     crate::mmu::seal();
+    // The isolated measurement image never invokes PSCI or consumes a
+    // peer bank. Publish only after the local scheduler and AS are ready.
+    let (present, online) =
+        crate::start_protocol::membership(count, crate::SCHED.borrow(&here).before_dispatch(true));
+    assert_eq!((present, online), (1, 1));
+    let _ = writeln!(
+        FmtWriter(console),
+        "tyrne: perf membership present={present:#x} online={online:#x}"
+    );
 
     {
         let mut w = FmtWriter(console);

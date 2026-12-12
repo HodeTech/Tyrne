@@ -30,6 +30,16 @@ def require(ok, why):
         raise ValueError(why)
 
 
+def validate_switch(ops, empty):
+    require(OFFSET <= empty < OFFSET + (1 << 32) and empty % 4096 == 0, "invalid empty alias")
+    sequence = (rf"adrp (x\d+), {empty:#x}(?: <[^;]+>)?;and \1, \1, #0xffffffff;"
+                r"dsb ish;msr ttbr0_el1, \1;isb;tlbi vmalle1;dsb ish;isb;msr ttbr0_el1, (x\d+);"
+                r"mrs (x\d+), tcr_el1;and \3, \3, #0xffffffffffffff7f;msr tcr_el1, \3;isb(?:;|$)")
+    match = re.search(sequence, ";".join(ops))
+    require(match and match[1] != match[2] and sum(op.startswith("msr ttbr0_el1,") for op in ops) == 2,
+            "missing empty-root invalidation interval or incorrect operands")
+
+
 def linked(elf):
     root = Path(__file__).resolve().parents[1]
     lib = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], cwd=root, text=True).strip())
@@ -76,17 +86,17 @@ def linked(elf):
         require(ins[pc] == "wfe" and ins[pc + 4].startswith(f"b {pc:#x} "), "invalid WFE park")
     require(s["__empty_l0"] + 4096 == s["__boot_pt_end"] and s["__empty_l0"] % 4096 == 0
             and s["__boot_pt_end"] - s["__boot_pt_start"] == 7 * 4096, "unprotected empty root")
-    switches = re.findall(r"^([0-9a-f]+) [tT] \S*3mmu10switch_low\S*$", listing, re.M)
+    sizes = subprocess.check_output([llvm / "llvm-nm", "-S", elf], text=True)
+    switches = re.findall(r"^([0-9a-f]+) ([0-9a-f]+) [tT] \S*3mmu10switch_low\S*$", sizes, re.M)
     require(len(switches) == 1, "expected a single post-bootstrap root writer")
-    writer = int(switches[0], 16)
+    writer, size = (int(n, 16) for n in switches[0])
+    require(s["__text_start"] <= writer < writer + size <= s["__text_end"], "invalid writer extent")
     body = subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn",
-                                    f"--start-address={writer}", f"--stop-address={writer + 1024}", elf],
+                                    f"--start-address={writer}", f"--stop-address={writer + size}", elf],
                                    text=True)
     ops = [" ".join(op.partition("//")[0].lower().split()) for op in
            re.findall(r"^[0-9a-f]+:\s+(.+)$", body.split("\n\n", 1)[-1], re.M)]
-    sequence = (r"dsb ish;msr ttbr0_el1, x\d+;isb;tlbi vmalle1;dsb ish;isb;msr ttbr0_el1, x\d+;"
-                r"mrs (x\d+), tcr_el1;and \1, \1, #0xffffffffffffff7f;msr tcr_el1, \1;isb")
-    require(re.search(sequence, ";".join(ops)), "missing empty-root invalidation interval")
+    validate_switch(ops, s["__empty_l0"])
     return symbols
 
 

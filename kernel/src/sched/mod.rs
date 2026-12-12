@@ -387,6 +387,10 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
         self.live_index(handle).expect("stale scheduler context")
     }
 
+    fn has_live_caller(&self) -> bool {
+        self.current.and_then(|h| self.live_index(h)).is_some()
+    }
+
     /// Check the active registration against the arena, including generation
     /// and the AS established at task creation. The caller keeps both pinned.
     #[must_use]
@@ -512,6 +516,10 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     /// installed and `EPD0` cleared. The entry trampoline installs no
     /// `TTBR0` of its own.
     ///
+    /// Before registration the caller must verify the live Task/AS pair,
+    /// including uniqueness of the physical root, and retain those bindings.
+    /// A mapped executable page at VA zero is valid.
+    ///
     /// If registration succeeds, `cap_table` must identify a [`CapabilityTable`] that
     /// outlives the task and is not aliased by a live `&mut` across any
     /// context switch (the [ADR-0021][adr-0021] raw-pointer-bridge discipline):
@@ -555,7 +563,6 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
         }
         if cap_table.is_null()
             || user_entry >= user_sp
-            || user_entry == 0
             || !user_entry.is_multiple_of(4)
             || address_space_handle == crate::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE
         {
@@ -1038,14 +1045,9 @@ pub unsafe fn start<C: ContextSwitch + Cpu>(
 /// The exiting task's slot, address space, and capability table are **not**
 /// reclaimed in v1 (no resource-freeing) — the deferred object-lifecycle gap
 /// tracked as [T-024 §SEC-T024-01]; the task simply stops being scheduled
-/// (dropped from the ready queue, never `current` again). Its `task_states`
-/// slot is left `Ready` (orphaned) and its `TaskArena` slot is not freed —
-/// **inert in v1** (the exiting handle is unreachable: not in the ready queue,
-/// not idle, not `current`; the only by-state scan matches `Blocked`; the arena
-/// slot is not reused), but the successor lifecycle ADR should add a terminal
-/// task state + couple reclamation to AS/task destruction (the SEC-T028-01
-/// forward-flag — 2026-06-01 EL0-boundary security review). Coupling
-/// reclamation to the AS is that ADR's work.
+/// (never queued, idle or current again). Its registration is Retired.
+/// ADR-0051 reserves its slot, table identity, stack, AS and arena object
+/// until the end of the boot. No waiter or queue may name a retired task.
 ///
 /// # Safety
 ///
@@ -1247,17 +1249,8 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
         s.task_states[next_idx] = TaskState::Ready;
         s.current = Some(next_handle);
 
-        // Compute the activation-hook decision under the &mut Scheduler
-        // borrow (which we're about to drop). We read both tasks' AS
-        // handles here; the actual `activate` call fires below, inside
-        // the masked scope and after the borrow ends, so the closure
-        // body can freely access BSP-side state (typically an
-        // `AddressSpaceArena<M>` primary slot) without aliasing the
-        // scheduler's `&mut`.
-        let next_as = address_space_activation_target(
-            s.task_address_space_handles[current_idx],
-            s.task_address_space_handles[next_idx],
-        );
+        // Validate even when the next task shares the kernel root.
+        let next_as = s.task_address_space_handles[next_idx];
 
         (current_idx, next_idx, next_as)
     }; // `s: &mut Scheduler<C>` drops here
@@ -1269,10 +1262,8 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
     );
     let prior_mask = cpu.disable_irqs();
 
-    // Activation-on-context-switch hook per [ADR-0028 §Simulation row 3].
-    // Fires only when the outgoing and incoming tasks have distinct
-    // `AddressSpaceHandle`s (computed above under the dropped borrow).
-    // In v1 all tasks share the bootstrap AS, so this short-circuits.
+    // Verify registration on every handoff. The BSP avoids a
+    // redundant TTBR replacement when the empty root is live.
     if let Some(target) = next_as {
         activate_address_space(target);
     }
@@ -1292,36 +1283,6 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
     cpu.restore_irq_state(prior_mask);
 
     Ok(())
-}
-
-/// Decide whether the activation-on-context-switch hook should fire,
-/// and what [`AddressSpaceHandle`] to activate if so.
-///
-/// Returns `Some(target)` when both tasks have known AS handles and
-/// the handles differ (the switch crosses an AS boundary). Returns
-/// `None` when:
-///
-/// - The handles match (both tasks share the same AS — most v1
-///   tasks). Zero overhead.
-/// - Either handle is `None` (an `add_task` / `register_idle` call
-///   that pre-dates the address-space-handle threading; defensive
-///   no-activate keeps such tasks running on whatever AS is
-///   currently active without forcing a [`Mmu::activate`] call into
-///   a slot that does not yet exist in the AS arena).
-///
-/// The function is pure / panic-free; the side-effecting
-/// [`Mmu::activate`] call lives at the [`yield_now`] (and
-/// [`ipc_recv_and_yield`]) call site that consumes this result.
-///
-/// [`Mmu::activate`]: tyrne_hal::Mmu::activate
-fn address_space_activation_target(
-    current_as: Option<AddressSpaceHandle>,
-    next_as: Option<AddressSpaceHandle>,
-) -> Option<AddressSpaceHandle> {
-    match (current_as, next_as) {
-        (Some(c), Some(n)) if c != n => Some(n),
-        _ => None,
-    }
 }
 
 /// Send a message; if the send delivers to a waiting receiver, unblock that
@@ -1382,6 +1343,10 @@ pub unsafe fn ipc_send_and_yield<C: ContextSwitch + Cpu>(
         let arena_ref: &mut EndpointArena = &mut *ep_arena;
         let queues_ref: &mut IpcQueues = &mut *queues;
         let table_ref: &mut CapabilityTable = &mut *caller_table;
+
+        if !s.has_live_caller() {
+            return Err(SchedError::NoCurrentTask);
+        }
 
         // Resolve the endpoint handle up-front so it remains valid even after
         // `ipc_send` mutates the endpoint state.
@@ -1489,7 +1454,7 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
     // nor any other recovery branch would clean it up.
     // SAFETY: read-only snapshot; no `&mut` alive at this point.
     // Audit: UNSAFE-2026-0014.
-    if unsafe { (*sched).current.is_none() } {
+    if !unsafe { (*sched).has_live_caller() } {
         return Err(SchedError::NoCurrentTask);
     }
 
@@ -1572,13 +1537,8 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
             let next_idx = s.dispatch_index(next_handle);
             s.task_states[next_idx] = TaskState::Ready;
             s.current = Some(next_handle);
-            // Compute activation-hook decision under the &mut borrow
-            // (mirrors yield_now's pattern; the `Mmu::activate` call
-            // fires after the borrow ends, inside the masked scope).
-            let next_as = address_space_activation_target(
-                s.task_address_space_handles[current_idx],
-                s.task_address_space_handles[next_idx],
-            );
+            // Validate even when the next task shares the kernel root.
+            let next_as = s.task_address_space_handles[next_idx];
             Some((current_idx, next_idx, next_as))
         } else {
             // Restore so Err(Deadlock) leaves the scheduler unchanged.
@@ -1629,17 +1589,10 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
     {
         let prior_mask = cpu.disable_irqs();
 
-        // Activation-on-context-switch hook per [ADR-0028 §Simulation
-        // row 3]. Mirrors yield_now's hook: fires only when the
-        // outgoing and incoming tasks have distinct AddressSpaceHandles
-        // (computed above under the dropped &mut Scheduler borrow). In
-        // v1 all tasks share the bootstrap AS, so this short-circuits.
+        // Verify registration on every handoff. The BSP avoids a
+        // redundant TTBR replacement when the empty root is live.
         if let Some(target) = next_as {
             activate_address_space(target);
-        } else {
-            // No AS switch — drop the closure unused so its captures
-            // (typically &Mmu + &AddressSpaceArena) release cleanly.
-            drop(activate_address_space);
         }
 
         // SAFETY: `current_idx != next_idx` (running task was removed from
@@ -1995,14 +1948,19 @@ mod tests {
 
     #[test]
     fn add_user_task_seeds_el0_context_and_enqueues_ready() {
+        for user_entry in [0, 0x0080_0000] {
+            check_el0_entry(user_entry);
+        }
+    }
+
+    fn check_el0_entry(user_entry: usize) {
         let cpu = FakeCpu::new();
         let mut sched: Scheduler<FakeCpu> = Scheduler::new();
         let h = task_handle(0);
         let mut kstack = AlignedStack::<512>::new();
         let ktop = kstack.top();
         // Opaque userspace VAs — the fake records but never dereferences them.
-        let user_entry = 0x0080_0000usize;
-        let user_sp = 0x0080_2000usize;
+        let user_sp = user_entry.checked_add(0x2000).unwrap();
         // A capability-table the binding points at — never dereferenced here
         // (no syscall is dispatched in this test).
         let mut table = CapabilityTable::new();
@@ -2039,10 +1997,7 @@ mod tests {
         assert_eq!(sched.task_cap_tables[0], Some(table_ptr));
         assert_eq!(
             sched.task_user_windows[0],
-            Some(UserAccessWindow::new(
-                VirtAddr(user_entry),
-                user_sp - user_entry
-            ))
+            Some(UserAccessWindow::new(VirtAddr(user_entry), 0x2000))
         );
         assert_eq!(sched.ready.len(), 1);
         // … but seeded via the EL0 first-entry path (not init_context): the
@@ -2438,10 +2393,8 @@ mod tests {
     // ── Activation hook tests (T-018 commit 4) ────────────────────────────────
 
     #[test]
-    fn yield_now_skips_activation_when_tasks_share_address_space() {
-        // Pin ADR-0028 §Simulation row 3's same-AS short-circuit: when
-        // current and next tasks have the same `AddressSpaceHandle`, the
-        // activation closure must not fire.
+    fn yield_now_validates_when_tasks_share_address_space() {
+        // Even an unchanged AS requires the live registration check.
         let cpu = FakeCpu::new();
         let mut sched: Scheduler<FakeCpu> = Scheduler::new();
 
@@ -2486,8 +2439,9 @@ mod tests {
         }
 
         assert_eq!(
-            activated, None,
-            "tasks share AS — activation closure must not fire"
+            activated,
+            Some(BOOTSTRAP_ADDRESS_SPACE_HANDLE),
+            "same-AS handoff must validate the target"
         );
     }
 
@@ -2536,18 +2490,14 @@ mod tests {
     }
 
     #[test]
-    fn address_space_activation_target_pure_function() {
-        // Unit test for the helper used by both yield_now and
-        // ipc_recv_and_yield. None branches return None; matching
-        // handles return None; differing handles return Some(next).
-        let a = BOOTSTRAP_ADDRESS_SPACE_HANDLE;
-        let b = AddressSpaceHandle::test_handle(1, 0);
-
-        assert_eq!(address_space_activation_target(None, None), None);
-        assert_eq!(address_space_activation_target(Some(a), None), None);
-        assert_eq!(address_space_activation_target(None, Some(b)), None);
-        assert_eq!(address_space_activation_target(Some(a), Some(a)), None);
-        assert_eq!(address_space_activation_target(Some(a), Some(b)), Some(b));
+    #[should_panic(expected = "stale scheduler context")]
+    fn same_root_does_not_admit_a_stale_queued_generation() {
+        let mut sched = Scheduler::<FakeCpu>::new();
+        sched.task_handles[0] = Some(task_handle(0));
+        sched.task_states[0] = TaskState::Ready;
+        sched.task_address_space_handles[0] = Some(BOOTSTRAP_ADDRESS_SPACE_HANDLE);
+        let stale = TaskHandle::from_slot(SlotId::from_parts(0, 1));
+        sched.dispatch_index(stale);
     }
 
     #[test]
@@ -2641,6 +2591,79 @@ mod tests {
         let ep = create_endpoint(ep_arena, Endpoint::new(0)).unwrap();
         let cap = Capability::new(CapRights::RECV, CapObject::Endpoint(ep));
         table.insert_root(cap).unwrap()
+    }
+
+    #[test]
+    fn invalid_caller_cannot_enqueue_consume_or_wait() {
+        let cpu = FakeCpu::new();
+        let mut sched = Scheduler::<FakeCpu>::new();
+        let mut arena = EndpointArena::default();
+        let mut queues = IpcQueues::new();
+        let mut table = CapabilityTable::new();
+        let ep = create_endpoint(&mut arena, Endpoint::new(0)).unwrap();
+        let cap = table
+            .insert_root(Capability::new(
+                CapRights::SEND | CapRights::RECV,
+                CapObject::Endpoint(ep),
+            ))
+            .unwrap();
+        let msg = Message::default();
+        let task = task_handle(0);
+        sched.task_handles[0] = Some(task);
+        sched.task_address_space_handles[0] = Some(BOOTSTRAP_ADDRESS_SPACE_HANDLE);
+        for (caller, state) in [
+            (
+                TaskHandle::from_slot(SlotId::from_parts(0, 1)),
+                TaskState::Ready,
+            ),
+            (task, TaskState::Retired),
+        ] {
+            sched.current = Some(caller);
+            sched.task_states[0] = state;
+            // SAFETY: disjoint stack locals outlive these calls. A rejected
+            // caller cannot reach the fake context switch. Audit: UNSAFE-2026-0014.
+            unsafe {
+                assert!(matches!(
+                    ipc_send_and_yield(
+                        &raw mut sched,
+                        &cpu,
+                        &raw mut arena,
+                        &raw mut queues,
+                        &raw mut table,
+                        cap,
+                        msg,
+                        None,
+                        |_| unreachable!()
+                    ),
+                    Err(SchedError::NoCurrentTask)
+                ));
+                for queued in [false, true] {
+                    if queued {
+                        assert_eq!(
+                            ipc_send(&mut arena, &mut queues, cap, &mut table, msg, None),
+                            Ok(SendOutcome::Enqueued)
+                        );
+                    }
+                    assert!(matches!(
+                        ipc_recv_and_yield(
+                            &raw mut sched,
+                            &cpu,
+                            &raw mut arena,
+                            &raw mut queues,
+                            &raw mut table,
+                            cap,
+                            |_| unreachable!()
+                        ),
+                        Err(SchedError::NoCurrentTask)
+                    ));
+                }
+            }
+            assert_eq!(
+                ipc_recv(&mut arena, &mut queues, cap, &mut table),
+                Ok(RecvOutcome::Received { msg, cap: None })
+            );
+            assert!(sched.ready.is_empty());
+        }
     }
 
     #[test]
