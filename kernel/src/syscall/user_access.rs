@@ -46,7 +46,7 @@
 //! [gate1]: https://github.com/HodeTech/Tyrne/blob/main/docs/roadmap/phases/phase-b.md
 //! [principles]: https://github.com/HodeTech/Tyrne/blob/main/docs/standards/architectural-principles.md
 
-use tyrne_hal::{MappingFlags, Mmu, VirtAddr, PAGE_SIZE};
+use tyrne_hal::{MappingFlags, Mmu, PhysFrame, VirtAddr, PAGE_SIZE};
 
 use crate::mm::phys_frame_kernel_ptr;
 
@@ -181,6 +181,40 @@ pub(crate) fn probe_user_pages<M: Mmu>(
     Ok(())
 }
 
+/// Revalidate each page immediately before passing its in-page span to the copier.
+///
+/// The caller probes the entire range first. Each callback receives the
+/// translated frame, in-page offset, buffer offset and length for one run.
+#[inline]
+fn walk_user_pages<M: Mmu>(
+    mmu: &M,
+    task_as: &M::AddressSpace,
+    user_ptr: VirtAddr,
+    len: usize,
+    require_write: bool,
+    mut per_page: impl FnMut(PhysFrame, usize, usize, usize),
+) -> Result<(), SyscallError> {
+    let end = user_ptr
+        .checked_add(len)
+        .ok_or(SyscallError::FaultAddress)?;
+    let mut cur = user_ptr.0;
+    while cur < end.0 {
+        let page_base = cur & !PAGE_MASK;
+        let in_page = cur.wrapping_sub(page_base);
+        let page_remaining = PAGE_SIZE.wrapping_sub(in_page);
+        let run = core::cmp::min(page_remaining, end.0.wrapping_sub(cur));
+        let (frame, flags) = mmu
+            .translate(task_as, VirtAddr(page_base))
+            .map_err(|_| SyscallError::FaultAddress)?;
+        if !has_copy_permissions(flags, require_write) {
+            return Err(SyscallError::FaultAddress);
+        }
+        per_page(frame, in_page, cur.wrapping_sub(user_ptr.0), run);
+        cur = cur.checked_add(run).ok_or(SyscallError::FaultAddress)?;
+    }
+    Ok(())
+}
+
 /// Copy `dst.len()` bytes **from** user memory at `user_ptr` into `dst`.
 ///
 /// Validates `[user_ptr, user_ptr + dst.len())` against `window` (range gate),
@@ -209,56 +243,43 @@ pub fn copy_from_user<M: Mmu>(
     // Pass 1 — probe every page (translate + USER) before any byte moves.
     probe_user_pages(mmu, task_as, user_ptr, len, /* require_write */ false)?;
 
-    // Pass 2 — copy each page's sub-run. The AS is immutable across the
-    // single-core, interrupts-masked syscall, so each page re-translates
-    // identically to the probe; the per-page USER re-check is defence in depth.
-    let end = user_ptr
-        .checked_add(len)
-        .ok_or(SyscallError::FaultAddress)?;
-    let user_ptr = user_ptr.0;
-    let end = end.0;
-    let mut cur = user_ptr;
-    while cur < end {
-        let page_base = cur & !PAGE_MASK;
-        let in_page = cur.wrapping_sub(page_base); // < PAGE_SIZE
-        let page_remaining = PAGE_SIZE.wrapping_sub(in_page); // >= 1
-        let run = core::cmp::min(page_remaining, end.wrapping_sub(cur)); // >= 1
-        let (frame, flags) = mmu
-            .translate(task_as, VirtAddr(page_base))
-            .map_err(|_| SyscallError::FaultAddress)?;
-        if !has_copy_permissions(flags, /* require_write */ false) {
-            return Err(SyscallError::FaultAddress);
-        }
-        let dst_off = cur.wrapping_sub(user_ptr);
-        // SAFETY: copy `run` bytes from the user page into the kernel `dst`.
-        //
-        // **Why `unsafe`.** The source names *userspace* memory by an integer
-        // VA; reconstructing a readable pointer to it cannot be expressed in
-        // safe Rust. `Mmu::translate` resolved `page_base` to the physical
-        // frame backing it; `phys_frame_kernel_ptr` rebases that frame to a
-        // kernel-reachable pointer via the high-half direct map (ADR-0033), and
-        // `.add(in_page)` offsets to the sub-run start.
-        //
-        // **Invariants.** (1) **Range** — `window.validate` proved `[user_ptr,
-        // user_ptr+len)` is in-window and non-wrapping; `run = min(page-rem,
-        // range-rem) >= 1` and `cur < end`, so `[cur, cur+run)` is in range and
-        // `dst_off + run <= len` (the `dst` write stays in-bounds). (2)
-        // **Ownership + permission** — the probe pass proved every spanned page
-        // translates to a non-device `USER` leaf; this pass re-checks both
-        // properties before reading the mapped source. (3) **Disjointness**
-        // — `dst` is a kernel buffer; the source is a userspace page; distinct
-        // allocations / address regions, so `core::ptr::copy` (conservative
-        // memmove) moves between non-overlapping memory. (4) **No interleaving**
-        // — single-core cooperative, SVC handler runs with `DAIF` masked, so no
-        // peer mutates the source or the mapping mid-copy. Audit:
-        // UNSAFE-2026-0030 (per-page translation; supersedes the v1 identity map).
-        unsafe {
-            let kptr = phys_frame_kernel_ptr(frame).add(in_page);
-            core::ptr::copy(kptr.cast_const(), dst.as_mut_ptr().add(dst_off), run);
-        }
-        cur = cur.checked_add(run).ok_or(SyscallError::FaultAddress)?;
-    }
-    Ok(())
+    // Pass 2 — copy each page's sub-run. The single-core, interrupts-masked
+    // syscall keeps the mapping stable between probe and revalidation.
+    walk_user_pages(
+        mmu,
+        task_as,
+        user_ptr,
+        len,
+        false,
+        |frame, in_page, dst_off, run| {
+            // SAFETY: copy `run` bytes from the user page into the kernel `dst`.
+            //
+            // **Why `unsafe`.** The source names *userspace* memory by an integer
+            // VA; reconstructing a readable pointer to it cannot be expressed in
+            // safe Rust. `Mmu::translate` resolved `page_base` to the physical
+            // frame backing it; `phys_frame_kernel_ptr` rebases that frame to a
+            // kernel-reachable pointer via the high-half direct map (ADR-0033), and
+            // `.add(in_page)` offsets to the sub-run start.
+            //
+            // **Invariants.** (1) **Range** — `window.validate` proved `[user_ptr,
+            // user_ptr+len)` is in-window and non-wrapping; `run = min(page-rem,
+            // range-rem) >= 1` and `cur < end`, so `[cur, cur+run)` is in range and
+            // `dst_off + run <= len` (the `dst` write stays in-bounds). (2)
+            // **Ownership + permission** — the probe pass proved every spanned page
+            // translates to a non-device `USER` leaf; this pass re-checks both
+            // properties before reading the mapped source. (3) **Disjointness**
+            // — `dst` is a kernel buffer; the source is a userspace page; distinct
+            // allocations / address regions, so `core::ptr::copy` (conservative
+            // memmove) moves between non-overlapping memory. (4) **No interleaving**
+            // — single-core cooperative, SVC handler runs with `DAIF` masked, so no
+            // peer mutates the source or the mapping mid-copy. Audit:
+            // UNSAFE-2026-0030 (per-page translation; supersedes the v1 identity map).
+            unsafe {
+                let kptr = phys_frame_kernel_ptr(frame).add(in_page);
+                core::ptr::copy(kptr.cast_const(), dst.as_mut_ptr().add(dst_off), run);
+            }
+        },
+    )
 }
 
 /// Copy `src.len()` bytes **to** user memory at `user_ptr` from `src`.
@@ -295,40 +316,28 @@ pub fn copy_to_user<M: Mmu>(
     // (all-or-nothing: a partial write to USER memory would be observable).
     probe_user_pages(mmu, task_as, user_ptr, len, /* require_write */ true)?;
 
-    // Pass 2 — write each page's sub-run.
-    let end = user_ptr
-        .checked_add(len)
-        .ok_or(SyscallError::FaultAddress)?;
-    let user_ptr = user_ptr.0;
-    let end = end.0;
-    let mut cur = user_ptr;
-    while cur < end {
-        let page_base = cur & !PAGE_MASK;
-        let in_page = cur.wrapping_sub(page_base);
-        let page_remaining = PAGE_SIZE.wrapping_sub(in_page);
-        let run = core::cmp::min(page_remaining, end.wrapping_sub(cur));
-        let (frame, flags) = mmu
-            .translate(task_as, VirtAddr(page_base))
-            .map_err(|_| SyscallError::FaultAddress)?;
-        if !has_copy_permissions(flags, /* require_write */ true) {
-            return Err(SyscallError::FaultAddress);
-        }
-        let src_off = cur.wrapping_sub(user_ptr);
-        // SAFETY: writes `run` bytes from the kernel `src` to the user page.
-        // The invariants from [`copy_from_user`] hold with the direction
-        // reversed: range validity (`window.validate` + the `run`/`cur`
-        // arithmetic), ownership+permission (the probe proved every page is a
-        // writable, non-device `USER` leaf; re-checked here), disjointness (`src` is a
-        // kernel buffer, the destination a userspace page — distinct regions),
-        // and no single-core interleaving under the `DAIF`-masked SVC handler.
-        // `core::ptr::copy` is the conservative memmove. Audit: UNSAFE-2026-0030.
-        unsafe {
-            let kptr = phys_frame_kernel_ptr(frame).add(in_page);
-            core::ptr::copy(src.as_ptr().add(src_off), kptr, run);
-        }
-        cur = cur.checked_add(run).ok_or(SyscallError::FaultAddress)?;
-    }
-    Ok(())
+    // Pass 2 — write each page's validated sub-run.
+    walk_user_pages(
+        mmu,
+        task_as,
+        user_ptr,
+        len,
+        true,
+        |frame, in_page, src_off, run| {
+            // SAFETY: writes `run` bytes from the kernel `src` to the user page.
+            // The invariants from [`copy_from_user`] hold with the direction
+            // reversed: range validity (`window.validate` + the `run`/`cur`
+            // arithmetic), ownership+permission (the probe proved every page is a
+            // writable, non-device `USER` leaf; re-checked here), disjointness (`src` is a
+            // kernel buffer, the destination a userspace page — distinct regions),
+            // and no single-core interleaving under the `DAIF`-masked SVC handler.
+            // `core::ptr::copy` is the conservative memmove. Audit: UNSAFE-2026-0030.
+            unsafe {
+                let kptr = phys_frame_kernel_ptr(frame).add(in_page);
+                core::ptr::copy(src.as_ptr().add(src_off), kptr, run);
+            }
+        },
+    )
 }
 
 #[cfg(test)]
@@ -341,7 +350,9 @@ pub fn copy_to_user<M: Mmu>(
     reason = "tests may use pragmas forbidden in production kernel code"
 )]
 mod tests {
-    use super::{copy_from_user, copy_to_user, probe_user_pages, UserAccessWindow};
+    use super::{
+        copy_from_user, copy_to_user, probe_user_pages, walk_user_pages, UserAccessWindow,
+    };
     use crate::syscall::error::SyscallError;
     use tyrne_hal::{MappingFlags, Mmu, PhysAddr, PhysFrame, VirtAddr, PAGE_SIZE};
     use tyrne_test_hal::{BlockMappedMmu, FakeUserMem};
@@ -427,6 +438,62 @@ mod tests {
         )
         .expect("cross-page copy");
         assert_eq!(dst.to_vec(), pattern);
+    }
+
+    #[test]
+    fn both_copy_directions_preserve_uneven_page_runs() {
+        let mem = FakeUserMem::new(UVA, 2, MappingFlags::USER | MappingFlags::WRITE);
+        let offset = PAGE_SIZE - 2;
+        let start = VirtAddr(UVA + offset);
+        let window = whole_window(&mem);
+        let payload = [1, 2, 3, 4, 5, 6, 7];
+        let mut output = [0; 7];
+
+        copy_to_user(mem.mmu(), mem.address_space(), &window, start, &payload).unwrap();
+        assert_eq!(mem.read(offset - 1, 9), [0, 1, 2, 3, 4, 5, 6, 7, 0]);
+        copy_from_user(mem.mmu(), mem.address_space(), &window, start, &mut output).unwrap();
+        assert_eq!(output, payload);
+    }
+
+    #[test]
+    fn copy_walk_rechecks_permissions_before_each_run() {
+        let allowed = MappingFlags::USER | MappingFlags::WRITE;
+        for (flags, require_write, accepted) in [
+            (MappingFlags::USER, false, true),
+            (MappingFlags::USER, true, false),
+            (MappingFlags::WRITE, false, false),
+            (MappingFlags::WRITE, true, false),
+            (allowed | MappingFlags::DEVICE, false, false),
+            (allowed | MappingFlags::DEVICE, true, false),
+        ] {
+            let mem = FakeUserMem::with_page_flags(
+                UVA,
+                2,
+                |page| {
+                    if page == 0 {
+                        allowed
+                    } else {
+                        flags
+                    }
+                },
+            );
+            let mut runs = Vec::new();
+            let result = walk_user_pages(
+                mem.mmu(),
+                mem.address_space(),
+                VirtAddr(UVA + PAGE_SIZE - 2),
+                7,
+                require_write,
+                |_, in_page, buffer_offset, run| runs.push((in_page, buffer_offset, run)),
+            );
+            if accepted {
+                assert_eq!(result, Ok(()));
+                assert_eq!(runs, [(PAGE_SIZE - 2, 0, 2), (0, 2, 5)]);
+            } else {
+                assert_eq!(result, Err(SyscallError::FaultAddress));
+                assert_eq!(runs, [(PAGE_SIZE - 2, 0, 2)]);
+            }
+        }
     }
 
     // ── confused-deputy + translate failures ──────────────────────────────────
