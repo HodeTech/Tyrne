@@ -49,9 +49,9 @@ pub enum PmmError {
     /// already enforces alignment for any value reachable through
     /// the trait, but the variant exists for completeness).
     MisalignedAddress,
-    /// `Pmm::new` rejected a reserved range that does not fit inside
-    /// `[extent.start, extent.end)`, or `free_frame` rejected a frame
-    /// whose PA falls outside the managed extent.
+    /// `Pmm::new` rejected an inverted or oversized extent, an inverted
+    /// reservation, or a reservation outside the extent. `free_frame`
+    /// also returns this error for a frame outside the managed extent.
     OutOfRange,
     /// `Pmm::new` rejected a reserved-list whose length exceeds the
     /// per-BSP `R` const-generic capacity of the cached
@@ -157,7 +157,8 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
     /// impossible:
     ///
     /// 1. `extent.start` and `extent.end` are [`PAGE_SIZE`]-aligned —
-    ///    returns [`PmmError::MisalignedAddress`] otherwise.
+    ///    returns [`PmmError::MisalignedAddress`] otherwise. An inverted
+    ///    extent returns [`PmmError::OutOfRange`]. An empty extent is valid.
     /// 2. The bitmap covers the extent (`extent.frame_count() <= N * 8`)
     ///    — returns [`PmmError::OutOfRange`] otherwise (BSP picked too
     ///    small an `N` for its extent).
@@ -173,7 +174,7 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
     ///    arithmetic), so even without the guard an inverted range would
     ///    cover zero frames — but rejecting malformed input outright is
     ///    the more honest fail-fast stance.
-    /// 5. No two reserved ranges overlap (pairwise half-open check) —
+    /// 5. No two non-empty reserved ranges overlap (pairwise half-open check) —
     ///    returns [`PmmError::OverlappingReservedRanges`] otherwise.
     ///    Touching boundaries (`[a, b)` + `[b, c)`) are accepted.
     ///
@@ -200,6 +201,9 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
         // Validation (i): extent page-aligned.
         if !extent.is_aligned() {
             return Err(PmmError::MisalignedAddress);
+        }
+        if extent.end.0 < extent.start.0 {
+            return Err(PmmError::OutOfRange);
         }
 
         let total_frames = extent.frame_count();
@@ -245,8 +249,14 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
         // up inconsistent with the bitmap, and `free_count` can
         // report 0 while `alloc_frame()` still finds free frames).
         for (i, range_a) in reserved.iter().enumerate() {
+            if range_a.frame_count() == 0 {
+                continue;
+            }
             for range_b in reserved.iter().skip(i.saturating_add(1)) {
-                if range_a.start.0 < range_b.end.0 && range_b.start.0 < range_a.end.0 {
+                if range_b.frame_count() != 0
+                    && range_a.start.0 < range_b.end.0
+                    && range_b.start.0 < range_a.end.0
+                {
                     return Err(PmmError::OverlappingReservedRanges);
                 }
             }
@@ -487,7 +497,8 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
 
     /// Free a previously-allocated frame.
     ///
-    /// Validates (in order) that the frame's PA falls within the
+    /// Validates (in order) that the frame's PA is page-aligned
+    /// (returns [`PmmError::MisalignedAddress`] otherwise), falls within the
     /// managed `extent` (returns [`PmmError::OutOfRange`] if not),
     /// is *not* in any cached reserved range (returns
     /// [`PmmError::DoubleFree`] — defensive scan over the populated
@@ -503,6 +514,9 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
     /// state and counters byte-stable.
     pub fn free_frame(&mut self, frame: PhysFrame) -> Result<(), PmmError> {
         let pa = frame.addr();
+        if !pa.0.is_multiple_of(PAGE_SIZE) {
+            return Err(PmmError::MisalignedAddress);
+        }
 
         // Extent-bounds fail-fast (precedes index arithmetic).
         if !self.extent.contains(pa) {
@@ -841,6 +855,39 @@ mod tests {
 
         let result: Result<Pmm<2, 4>, _> = Pmm::new(extent, &reserved);
         assert_eq!(result.err(), Some(PmmError::TooManyReservedRanges));
+
+        let pmm = Pmm::<2, 4>::new(extent, &reserved[..4]).expect("exact capacity fits");
+        assert_eq!(pmm.stats().reserved_frames, 4);
+        assert_eq!(pmm.stats().free_frames, 12);
+    }
+
+    #[test]
+    fn new_ignores_an_empty_reservation_inside_a_reserved_range() {
+        let extent = PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4000_4000));
+        let full = PhysFrameRange::new(PhysAddr(0x4000_1000), PhysAddr(0x4000_3000));
+        let empty = PhysFrameRange::new(PhysAddr(0x4000_2000), PhysAddr(0x4000_2000));
+
+        let reference = Pmm::<1, 2>::new(extent, &[full]).expect("non-empty range fits");
+        for reserved in [[full, empty], [empty, full]] {
+            let pmm = Pmm::<1, 2>::new(extent, &reserved).expect("empty reservation fits");
+            assert_eq!(pmm.stats(), reference.stats());
+            assert_eq!(pmm.bitmap, reference.bitmap);
+        }
+    }
+
+    #[test]
+    fn new_rejects_inverted_extent_but_accepts_empty_extent() {
+        let start = PhysAddr(0x4000_1000);
+        let inverted = PhysFrameRange::new(start, PhysAddr(0x4000_0000));
+        assert_eq!(
+            Pmm::<1, 0>::new(inverted, &[]).err(),
+            Some(PmmError::OutOfRange)
+        );
+
+        let empty = PhysFrameRange::new(start, start);
+        let pmm = Pmm::<1, 0>::new(empty, &[]).expect("empty extent is valid");
+        assert_eq!(pmm.stats().total_frames, 0);
+        assert_eq!(pmm.stats().free_frames, 0);
     }
 
     #[test]
