@@ -161,3 +161,11 @@ Steps 1–6 are grounded in ADR-0030 + T-021, opened in the same commit set as t
 - [ADR-0014 — Capability representation](0014-capability-representation.md) — the `CapHandle` the null-sentinel reserves against.
 - [`docs/architecture/ipc.md`](../architecture/ipc.md) — the IPC operations `send`/`recv` wrap.
 - [seL4 manual §"System Calls"](https://sel4.systems/Info/Docs/seL4-manual-latest.pdf) — minimal syscall-set prior art for a capability kernel.
+
+## Revision notes
+
+### 2026-12-12 — Debug-console request bound
+
+For enabled syscall 5, [T-039](../analysis/tasks/phase-b2/T-039-console-write-bounded-spin-and-length-cap.md) keeps capability validation first, then rejects lengths over 4,096 bytes with the existing `BadArgument` status before range validation, translation, reads or output. An unauthorized oversized request still receives the capability error. An authorized zero-length request succeeds without a lookup or output and returns zero bytes. Nonempty valid requests retain the full-range validation before the first output attempt.
+
+Successful requests return the number of bytes accepted for best-effort submission. [ADR-0007](0007-console-trait.md#2026-12-12--bounded-diagnostic-submission) allows an unavailable transport to discard the unwritten suffix of a slice. The dispatcher still attempts subsequent validated slices, so a saturated device may omit bytes from an otherwise accepted request. The cap, overload behavior and error order are covered by the task's host checks. Neither the syscall number nor the existing authority gate changes.

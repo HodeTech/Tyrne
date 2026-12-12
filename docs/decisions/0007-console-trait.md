@@ -113,3 +113,11 @@ The primitive is **infallible** — no `Result` return. A UART that has physical
 - [`docs/standards/unsafe-policy.md`](../standards/unsafe-policy.md) — the discipline the MMIO inside any BSP `Console` impl lives under.
 - `core::fmt::Write`: https://doc.rust-lang.org/core/fmt/trait.Write.html
 - Hubris `ringbuf` prior art (for how embedded kernels handle early-diagnostic output): https://hubris.oxide.computer/
+
+## Revision notes
+
+### 2026-12-12 — Bounded diagnostic submission
+
+[T-039](../analysis/tasks/phase-b2/T-039-console-write-bounded-spin-and-length-cap.md) applies the finite-wait requirement to the existing synchronous, infallible `write_bytes` contract. Each BSP must finish in finite time, including in early boot or while interrupts are masked. If the sink cannot accept the slice within its budget, it can drop the unwritten suffix. No timer, heap allocation, interrupt delivery or logging callback is required for this path.
+
+For QEMU `virt` PL011, use at most 1,024 full observations of `UARTFR.TXFF` per submitted slice, shared by its bytes. A ready observation queues the byte. A final full observation ends the slice with no data-register write for that byte. The limit bounds software polling iterations, not hardware MMIO bus latency. See the [PL011 flag register description](https://support.arm.com/documentation/ddi0183/f/programmer-s-model/register-descriptions/flag-register--uartfr). An isolated host fixture verifies exhaustion and byte ordering. Normal QEMU smoke verifies guest integration. Phase D must enforce the same finite-wait contract with a board-appropriate budget.
