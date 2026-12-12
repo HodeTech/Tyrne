@@ -26,7 +26,7 @@ Start with a finite scripted request and an observable reply. By E3, provide a r
 
 Exercise empty, invalid, long and repeated requests. Bound parsing, response length and wait time. Document how to exit or reconnect. Input requires separate authority and a transport decision. The output-only [Console](../../../hal/src/console.rs) cannot receive commands. A host-driven guest channel can precede UART input.
 
-**Board replay.** The E2 and E3 decisions must also identify a feasible Pi test channel, its owner, approval and required grants before E3 can close on QEMU. The E integration task must implement and verify it after D8. It must work without E4–E6. One option to evaluate is replaying a fixed local request set and observing the responses through a bounded diagnostic sink. That proves the scripted scenario only. A claim of interactive operation requires actual input and reconnection tests. Compare the actual results with the fixture and keep privileged diagnostics out of production defaults.
+**Board replay.** The E2 and E3 decisions must also identify a feasible Pi test channel, its owner, approval and required grants before E3 can close on QEMU. Implement and verify the channel at the E integration checkpoint after D8. It must work without E4–E6. One option to evaluate is replaying a fixed local request set and observing the responses through a bounded diagnostic sink. That proves the scripted scenario only. A claim of interactive operation requires actual input and reconnection tests. Compare the actual results with the fixture and keep privileged diagnostics out of production defaults.
 
 ## Milestone E1 — Userspace driver template
 

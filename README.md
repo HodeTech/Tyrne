@@ -9,7 +9,7 @@
 [Run the demo](#quick-start) · [Architecture](#architecture-at-a-glance) · [Roadmap](docs/roadmap/phases/README.md) · [Current work](docs/roadmap/current.md) · [Decisions](docs/decisions/README.md)
 
 Tyrne is an experiment in building a small operating system around **explicit authority**.
-The first deployment goal is a device that can report a sensor reading to a local home hub, recover a failed service and survive an interrupted update.
+The first deployment goal is a device for a local home hub. A sensor that reports a reading, recovers a failed service and survives an interrupted update is one candidate.
 
 Today you can boot the kernel on QEMU, watch two kernel tasks exchange a message and run a separately built userspace program.
 The next hardware experiment is a serial cold boot on Raspberry Pi 4.
@@ -101,7 +101,7 @@ flowchart TB
 
 ## Roadmap
 
-[Kernel and userspace](docs/roadmap/phases/phase-b.md), [consolidation](docs/roadmap/phases/phase-b2.md) and [multicore qualification](docs/roadmap/phases/phase-c.md) are complete on QEMU.
+[Kernel](docs/roadmap/phases/phase-a.md), [userspace](docs/roadmap/phases/phase-b.md), [consolidation](docs/roadmap/phases/phase-b2.md) and [multicore qualification](docs/roadmap/phases/phase-c.md) are complete on QEMU.
 
 | Next question | How we plan to answer it |
 |---|---|

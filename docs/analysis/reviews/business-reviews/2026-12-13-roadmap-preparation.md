@@ -58,14 +58,33 @@ The [Microkit manual](https://docs.sel4.systems/projects/microkit/manual/latest/
 
 ## Adjustments
 
-- [ ] Before changing the order, record the overlap, joins and stop conditions in a planning ADR. Keep existing phase and milestone identifiers.
-- [ ] Before D1 implementation, refine the two D1 drafts, prepare the serial and first-boot tasks and give fixed services a separate entry decision.
-- [ ] At the roadmap revision, publish explicit handoffs, historical finding owners, rehearsal criteria and a route through unavailable hardware. Align live navigation and the first-run guide.
+- [x] Before changing the order, record the overlap, joins and stop conditions in a planning ADR. Keep existing phase and milestone identifiers.
+- [x] Before D1 implementation, refine the two D1 drafts, prepare the serial and first-boot tasks and give fixed services a separate entry decision.
+- [x] At the roadmap revision, publish explicit handoffs, historical finding owners, rehearsal criteria and a route through unavailable hardware. Align live navigation and the first-run guide.
 - [ ] At the first physical attempt, require build-matched evidence and document the last observed stage even on failure. Recheck each enabled service on the destination board.
+
+### Follow-through after the review — 2026-12-13
+
+The first three adjustments are complete. The physical observation belongs to [T-089](../../tasks/phase-d/T-089-verify-pi4-cold-boot.md) and the [service replay](../../../roadmap/phases/phase-e.md#integration-on-pi-4). Neither has run. The [current selection](../../../roadmap/current.md) remains D1.
+
+| Independent pass | Reviewed source | Checked outcome |
+|---|---|---|
+| Sequencing 1 | `9d634e8` | `6de8fef` and `e7a777e` identify changed clauses, separate the lab rehearsal from installation and remove the firmware bundling assumption. |
+| Sequencing 2 | `e7a777e` | `52a0bd6` assigns physical connectivity to E6 and defines the D1 compliance stop. After a complete reread, `99a5ae2` records [ADR-0058](../../../decisions/0058-hardware-and-service-milestones.md) as Accepted for planning. |
+| Roadmap and README 1 | `18d173c` through `f0d0979` | `e8a0eaf` maps the BSP procedure and first interrupt checks to the right stage. Restores specific F, G and J acceptance conditions and separates field evidence from phase closure. |
+| Roadmap and README 2 | Cumulative through `e8a0eaf` | `1063600` assigns the Pi diagnostic channel, separates approval evidence from milestone closure, preserves the G1 measurement scope and keeps H3 dependent on architecture-specific checks. |
+
+Fresh readers covered each pass. These are documentation reviews. Implementation, platform and release approvals remain separate.
+
+**Preservation checks.** Relative to `d464072` all 62 original milestones and tracks, 32 purpose anchors and five full July review inventories remain. E0 adds one milestone and one purpose. No existing task changed status. Four new drafts bring the total to 90 records, 84 Done and six Draft. [B0](../../../roadmap/phases/phase-b.md) explains the unused optional T-010 split.
+
+**Decision index.** Regenerating rows from all 57 headers matched the [index](../../../decisions/README.md) exactly after adding 0058. Preserve 0034 as reserved and 0023 as Deferred with its original extended date. The 0041 → 0042 change is complete supersession. The limited scopes of 0010, 0011, 0022, 0028, 0030, 0037, 0050 and 0051 remain explicit. In particular 0022 retains the typed error and 0051 still governs ordinary pinned state despite its own two amendments. The following historical file slugs differ from literal normalized titles and remain unchanged for link stability. They cover 0001–0013, 0015, 0018, 0020–0022, 0024–0028, 0030–0032, 0035–0046 and 0048–0057.
+
+**Reader checks.** In a clean export of `d464072` on macOS arm64, the debug console smoke, four-CPU ordinary smoke, release smoke without the greeting and interactive build and exit passed with QEMU 11.1.1. The seven README lines appeared in order after separating exception diagnostics. Host tests reported 461 passed and two ignored. Both documented Clippy aliases and formatting passed. All revisions in this review change Markdown only. These checks cover the published entry points. The earlier [Phase C evidence](../../reports/2026-12-12-pr51-merged-source.md) remains the source for multicore qualification.
 
 ## Next
 
 - **Phase** — [D](../../../roadmap/phases/phase-d.md), planning.
 - **Milestone** — D1.
 - **First candidate** — T-086, Draft. No implementation is active.
-- **Next review** — sequencing decision before adoption, then boot decision before scaffold and a D1 review at milestone completion.
+- **Next review** — the sequencing review is complete. Review the boot decision before the scaffold and hold a D1 review at milestone completion.
