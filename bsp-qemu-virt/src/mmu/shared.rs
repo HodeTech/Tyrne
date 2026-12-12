@@ -141,7 +141,11 @@ impl Permit {
             && GENERATION.load(Acquire) == self.generation
             && SEALED.load(Acquire)
             && GATE.closed(self.epoch, members())
-            && TYRNE_HANDOFF.load(Acquire) == 0
+            && match TYRNE_HANDOFF.load(Acquire) {
+                0 => true,
+                ABORTED => memory_stop(),
+                _ => false,
+            }
     }
 
     pub(super) fn edit(

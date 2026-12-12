@@ -244,29 +244,31 @@ mod tests {
             let mut offer = |domain: &mut PinnedIpc| {
                 domain.send(send, &mut tx, Message::default(), Some(token))
             };
+            // Only setup and successful acquisitions tolerate exhausted
+            // reservations. A peer under the held lock gets one attempt.
             if send_first {
                 shared
-                    .try_with(&primary, |d| {
+                    .test_transaction(&primary, |d| {
                         assert_eq!(shared.try_with(&peer, |p| p.retire(who)), Err(Busy));
                         assert_eq!(offer(d), Ok((SendOutcome::Delivered, who)));
                     })
                     .unwrap();
-                shared.try_with(&peer, |p| p.retire(who)).unwrap();
+                shared.test_transaction(&peer, |p| p.retire(who)).unwrap();
             } else {
                 shared
-                    .try_with(&peer, |p| {
+                    .test_transaction(&peer, |p| {
                         assert_eq!(shared.try_with(&primary, &mut offer), Err(Busy));
                         p.retire(who);
                     })
                     .unwrap();
                 assert_eq!(
-                    shared.try_with(&primary, offer),
+                    shared.test_transaction(&primary, offer),
                     Ok(Err(IpcError::StaleHandle))
                 );
             }
             assert_eq!(tx.lookup(token).is_err(), send_first);
             shared
-                .try_with(&peer, |d| {
+                .test_transaction(&peer, |d| {
                     assert_eq!(d.recv(who, recv, &mut rx), Err(IpcError::StaleHandle));
                     assert_eq!(
                         matches!(

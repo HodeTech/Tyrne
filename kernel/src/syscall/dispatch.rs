@@ -890,7 +890,7 @@ mod tests {
         let preflight = |num, cap, transfer| {
             super::preflight_pinned(&caller, call(num, [cap, 0, 0, 0, 0, transfer]))
         };
-        lock.try_with(&FakeCpu::new(), |_| {
+        lock.test_transaction(&FakeCpu::new(), |_| {
             for (number, handle, error) in [
                 (SyscallNumber::Send, NULL_CAP_HANDLE, IpcError::StaleHandle),
                 (

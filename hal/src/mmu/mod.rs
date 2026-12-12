@@ -404,7 +404,7 @@ pub unsafe trait FrameProvider {
 /// Pending TLB invalidation with at least local scope returned by [`Mmu::map`] and [`Mmu::unmap`].
 ///
 /// The token carries the changed VA and the root frame of the live target
-/// address space, or requires full local invalidation. Use [`Self::flush`]
+/// address space, or requires full invalidation by the issuing driver. Use [`Self::flush`]
 /// with the minting MMU and that target before releasing or reusing its
 /// root. Root equality identifies a live
 /// translation context within one MMU instance. The check relies on the caller
@@ -441,7 +441,7 @@ impl MapperFlush {
         }
     }
 
-    /// Mint a token that must be discharged by a full local invalidation.
+    /// Mint a token that must be discharged by a full invalidation with the minting driver.
     pub const fn requiring_full_invalidation(va: VirtAddr) -> Self {
         Self {
             va,
@@ -455,7 +455,7 @@ impl MapperFlush {
         self.va
     }
 
-    /// Invalidate the recorded VA on the current core if the target matches.
+    /// Invalidate the recorded VA in the issuing driver’s scope if the target matches.
     ///
     /// # Errors
     ///
@@ -510,7 +510,7 @@ impl MapperFlush {
 /// and a failed map leaves the old leaf and caller's ownership intact.
 /// Unmap success removes the matching leaf and returns its actual frame.
 /// Each returned token identifies the changed VA and the live target root,
-/// or requires a full local invalidation. Invalidation must complete for the
+/// or requires a full invalidation. Invalidation must complete for the
 /// documented scope before return. A domain which permits shared
 /// live edits must additionally exclude conflicting software accesses
 /// through the last dereference, drain translations on all participants
@@ -700,10 +700,10 @@ pub unsafe trait Mmu: Send + Sync {
         va: VirtAddr,
     ) -> Result<(PhysFrame, MappingFlags), MmuError>;
 
-    /// Invalidate any TLB entry covering `va` on the current core.
+    /// Invalidate any TLB entry covering `va` on at least the current core.
     fn invalidate_tlb_address(&self, va: VirtAddr);
 
-    /// Invalidate every TLB entry on the current core.
+    /// Invalidate every TLB entry in scope, including the current core.
     fn invalidate_tlb_all(&self);
 }
 

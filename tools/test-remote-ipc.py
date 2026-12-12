@@ -300,7 +300,7 @@ def exercise(elf, n, console, case):
     return args.busy
 
 
-def matrix(description, feature, cases_all, marker, inject, trial, check_image, members):
+def matrix(description, feature, cases_all, marker, inject, trial, check_image, members, check_private=None):
     """Build clean guests and single-byte-selected controls in separate exports."""
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--artifacts", type=Path, required=True)
@@ -334,6 +334,11 @@ def matrix(description, feature, cases_all, marker, inject, trial, check_image, 
                                        cwd=tree, env=env, check=True)
                     subprocess.run(["cargo", "kernel-build", *flags, *features], cwd=tree, env=env, check=True)
                     built = target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt"
+                    if controls and check_private:
+                        # One linked image per profile. Only a read-only selector
+                        # byte changes between private runs.
+                        check_private(subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn",
+                                                               "--print-imm-hex", built], text=True))
                     for case in cases:
                         if args.case and args.case != case:
                             continue

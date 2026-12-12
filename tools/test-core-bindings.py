@@ -30,7 +30,7 @@ def replace(path, old, new):
 def control(tree, case):
     main = tree / BSP / "main.rs"
     svc = tree / BSP / "syscall.rs"
-    if case == "partial-load":
+    if case in ("partial-load", "quarantine"):
         # Fail stack mapping only after the image leaf was actually installed.
         anchor = "        // Walk L0 → L1 → L2, allocating intermediate tables when needed,"
         replace(tree / BSP / "mmu.rs", anchor, """        if va.0 == 0x801000 {
@@ -75,6 +75,25 @@ pub static ROLLBACK_VERIFIED: core::sync::atomic::AtomicBool =
             assert_eq!(free + 4, pmm_stats.free_frames);
             console.write_bytes(b"tyrne: rollback verified, four table frames retained\n");
             attempted""")
+        if case == "quarantine":
+            # Reject removal of the committed image before touching
+            # the descriptor. The actual loader must strand its frame.
+            anchor = "        if !self.editable(*as_, va, None) {"
+            replace(tree / BSP / "mmu.rs", anchor, """        if va.0 == 0x800000 {
+            return Err(MmuError::ProtectedTable);
+        }
+""" + anchor)
+            replace(loader, "    assert!(mmu.translate(space.inner(), image_base_va).is_ok());",
+                    "    let live_leaf = mmu.translate(space.inner(), image_base_va).unwrap();")
+            replace(loader, """    for va in [image_base_va, stack_base_va] {
+        assert_eq!(mmu.translate(retained.inner(), va), Err(tyrne_hal::MmuError::NotMapped));
+    }
+    assert_eq!(pmm.stats().free_frames, before_rollback + 1);""", """
+    assert_eq!(mmu.translate(retained.inner(), image_base_va), Ok(live_leaf));
+    assert_eq!(mmu.translate(retained.inner(), stack_base_va), Err(tyrne_hal::MmuError::NotMapped));
+    assert_eq!(pmm.stats().free_frames, before_rollback);""")
+            replace(main, "free + 4, pmm_stats", "free + 5, pmm_stats")
+            replace(main, "four table frames retained", "four table frames and live leaf retained")
     elif case == "table-conflict":
         # Any early mutable IPC borrow would now panic. Signal the
         # precise failure arm, using the same named masked rejection park.
@@ -128,7 +147,8 @@ def verify(log, trace, count, console, symbols, cpus, case):
                 and guest.SVC + "\n...from EL0 to EL1" in trace
                 and "Exception return" not in trace.split(guest.SVC)[-1], "mismatched SVC returned")
     else:
-        require(log.count("tyrne: rollback verified, four table frames retained") == 1
+        retained = "four table frames" + (" and live leaf" if case == "quarantine" else "")
+        require(log.count(f"tyrne: rollback verified, {retained} retained") == 1
                 and log.index("rollback verified") < log.index("!! tyrne panic !!")
                 and not events and guest.DISPATCH not in log and "tyrne: core " not in log
                 and log.count("!! tyrne panic !!") == 1 and "load_image failed" in log
@@ -146,7 +166,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="tyrne-binding-") as tmp:
         archive = Path(tmp) / "source.tar"
         subprocess.run(["git", "archive", "-o", archive, source], cwd=ROOT, check=True)
-        for case in ("yield", "wrong-root", "table-conflict", "partial-load"):
+        for case in ("yield", "wrong-root", "table-conflict", "partial-load", "quarantine"):
             tree = Path(tmp) / case
             tree.mkdir()
             subprocess.run(["tar", "-xf", archive, "-C", tree], check=True)

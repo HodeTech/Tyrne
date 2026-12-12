@@ -11,7 +11,7 @@ import time
 remote = runpy.run_path(str(Path(__file__).with_name("test-remote-ipc.py")))
 irq, guest, replace, require, words = (remote[k] for k in ("irq", "guest", "replace", "require", "words"))
 CASES = ("normal", "cached", "break", "permission", "data", "rights", "delay", "missing", "before", "after",
-         "stale", "races", "backing", "mismatch")
+         "stale", "races", "backing", "mismatch", "writer")
 MARKER = b"TYRNE_MEM_PROOF\0"
 
 
@@ -76,6 +76,10 @@ pub static WRONG_TARGET: core::sync::atomic::AtomicUsize =
         if let Some(permit) = self.permit {
             permit.complete();"""
     replace(directory / "mmu.rs", anchor, anchor + "\n            shared::recovery();")
+    anchor = "    fn writer(self) -> bool {"
+    replace(shared, anchor, anchor + "\n        await_abort(self);")
+    anchor = "    require(GATE.report(id, epoch));"
+    replace(shared, anchor, anchor + "\n    abort_writer(here, epoch);")
     stop = "if TYRNE_FAILED.load(Acquire) != 0 || TYRNE_STOP.load(Acquire) != 0 {"
     replace(directory / "preempt.rs", stop, stop +
             "\n        if TYRNE_STOP.load(Acquire) != 0 { crate::mmu::shared::after_release(); }")
@@ -176,11 +180,11 @@ def paused(state, epoch):
             "missing hold or premature report during close")
 
 
-def held(state, controller, broadcasts):
+def held(state, controller, broadcasts, peer=None):
     # Last publication at the terminal snapshot or while paused. No
     # participant can reach a later operation or return any allocation.
     row = state["MEMORY"]
-    require(row[0] == controller and row[16] == controller - 1 and row[10:16] == [0, broadcasts, 0, 0, 0, 0]
+    require(row[0] == controller and row[16] == (peer or controller - 1) and row[10:16] == [0, broadcasts, 0, 0, 0, 0]
             and row[17:24] == [2, row[18], 1, 1, 1, 1, 1] and row[18] == 1 + int(controller == 18)
             and not any(state["COST"][:2]), "wrong edit or premature reuse")
 
@@ -208,6 +212,8 @@ def verify(log, trace, n, console, symbols, cpus, case):
         held(pending, 12, 5)
     if case == "races":
         require(symbols["races"] == [6, 7, 8, 11] and state["PROOF"] == [11, 11, 11], "missing access samples")
+    elif case == "writer":
+        require(state["PROOF"] == [14, 1, 1], "no abort at the permit load")
     elif case == "mismatch":
         require(state["PROOF"] == [13, 2, 13], "missing committed mismatch recovery")
     elif case != "normal":
@@ -239,11 +245,13 @@ def verify(log, trace, n, console, symbols, cpus, case):
             "wrong abort or application entry")
     if case == "before":
         successful(state, n)
+    elif case == "writer":
+        held(state, 11, 4, peer=11)
     elif case == "stale":
         require(state["MEMORY"] == [22, 3, 6, 0, 0, 0, 0, 1, 1, 2, 12, 0, 1, 1, 0, 0] + [0] * 48,
                 "wrong point of stale generic activation")
     else:
-        held(state, *{"cached": (12, 4), "break": (13, 5), "permission": (14, 6),
+        held(state, *{"cached": (13, 4), "break": (13, 5), "permission": (14, 6),
                       "backing": (18, 8), "data": (18, 8), "rights": (14, 6), "missing": (12, 5)}[case])
     records = [line for line in log.splitlines() if line.startswith("tyrne: core ")]
     require(len(records) == n and all(word not in log for word in
@@ -267,6 +275,29 @@ def verify(log, trace, n, console, symbols, cpus, case):
 
 
 def maintenance(dis):
+    # Reject even one unrelated local invalidation in peer code. The
+    # controller-only boot, mapping and retirement helpers may inline the
+    # generic HAL fallbacks. The live switch has a separate operand check.
+    owner = ""
+    for line in dis.splitlines():
+        if line.endswith(">:"):
+            owner = line.partition("<")[2][:-2]
+        match = re.search(r"\btlbi\s+(\w+)", line, re.I)
+        if not match:
+            continue
+        opcode = match[1].lower()
+        if owner in ("tyrne_secondary", "tyrne_secondary_high", "kernel_main_high") or any(
+                tag in owner for tag in ("13mmu_bootstrap13mmu_bootstrap", "3mmu10switch_low",
+                                         "10unmap_pair", "4Tree6retire")):
+            allowed = ("vmalle1",)
+        elif "6Permit8complete" in owner:
+            allowed = ("vmalle1", "vmalle1is")
+        elif any(tag in owner for tag in ("13address_space7cap_map", "13address_space9cap_unmap",
+                                          "13address_space20flush_after_mutation")):
+            allowed = ("vmalle1", "vae1")
+        else:
+            allowed = ()
+        require(opcode in allowed, f"unexpected {opcode} in {owner}")
     ops = [" ".join(line.split(":", 1)[1].lower().split()) for line in dis.splitlines()
            if re.match(r"^[0-9a-f]+:\s+", line)]
     for line in ("tlbi vmalle1is", "tlbi vmalle1"):
@@ -294,6 +325,7 @@ def check_image(dis, elf, console):
     irq.check_frame(dis, preempt=True)
     maintenance(dis)
     irq.reject(maintenance, dis.replace("vmalle1is", "vmalle1"))
+    irq.reject(maintenance, dis + "\n1234 <peer>:\n1234: tlbi vae1, x1")
     for count in (1, 2, 4):
         busy = sum(exercise(elf, count, console, "normal") for _ in range(1 if count == 1 else 3))
         require(count == 1 or busy > 0, "no work SGI during EL0 execution")
@@ -301,4 +333,4 @@ def check_image(dis, elf, console):
 
 if __name__ == "__main__":
     remote["matrix"](__doc__, "memory-check", CASES, MARKER, private, exercise, check_image,
-                     lambda case: {"delay": 4, "races": 4, "stale": 1}.get(case, 2))
+                     lambda case: {"delay": 4, "races": 4, "stale": 1}.get(case, 2), maintenance)

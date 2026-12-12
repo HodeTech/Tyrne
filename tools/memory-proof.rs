@@ -78,10 +78,14 @@ fn pending(here: &Local, permit: Permit, completed: bool) {
         && WRITABLE.load(Acquire) == 1
         && matches!((case(), completed), (1, false) | (2, true))
     {
-        // SAFETY: The same initial invalidating store in both images.
-        // Publish to the primed peer before observing. A Rust atomic
-        // does not order hardware table walks. Audit: UNSAFE-2026-0047.
-        unsafe { asm!("dsb ish", options(nostack)) }
+        if !completed {
+            // SAFETY: Run identical barrier and remote SYNC steps on the
+            // primed scratch pages, withholding only the writer's TLBI.
+            // The observation must terminate. No make or reuse follows.
+            // A Rust fence cannot order walks. Audit: UNSAFE-2026-0047.
+            unsafe { asm!("dsb ish", "nop", "dsb ish", "isb", options(nostack)) }
+            round(here, SYNC);
+        }
         round(here, PROBE);
         fail();
     }
@@ -207,5 +211,26 @@ pub(super) fn recovery() {
         let count = TYRNE_PROOF[1].load(Relaxed);
         witness(1, count + 1);
         witness(2, GATE.epoch());
+    }
+}
+
+fn await_abort(permit: Permit) {
+    if case() == 14 && permit.epoch == 11 && permit.role == Role::Unmap {
+        // Force a peer abort between the controller's prior stop check
+        // and the real authorization load. Only CPU 1 may claim cause.
+        witness(0, 14);
+        let mut within = budget(CPU.get(&require_primary()).frequency_hz());
+        while TYRNE_HANDOFF.load(Acquire) == 0 {
+            require(within());
+        }
+        witness(1, 1);
+    }
+}
+
+fn abort_writer(here: &Local, epoch: u32) {
+    if case() == 14 && here.id() == 1 && epoch == 11 {
+        wait(here, || TYRNE_PROOF[0].load(Acquire) == 14);
+        witness(2, 1);
+        fail()
     }
 }

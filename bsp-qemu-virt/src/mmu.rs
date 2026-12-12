@@ -420,8 +420,9 @@ unsafe impl Mmu for QemuVirtMmu {
         // tuple.
         // SAFETY: page-table-walk + descriptor write through the
         // address-space root. The root is a valid VMSAv8 root frame
-        // by `Mmu::create_address_space`'s safety contract; `frames`
-        // supplies fresh page-aligned, exclusively-owned frames per
+        // by the ordinary constructor contract or the isolated Tree's
+        // zeroed PMM allocation under UNSAFE-2026-0049. The inventory
+        // retains its backing until verified detach. `frames` supplies fresh page-aligned, exclusively-owned frames per
         // the `FrameProvider` contract; `pa` is page-aligned by the
         // `PhysFrame` invariant. Writes are scoped to descriptor
         // slots indexed by the VA's L0/L1/L2/L3 bits — the index
@@ -504,8 +505,10 @@ unsafe impl Mmu for QemuVirtMmu {
         // touches its `FrameProvider` (hence `NullFrameProvider`). `translate`
         // neither maps nor unmaps — it reuses the audited walker purely to
         // read, writing no descriptor.
-        // SAFETY: `as_.root` is a valid VMSAv8 root per
-        // `create_address_space`'s contract; each returned frame is a valid
+        // SAFETY: Root validity follows from the ordinary or bootstrap
+        // constructor, or the fresh zeroed isolated Tree inventory
+        // retained through the entire lease (UNSAFE-2026-0049).
+        // Each returned frame is a valid
         // table frame discovered at the prior level; every index is
         // `(va >> shift) & 0x1FF < ENTRIES_PER_TABLE`; all accesses are reads
         // through the high-half direct map and no descriptor is written.
