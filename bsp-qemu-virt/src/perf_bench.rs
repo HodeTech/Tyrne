@@ -283,7 +283,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
     // `init_user_context` / `init_context`; each stack top is 16-byte aligned
     // (TaskStack repr) and outlives the run; kernel entries are `fn() -> !`; the
     // EL0 task's `user_sp` (loader page-aligned) + `kernel_stack_top` are
-    // 16-byte-aligned + non-null (debug-asserted by `add_user_task`). No `&mut
+    // 16-byte-aligned + non-null (checked by `add_user_task`). No `&mut
     // Scheduler` crosses a switch ([ADR-0021]). Audit: UNSAFE-2026-0009 +
     // UNSAFE-2026-0011 (`top()`) + UNSAFE-2026-0014 + UNSAFE-2026-0032 (`enter_el0`).
     unsafe {

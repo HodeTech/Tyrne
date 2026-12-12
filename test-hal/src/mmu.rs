@@ -95,7 +95,7 @@ impl FakeAddressSpace {
     /// The fake never dereferences this root. Tests may use an opaque frame
     /// number with no physical backing.
     #[must_use]
-    pub fn new(root: PhysFrame) -> Self {
+    fn new(root: PhysFrame) -> Self {
         Self {
             root,
             mappings: HashMap::new(),
@@ -435,22 +435,15 @@ unsafe impl Mmu for OutOfFramesMmu {
         flags: MappingFlags,
         frames: &mut dyn FrameProvider,
     ) -> Result<MapperFlush, MmuError> {
-        // Validate + insert via the inner FakeMmu FIRST (it runs the
-        // alignment / flag / double-map checks and ignores its own `frames`
-        // argument). A non-OutOfFrames rejection therefore returns WITHOUT
-        // consuming a provider frame — matching the real walker, which
-        // validates before allocating any intermediate table.
-        let flush = self.inner.map(as_, va, pa, flags, frames)?;
-        // Then model one intermediate-table allocation. If the provider is
-        // empty, roll the just-inserted mapping back and report OutOfFrames,
-        // so the only path that returns OutOfFrames leaves no mapping and the
-        // only path that consumes a provider frame is a fully successful map.
-        if frames.alloc_frame().is_none() {
-            // Undo the insert; unmap cannot fail for a VA mapped one line above.
-            let _ = self.inner.unmap(as_, va);
-            return Err(MmuError::OutOfFrames);
+        validate_map_input(va, flags)?;
+        if as_.mappings.contains_key(&va) {
+            return Err(MmuError::AlreadyMapped);
         }
-        Ok(flush)
+
+        // Model the intermediate allocation before committing the leaf, so
+        // exhaustion or a provider unwind leaves the mapping unchanged.
+        frames.alloc_frame().ok_or(MmuError::OutOfFrames)?;
+        self.inner.map(as_, va, pa, flags, frames)
     }
 
     fn unmap(
@@ -528,21 +521,19 @@ impl BlockMappedMmu {
         }
     }
 
-    /// Construct a `BlockMappedMmu` pre-loaded with the given blocked
-    /// virtual addresses.
+    /// Construct a simulator with a blocked page for each supplied address.
     #[must_use]
     pub fn with_blocked(addrs: impl IntoIterator<Item = VirtAddr>) -> Self {
-        Self {
-            inner: FakeMmu::new(),
-            blocked: addrs.into_iter().collect(),
+        let mut mmu = Self::new();
+        for va in addrs {
+            mmu.block(va);
         }
+        mmu
     }
 
-    /// Register `va` so that a validated `map` request returns
-    /// [`MmuError::AlreadyMapped`], while `unmap` and `translate` return
-    /// [`MmuError::BlockMapped`].
+    /// Register the page containing `va` as occupied by a block.
     pub fn block(&mut self, va: VirtAddr) {
-        self.blocked.insert(va);
+        self.blocked.insert(VirtAddr(va.0 & !(PAGE_SIZE - 1)));
     }
 
     /// Borrow the inner [`FakeMmu`] for activation / TLB introspection.
@@ -610,6 +601,9 @@ unsafe impl Mmu for BlockMappedMmu {
         as_: &mut FakeAddressSpace,
         va: VirtAddr,
     ) -> Result<(MapperFlush, PhysFrame), MmuError> {
+        if !va.0.is_multiple_of(PAGE_SIZE) {
+            return Err(MmuError::MisalignedAddress);
+        }
         if self.is_blocked(va) {
             return Err(MmuError::BlockMapped);
         }
@@ -743,7 +737,8 @@ impl FakeUserMem {
     /// Panics if `off + bytes.len()` exceeds the region.
     pub fn write(&self, off: usize, bytes: &[u8]) {
         assert!(
-            off + bytes.len() <= self.region_len(),
+            off.checked_add(bytes.len())
+                .is_some_and(|end| end <= self.region_len()),
             "write out of region"
         );
         // SAFETY: range checked; `ptr` owns `npages * PAGE_SIZE` bytes.
@@ -759,7 +754,11 @@ impl FakeUserMem {
     /// Panics if `off + len` exceeds the region.
     #[must_use]
     pub fn read(&self, off: usize, len: usize) -> Vec<u8> {
-        assert!(off + len <= self.region_len(), "read out of region");
+        assert!(
+            off.checked_add(len)
+                .is_some_and(|end| end <= self.region_len()),
+            "read out of region"
+        );
         let mut out = vec![0u8; len];
         // SAFETY: range checked.
         unsafe {

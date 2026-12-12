@@ -1582,7 +1582,7 @@ extern "C" fn kernel_main_high() -> ! {
             // SAFETY: `init_user_context` (via `add_user_task`) seeds the `enter_el0`
             // trampoline; `user_sp` (loader page-aligned stack top) + `kernel_stack_top`
             // (`TaskStack` repr) are 16-byte aligned + non-null (`add_user_task`
-            // debug-asserts both); `USER_TASK_TABLE` is published above + lives for
+            // checks both before registration); `USER_TASK_TABLE` is published above + lives for
             // the program, and the recorded `*mut CapabilityTable` follows the
             // [ADR-0021] no-`&mut`-across-switch discipline. Audit: UNSAFE-2026-0014
             // (the cap-table-pointer record) + UNSAFE-2026-0032 (`enter_el0`) +

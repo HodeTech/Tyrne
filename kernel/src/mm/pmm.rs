@@ -210,6 +210,9 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
     /// Audit: UNSAFE-2026-0026.
     ///
     /// [adr-0035]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0035-physical-memory-manager.md#simulation
+    // SAFETY: the caller establishes exclusive, writable backing. Numeric
+    // checks cannot distinguish allocatable RAM from live memory.
+    // Audit: UNSAFE-2026-0026.
     pub unsafe fn new(
         extent: PhysFrameRange,
         reserved: &[PhysFrameRange],

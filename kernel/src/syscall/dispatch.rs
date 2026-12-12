@@ -586,7 +586,9 @@ mod tests {
         let mut table = CapabilityTable::new();
         let mut fallback = FailClosedTable::default();
         let (mmu, task_as) = empty_mmu_as();
-        let bootstrap = FakeAddressSpace::new(PhysFrame::from_aligned(PhysAddr(0x2000)).unwrap());
+        // SAFETY: this distinct root is an opaque identity in FakeMmu.
+        let bootstrap =
+            unsafe { mmu.create_address_space(PhysFrame::from_aligned(PhysAddr(0x2000)).unwrap()) };
         let window = UserAccessWindow::new(tyrne_hal::VirtAddr(0x8000), 4096);
         let table_identity = core::ptr::from_ref(&table);
         let fallback_identity = core::ptr::from_ref(&fallback.0);

@@ -37,7 +37,7 @@
 //! [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
 //! [mm-doc]: https://github.com/HodeTech/Tyrne/blob/main/docs/architecture/memory-management.md
 
-use super::MappingFlags;
+use super::{MappingFlags, PhysAddr, VirtAddr};
 
 // ── MAIR attribute indices ─────────────────────────────────────────────────────
 //
@@ -135,6 +135,30 @@ pub const AP_USER_RO: u8 = 0b11;
 //   IPS            bits 34:32  = 0b010
 //   AS             bit  36     = 0
 
+const TTBR0_VA_BITS: u32 = 48;
+const TCR_IPS_40_BIT: u64 = 0b010;
+
+/// Whether an untagged virtual address is in this regime's TTBR0 range.
+#[inline]
+#[must_use]
+pub const fn ttbr0_contains(va: VirtAddr) -> bool {
+    (va.0 as u64) < (1u64 << TTBR0_VA_BITS)
+}
+
+/// Whether a physical address fits this regime's configured 40-bit IPS.
+#[inline]
+#[must_use]
+pub const fn output_address_fits(pa: PhysAddr) -> bool {
+    (pa.0 as u64) < (1u64 << 40)
+}
+
+/// Encode the VA page for `TLBI VAE1` with ASID and TTL both zero.
+#[inline]
+#[must_use]
+pub const fn tlbi_vae1_operand(va: VirtAddr) -> u64 {
+    ((va.0 as u64) >> 12) & 0x0000_0FFF_FFFF_FFFF
+}
+
 /// `TCR_EL1` value v1 commits to. See the comment in this module's source
 /// for the field-by-field decomposition.
 ///
@@ -146,7 +170,7 @@ pub const AP_USER_RO: u8 = 0b11;
     reason = "system-register bit-pattern; field-by-field decomposition lives in the surrounding comment"
 )]
 pub const TCR_EL1_VALUE: u64 = {
-    let t0sz: u64 = 16;
+    let t0sz: u64 = u64::BITS.wrapping_sub(TTBR0_VA_BITS) as u64;
     let epd0: u64 = 0 << 7;
     let irgn0: u64 = 0b01 << 8;
     let orgn0: u64 = 0b01 << 10;
@@ -159,7 +183,7 @@ pub const TCR_EL1_VALUE: u64 = {
     let orgn1: u64 = 0b01 << 26;
     let sh1: u64 = 0b11 << 28;
     let tg1: u64 = 0b10 << 30;
-    let ips: u64 = 0b010 << 32;
+    let ips: u64 = TCR_IPS_40_BIT << 32;
     let as_field: u64 = 0 << 36;
     t0sz | epd0
         | irgn0
@@ -505,6 +529,34 @@ mod tests {
         ATTR_IDX_NORMAL, MAIR_EL1_VALUE, SCTLR_EL1_MMU_ENABLE_MASK, SH_INNER_SHAREABLE,
         SH_NON_SHAREABLE, TCR_EL1_VALUE, TCR_EL1_VALUE_HIGH_HALF,
     };
+
+    #[test]
+    fn v1_address_limits_match_tcr_and_descriptor_geometry() {
+        use super::{output_address_fits, ttbr0_contains, PhysAddr, VirtAddr, PAGE_OA_MASK_L3};
+
+        assert_eq!(TCR_EL1_VALUE & 0x3f, 16);
+        assert_eq!((TCR_EL1_VALUE >> 32) & 0x7, 0b010);
+        assert!(ttbr0_contains(VirtAddr(0)));
+        assert!(ttbr0_contains(VirtAddr((1 << 48) - 1)));
+        assert!(!ttbr0_contains(VirtAddr(1 << 48)));
+        assert!(!ttbr0_contains(VirtAddr(usize::MAX)));
+        assert!(output_address_fits(PhysAddr((1 << 40) - 1)));
+        assert!(!output_address_fits(PhysAddr(1 << 40)));
+        assert!(!output_address_fits(PhysAddr(1 << 48)));
+        assert_eq!((1u64 << 40) & PAGE_OA_MASK_L3, 1u64 << 40);
+    }
+
+    #[test]
+    fn tlbi_vae1_operand_leaves_ttl_and_asid_clear() {
+        use super::{tlbi_vae1_operand, VirtAddr};
+
+        assert_eq!(tlbi_vae1_operand(VirtAddr(0x4008_2123)), 0x0004_0082);
+        assert_eq!(
+            tlbi_vae1_operand(VirtAddr(0xFFFF_FFFF_4008_2123)),
+            0x0000_0FFF_FFF4_0082
+        );
+        assert_eq!(tlbi_vae1_operand(VirtAddr(usize::MAX)) >> 44, 0);
+    }
     use crate::MappingFlags;
 
     // ── Translation-table-format constants ────────────────────────────────────

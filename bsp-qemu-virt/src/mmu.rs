@@ -39,8 +39,9 @@
 use core::arch::asm;
 
 use tyrne_hal::mmu::vmsav8::{
-    descriptor_bits_to_flags, flags_to_descriptor_bits, page_descriptor, table_descriptor,
-    PAGE_OA_MASK_L3, TABLE_NLA_MASK, TCR_EL1_EPD0_BIT,
+    descriptor_bits_to_flags, flags_to_descriptor_bits, output_address_fits, page_descriptor,
+    table_descriptor, tlbi_vae1_operand, ttbr0_contains, PAGE_OA_MASK_L3, TABLE_NLA_MASK,
+    TCR_EL1_EPD0_BIT,
 };
 use tyrne_hal::{
     phys_to_kernel_va, FrameProvider, MapperFlush, MappingFlags, Mmu, MmuError, PhysAddr,
@@ -114,7 +115,9 @@ impl QemuVirtAddressSpace {
     /// perform `volatile` reads + writes through this root's descriptor
     /// chain; passing an arbitrary `PhysFrame` would dereference
     /// garbage bytes as descriptors and produce undefined behaviour at
-    /// the page-table walker level.
+    /// the page-table walker level. Keep every reached table page live
+    /// and kernel-owned in the QEMU RAM direct map. Leaves use the
+    /// supported v1 address widths and attributes.
     ///
     /// This contract is **distinct** from [`Mmu::create_address_space`]'s:
     /// `create_address_space` requires the root to be *zero-filled*
@@ -173,7 +176,8 @@ unsafe impl Mmu for QemuVirtMmu {
     /// Inherits the [`Mmu::create_address_space`] trait-declaration
     /// contract: `root` must be a [`PAGE_SIZE`]-sized physical frame that
     /// is exclusively owned by the caller for the lifetime of the
-    /// resulting address space, and zero-initialised. (For the *already-
+    /// resulting address space, zero-initialised and backed by directly
+    /// mapped QEMU RAM. (For the *already-
     /// live* bootstrap root, use [`QemuVirtAddressSpace::from_existing_root`]
     /// instead — its contract is the inverse: a populated, non-zero root.)
     unsafe fn create_address_space(&self, root: PhysFrame) -> QemuVirtAddressSpace {
@@ -261,6 +265,9 @@ unsafe impl Mmu for QemuVirtMmu {
         if !va.0.is_multiple_of(PAGE_SIZE) {
             return Err(MmuError::MisalignedAddress);
         }
+        if !ttbr0_contains(va) || !output_address_fits(pa.addr()) {
+            return Err(MmuError::AddressOutOfRange);
+        }
 
         // Reject unrepresentable flag combinations up-front instead of
         // letting `flags_to_descriptor_bits` silently coerce them.
@@ -310,6 +317,9 @@ unsafe impl Mmu for QemuVirtMmu {
         if !va.0.is_multiple_of(PAGE_SIZE) {
             return Err(MmuError::MisalignedAddress);
         }
+        if !ttbr0_contains(va) {
+            return Err(MmuError::AddressOutOfRange);
+        }
         // SAFETY: same argument as `map`, but on the unmap path: walk
         // to the L3 leaf, capture the frame the descriptor pointed at,
         // clear the descriptor (zero invalidates the entry per ARM ARM
@@ -339,6 +349,9 @@ unsafe impl Mmu for QemuVirtMmu {
         as_: &Self::AddressSpace,
         va: VirtAddr,
     ) -> Result<(PhysFrame, MappingFlags), MmuError> {
+        if !ttbr0_contains(va) {
+            return Err(MmuError::AddressOutOfRange);
+        }
         let l0_idx = va_index(va, VA_L0_SHIFT);
         let l1_idx = va_index(va, VA_L1_SHIFT);
         let l2_idx = va_index(va, VA_L2_SHIFT);
@@ -401,7 +414,7 @@ unsafe impl Mmu for QemuVirtMmu {
     fn invalidate_tlb_address(&self, va: VirtAddr) {
         // The existing VAE1 operand encodes the page number and ASID 0.
         // Tokens verify the live root before calling this local primitive.
-        let arg = ((va.0 as u64) >> 12) & 0x0000_FFFF_FFFF_FFFF;
+        let arg = tlbi_vae1_operand(va);
 
         // SAFETY: TLBI VAE1 invalidates a per-VA TLB entry. The
         // operand encoding is per ARM ARM §D11.2.4. Sequence (per
@@ -532,17 +545,19 @@ unsafe fn walk_and_install_leaf(
         // SAFETY: `leaf_slot` is in-bounds; the read returns the
         // current descriptor. Audit: UNSAFE-2026-0025.
         let existing = unsafe { core::ptr::read_volatile(leaf_slot) };
-        if (existing & DESC_VALID_BIT) == 0 {
+        if (existing & (DESC_VALID_BIT | DESC_TABLE_OR_PAGE_BIT))
+            != (DESC_VALID_BIT | DESC_TABLE_OR_PAGE_BIT)
+        {
             return Err(MmuError::NotMapped);
         }
         let leaf_pa = existing & PAGE_OA_MASK_L3;
+        let leaf_frame = PhysFrame::from_aligned(PhysAddr(leaf_pa as usize))
+            .ok_or(MmuError::MisalignedAddress)?;
         // SAFETY: clearing the descriptor invalidates it (bit 0 = 0);
         // a subsequent translation walk through this VA will fault.
         // The caller is responsible for the per-VA TLB invalidate
         // via the returned `MapperFlush`. Audit: UNSAFE-2026-0025.
         unsafe { core::ptr::write_volatile(leaf_slot, 0) };
-        let leaf_frame = PhysFrame::from_aligned(PhysAddr(leaf_pa as usize))
-            .ok_or(MmuError::MisalignedAddress)?;
         Ok(leaf_frame)
     } else {
         // SAFETY: `leaf_slot` is in-bounds; the read returns the

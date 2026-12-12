@@ -365,6 +365,8 @@ pub enum MmuError {
     /// [`AlreadyMapped`]: MmuError::AlreadyMapped
     /// [`BlockMapped`]: MmuError::BlockMapped
     BlockMapped,
+    /// The virtual or physical address exceeds the implementation's configured range.
+    AddressOutOfRange,
 }
 
 /// Callback by which [`Mmu::map`] obtains frames for intermediate translation
@@ -400,8 +402,9 @@ pub unsafe trait FrameProvider {
 /// Pending local TLB invalidation returned by [`Mmu::map`] and [`Mmu::unmap`].
 ///
 /// The token carries the changed VA and the root frame of the live target
-/// address space, or requires full local invalidation. Use [`Self::flush`] with the minting MMU and that target
-/// before releasing or reusing its root. Root equality identifies a live
+/// address space, or requires full local invalidation. Use [`Self::flush`]
+/// with the minting MMU and that target before releasing or reusing its
+/// root. Root equality identifies a live
 /// translation context within one MMU instance. The check relies on the caller
 /// keeping that instance and context alive.
 ///
@@ -501,7 +504,7 @@ impl MapperFlush {
 /// # Safety
 ///
 /// Implementations must preserve the identity of each live root and faithfully
-/// report a leaf's frame and flags. A successful map installs the given leaf
+/// report a leaf's frame and supported flags. A successful map installs the given leaf
 /// and a failed map leaves the old leaf and caller's ownership intact.
 /// Unmap success removes the matching leaf and returns its actual frame.
 /// Each returned token identifies the changed VA and the live target root,
@@ -597,6 +600,8 @@ pub unsafe trait Mmu: Send + Sync {
     ///   block case as `BlockMapped`; the asymmetry is deliberate.)
     /// - [`MmuError::MisalignedAddress`] if `va` is not
     ///   [`PAGE_SIZE`]-aligned.
+    /// - [`MmuError::AddressOutOfRange`] if `va` or `pa` exceeds the
+    ///   address width configured by the implementation.
     /// - [`MmuError::OutOfFrames`] if an intermediate table needed a frame
     ///   and `frames` returned `None`. Per (3) above, intermediate
     ///   frames already pulled from `frames` may have been installed
@@ -629,6 +634,8 @@ pub unsafe trait Mmu: Send + Sync {
     /// - [`MmuError::NotMapped`] if `va` has no mapping.
     /// - [`MmuError::MisalignedAddress`] if `va` is not
     ///   [`PAGE_SIZE`]-aligned.
+    /// - [`MmuError::AddressOutOfRange`] if `va` exceeds the
+    ///   virtual address range of the implementation.
     /// - [`MmuError::BlockMapped`] if `va` falls inside a large-block
     ///   descriptor (e.g. a 2 MiB block at L1/L2 on `AArch64`).
     ///   Block-splitting is deferred to B3+; until then `unmap` cannot
@@ -660,6 +667,8 @@ pub unsafe trait Mmu: Send + Sync {
     /// # Errors
     ///
     /// - [`MmuError::NotMapped`] if no valid leaf descriptor covers `va`.
+    /// - [`MmuError::AddressOutOfRange`] if `va` exceeds the
+    ///   virtual address range of the implementation.
     /// - [`MmuError::BlockMapped`] if `va` resolves through a large-block
     ///   descriptor: v1 `translate` serves only 4 KiB page leaves
     ///   (block-mapped regions — e.g. the bootstrap kernel map — are never
