@@ -42,3 +42,5 @@ C1 trusts PSCI, emulated coherent RAM and the fixed configuration. Only CPU 0 ru
 ## Verdict
 
 **Approve** this corrected C1 scope. Maintainer approval remains separate.
+
+**Checklist recheck (2026-12-12).** See the [itemized scope and dispositions](../../reports/2026-12-12-phase-c-checklist.md#c1-secondary-startup).

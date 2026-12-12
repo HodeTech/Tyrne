@@ -40,3 +40,5 @@ The isolated image has no shared mutable application data. Masked local stop and
 ## Verdict
 
 **Approve** the corrected isolated T-081 QEMU workload. Maintainer integration review remains separate.
+
+**Checklist recheck (2026-12-12).** See the [itemized scope and dispositions](../../reports/2026-12-12-phase-c-checklist.md#c3-interrupt-qualification).

@@ -39,3 +39,5 @@ Trusted embedded images remain the boundary. Peer banks do not dispatch in C2. T
 ## Verdict
 
 **Approve** the corrected proposal under [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md). Implementation, unsafe audit and runtime evidence require their own reviews.
+
+**Checklist recheck (2026-12-12).** See the [itemized scope and dispositions](../../reports/2026-12-12-phase-c-checklist.md#c2-core-local-ownership-design).

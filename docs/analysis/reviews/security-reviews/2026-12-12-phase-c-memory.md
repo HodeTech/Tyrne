@@ -40,3 +40,5 @@ Privileged RWX aliases remain a deployment restriction under the [security asses
 ## Verdict
 
 **Approve** the corrected T-084 scope. Maintainer integration review remains separate.
+
+**Checklist recheck (2026-12-12).** See the [itemized scope and dispositions](../../reports/2026-12-12-phase-c-checklist.md#c5-shared-translation-completion).

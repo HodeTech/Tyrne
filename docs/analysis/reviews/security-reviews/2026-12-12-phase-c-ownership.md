@@ -40,3 +40,5 @@ OK for the trusted embedded workload. Single-primary ownership excludes remote t
 ## Verdict
 
 **Approve** after the committed corrections. This verdict does not grant human approval or qualify secondary startup.
+
+**Checklist recheck (2026-12-12).** See the [itemized scope and dispositions](../../reports/2026-12-12-phase-c-checklist.md#c1-bootstrap-ownership).

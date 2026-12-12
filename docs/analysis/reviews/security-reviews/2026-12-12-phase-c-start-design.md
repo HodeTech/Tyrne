@@ -40,3 +40,5 @@ OK for trusted embedded QEMU execution. Preserve the ADR-0034 and T-067 exposure
 ## Verdict
 
 **Approve** the corrected design. Round two at `3505247` confirmed the R1 corrections and called out the final Ready-to-park boundary. The [subsequent clarification](../../../decisions/0050-qemu-secondary-start.md#entry-ownership-and-publication) requires an assembly tail and a terminal duplicate decision. Approval covers design only.
+
+**Checklist recheck (2026-12-12).** See the [itemized scope and dispositions](../../reports/2026-12-12-phase-c-checklist.md#c1-startup-design). The recheck also records the exact change through `349a92e`, following the original R2 at `3505247`.

@@ -40,3 +40,5 @@ No new loader trust, executable mapping policy, grant creation or external servi
 ## Verdict
 
 **Approve** this corrected T-083 scope. Maintainer integration review remains separate.
+
+**Checklist recheck (2026-12-12).** See the [itemized scope and dispositions](../../reports/2026-12-12-phase-c-checklist.md#c4-pinned-cross-core-ipc).

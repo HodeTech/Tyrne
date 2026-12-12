@@ -40,3 +40,5 @@ Retained kernel W+X stays restricted to this trusted workload. No shared applica
 ## Verdict
 
 **Approve** this corrected T-082 scope. Maintainer integration review remains separate.
+
+**Checklist recheck (2026-12-12).** See the [itemized scope and dispositions](../../reports/2026-12-12-phase-c-checklist.md#c3-pinned-preemption).

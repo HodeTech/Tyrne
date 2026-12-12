@@ -40,3 +40,5 @@ The retained, fixed-capacity model keeps retired backing live through the end of
 ## Verdict
 
 **Approve** this corrected C2 ownership scope. Maintainer integration review remains separate.
+
+**Checklist recheck (2026-12-12).** See the [itemized scope and dispositions](../../reports/2026-12-12-phase-c-checklist.md#c2-core-local-ownership).
