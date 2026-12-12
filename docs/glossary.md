@@ -137,7 +137,7 @@ Terminology used throughout Tyrne. Entries are alphabetical, with the establishe
 **Stacked Borrows.** A model of Rust pointer-aliasing rules used by Miri, tracking pointer tags and invalidation across accesses. Tyrne's raw-pointer scheduler/IPC bridge is designed to satisfy the model without keeping mutable references alive across context switches. See [ADR-0021](decisions/0021-raw-pointer-scheduler-ipc-bridge.md) and the [Miri report](analysis/reports/2026-10-13-t049-miri-validation.md).
 
 <a id="staticcell"></a>
-**StaticCell.** A BSP helper wrapping `UnsafeCell<MaybeUninit<T>>` for one-time initialization of static kernel state. The initialized contents can still be mutated through disciplined raw-pointer access; they are not immutable after boot. Current safety arguments assume single-core cooperative execution and no live mutable borrow across a switch. See the [implementation](../bsp-qemu-virt/src/main.rs) and [ADR-0021](decisions/0021-raw-pointer-scheduler-ipc-bridge.md).
+**StaticCell.** Historical BSP wrapper for one-time initialization of static kernel state. [Primary slots](../bsp-qemu-virt/src/primary.rs) replaced it under [ADR-0050](decisions/0050-qemu-secondary-start.md). The new accessors require a checked primary context and enforce local borrowing outside the audited raw handoff.
 
 <a id="svc-supervisor-call"></a>
 **SVC (Supervisor Call).** The ARM aarch64 instruction a lower exception level uses to synchronously trap into a higher one. An `SVC` from EL0 takes the lower-EL synchronous exception vector at EL1; an `SVC` issued at EL1 takes the *current-EL* vector instead. Tyrne's syscall ABI uses `SVC #0` with the syscall number in `x8` ([ADR-0030](decisions/0030-syscall-abi.md)). See also *Syscall*, *EL0 / EL1*.
@@ -161,7 +161,7 @@ Terminology used throughout Tyrne. Entries are alphabetical, with the establishe
 **Unsafe (Rust).** A block of Rust code that opts out of some compiler-enforced invariants (e.g., to dereference raw pointers or call FFI). In Tyrne, every `unsafe` block is commented with justification (invariants, rejected alternatives, audit tag) per [`unsafe-policy.md`](standards/unsafe-policy.md), and tracked in the audit log.
 
 <a id="unsafecell"></a>
-**UnsafeCell.** Rust's primitive for interior mutability: a `&UnsafeCell<T>` is allowed to produce a `*mut T`. Tyrne's BSP uses `UnsafeCell` (usually inside a `StaticCell`) to hold kernel state in `static` storage without `static mut` aliasing hazards.
+**UnsafeCell.** Rust's primitive for interior mutability through a shared reference. Tyrne uses it for dedicated task stacks and inside [IRQ-masked transactions](../kernel/src/sync.rs). Its use alone supplies no mutual exclusion.
 
 <a id="userspace"></a>
 **Userspace.** Code executing outside the privileged kernel, at EL0 on Tyrne's current aarch64 target. The running userspace workload is `userland/hello`; userspace drivers, filesystems, networking and services are planned architectural components. See [first-userspace.md](guides/first-userspace.md) and [architecture/overview.md](architecture/overview.md).

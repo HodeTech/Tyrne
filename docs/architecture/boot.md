@@ -21,7 +21,7 @@ The QEMU virt BSP takes a low physical ELF entry to a shared high-half EL1 kerne
 
 ### Bootstrap ownership
 
-[Primary and Owned](../../bsp-qemu-virt/src/primary.rs) check the full affinity, one-shot initialization and local borrow scopes. Only the raw switch and registered task-table handoffs use stable pointers. All caller, scheduler and IPC state remains on CPU 0. The PMM excludes bootstrap tables and all four stacks before it serves the loader. The measurement and MMU range workloads require one configured CPU. C2 must supply independent peer ownership before any peer dispatch.
+The historical [StaticCell](../glossary.md) has been retired. [Primary and Owned](../../bsp-qemu-virt/src/primary.rs) check the full affinity, one-shot initialization and local borrow scopes. Only the raw switch and registered task-table handoffs use stable pointers. All caller, scheduler and IPC state remains on CPU 0. The PMM excludes bootstrap tables and all four stacks before it serves the loader. The measurement and MMU range workloads require one configured CPU. C2 must supply independent peer ownership before any peer dispatch.
 
 ### High-half migration (T-022 / ADR-0033)
 
