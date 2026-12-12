@@ -179,6 +179,24 @@ mod tests {
     }
 
     #[test]
+    fn irq_guard_restores_the_prior_mask_on_unwind() {
+        let cpu = FakeCpu::new();
+        for enabled in [true, false] {
+            if !enabled {
+                let _ = cpu.disable_irqs();
+            }
+            let result = std::panic::catch_unwind(|| {
+                IrqGuard::with(&cpu, || {
+                    assert!(!cpu.irqs_enabled());
+                    std::panic::resume_unwind(Box::new(()));
+                });
+            });
+            assert!(result.is_err());
+            assert_eq!(cpu.irqs_enabled(), enabled);
+        }
+    }
+
+    #[test]
     fn nested_irq_guards_restore_outer_state() {
         let cpu = FakeCpu::new();
         IrqGuard::with(&cpu, || {

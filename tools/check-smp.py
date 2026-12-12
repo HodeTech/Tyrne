@@ -103,12 +103,31 @@ def linked(elf):
     require(upper[-3:-1] == ["mov sp, x1", "mov x0, x19"]
             and all(not re.search(r"\bsp\b|^bl\b", op) for op in upper[:-3])
             and "<tyrne_peer_main>" in upper[-1], "unclaimed stack or Rust entry")
+    claim = high + 4 * upper.index("ldaxr w9, [x6]")
+    abort = high + 4 * upper.index("clrex")
+    claimed = abort + 20
+
+    def branch(at, mnemonic, target):
+        return ins[at].split(" <", 1)[0] == f"{mnemonic} {target:#x}"
+
+    require([ins[claim + off] for off in (-16, -12, -8, -4, 4, 12, 20)] ==
+            ["add x6, x4, #0x8", "add x6, x6, x19, lsl #2", "mov w7, #0x2",
+             "mov w8, #0x10", "cmp w9, #0x1", "stlxr w10, w7, [x6]", "subs w8, w8, #0x1"]
+            and branch(claim - 28, "b.hi", abort) and branch(claim - 20, "b.hs", abort)
+            and branch(claim + 8, "b.ne", abort) and branch(claim + 16, "cbz w10,", claimed)
+            and branch(claim + 24, "b.ne", claim), "incorrect bounded claim or rejection branches")
+    require([ins[abort + off] for off in (4, 8, 12)] ==
+            ["add x4, x4, #0x4", "mov w7, #0x1", "stlr w7, [x4]"]
+            and branch(abort + 16, "b", s["tyrne_rejected"]), "incorrect sticky rejection tail")
     park = s["tyrne_peer_park"]
     require(ins[park - 4] == "stlr w1, [x0]" and park == s["tyrne_publish_ready"] + 8,
             "unexpected ready publication tail")
     for label in ("tyrne_peer_park", "tyrne_reject_wait"):
         pc = s[label]
         require(ins[pc] == "wfe" and ins[pc + 4].startswith(f"b {pc:#x} "), "invalid WFE park")
+    witness = s["tyrne_record_pc"]
+    require(branch(witness, "adr x0,", witness) and ins[witness + 4] == "ret",
+            "invalid record PC witness")
     require(s["__empty_l0"] + 4096 == s["__boot_pt_end"] and s["__empty_l0"] % 4096 == 0
             and s["__boot_pt_end"] - s["__boot_pt_start"] == 7 * 4096, "unprotected empty root")
     sizes = subprocess.check_output([llvm / "llvm-nm", "-S", elf], text=True)
@@ -200,10 +219,10 @@ def check_row(row, index, count, s, cpu, *, parked=True):
             and lo <= v["sp"] < hi and v["sp"] % 16 == 0, "wrong boot stack")
     require(v["aff"] == index and (v["target"] == 1 << index or count == 1 and v["target"] == 0),
             "unexpected affinity or GIC target")
-    require(s["__text_start"] <= v["pc"] < s["__text_end"] and v["pc"] % 4 == 0
+    require(v["pc"] == s["tyrne_record_pc"]
             and v["el"] == 1 and v["daif"] == 0x3c0 and v["tcr"] == 0x2b5103590
             and v["ttbr0"] == 0 and v["ttbr1"] == s["__boot_pt_l0_hh"] - OFFSET
-            and v["mair"] == 0xff00 and v["sctlr"] & 0x1005 == 0x1005, "wrong execution regime")
+            and v["mair"] == 0xff00 and v["sctlr"] & 0x1205 == 0x1005, "wrong execution regime")
     require(s["__bss_start"] <= v["bank"] < s["__boot_pt_start"] and v["bank"] % 8 == 0
             and v["present"] == v["online"] == (1 << count) - 1, "invalid bank or membership")
     if index and parked:
@@ -223,7 +242,7 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
         debug += "".join(",trace:" + name for name in extra_trace)
         command = ["qemu-system-aarch64", "-accel", "tcg", "-M", machine, "-cpu", "cortex-a72",
                    "-m", "128M", "-smp", str(args.smp), "-display", "none", "-monitor", "none",
-                   "-serial", f"file:{uart}", "-d", debug, "-D", str(trace), "-qmp", "stdio", "-S",
+                   "-serial", f"file:{uart}", "-d", debug, "-D", str(trace), "-qmp", "stdio", "-S", "-no-reboot",
                    "-kernel", str(args.elf)]
         digest = hashlib.sha256(Path(args.elf).read_bytes()).hexdigest()
         q = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -240,7 +259,9 @@ def run(args, verify=traces, stop_on=(), *, trap_stop=None, extra_trace=(), insp
         signal.signal(signal.SIGALRM, expired)
         signal.alarm(args.timeout)
         try:
-            version = json.loads(q.stdout.readline())["QMP"]["version"]["qemu"]
+            greeting = q.stdout.readline()
+            require(greeting, "early emulator exit before QMP greeting")
+            version = json.loads(greeting)["QMP"]["version"]["qemu"]
             print(f"QEMU {version} sha256={digest} smp={args.smp}")
             request("qmp_capabilities")
             require(len(request("query-cpus-fast")) == args.smp, "wrong vCPU count")

@@ -33,16 +33,16 @@ static TYRNE_BOOT: Rendezvous = Rendezvous::new();
 // SAFETY: The linker and secondary.s define these symbols. Static u8
 // declarations name addresses only and are never read. The two assembly
 // tails have no return path. Rejection needs no input and Ready takes
-// exactly one aligned slot pointer in x0 per AAPCS64. Rust cannot define
-// the linker bounds or guarantee the final instruction sequence.
+// exactly one aligned slot pointer in x0 per AAPCS64. The PC witness is
+// an AAPCS64 leaf returning its own address in x0. Rust cannot name the
+// linker bounds or guarantee these instruction sequences.
 // Audit: UNSAFE-2026-0036, UNSAFE-2026-0037.
 unsafe extern "C" {
     static tyrne_secondary: u8;
     static tyrne_park_vectors: u8;
     fn tyrne_rejected() -> !;
+    fn tyrne_record_pc() -> u64;
     static __boot_pt_l0_hh: u8;
-    static __text_start: u8;
-    static __text_end: u8;
     #[cfg(not(any(feature = "irq-check", feature = "preempt")))]
     fn tyrne_publish_ready(slot: *mut u32) -> !;
 }
@@ -63,38 +63,30 @@ pub(crate) fn entering(id: usize) -> bool {
 
 static BANKS: [AtomicU64; MAX] = [const { AtomicU64::new(0) }; MAX];
 
-fn record(id: usize, target: u32, here: &crate::primary::Local) {
+fn record(id: usize, target: u32, here: &crate::primary::Local) -> bool {
     let sched = crate::SCHED.borrow(here);
     if !sched.before_dispatch(id == 0 && !cfg!(feature = "preempt"))
         || crate::CPU.get(here).frequency_hz() == 0
     {
-        cpu::park();
+        return false;
     }
     let bank = core::ptr::from_ref(&*sched) as u64;
     BANKS[id].store(bank, Ordering::Relaxed);
     drop(sched);
-    let (pc, sp, el, mask, tcr, ttbr0, ttbr1, mair, sctlr): (
-        u64,
-        u64,
-        u64,
-        u64,
-        u64,
-        u64,
-        u64,
-        u64,
-        u64,
-    );
+    let (sp, el, mask, tcr, ttbr0, ttbr1, mair, sctlr): (u64, u64, u64, u64, u64, u64, u64, u64);
     // SAFETY: EL1 reads its own live registers after high migration.
-    // Only assembly can witness actual PC, SP and translation settings.
-    // No state is changed. Audit: UNSAFE-2026-0037.
-    unsafe {
-        asm!("adr {pc}, .", "mov {sp}, sp", "mrs {el}, CurrentEL", "mrs {mask}, daif",
+    // The linked leaf returns its live PC in x0 without touching SP.
+    // No safe Rust operation can witness this PC, SP or translation
+    // settings. Audit: UNSAFE-2026-0037.
+    let pc = unsafe {
+        asm!("mov {sp}, sp", "mrs {el}, CurrentEL", "mrs {mask}, daif",
             "mrs {tcr}, tcr_el1", "mrs {low}, ttbr0_el1", "mrs {high}, ttbr1_el1",
             "mrs {mair}, mair_el1", "mrs {ctl}, sctlr_el1",
-            pc=out(reg) pc, sp=out(reg) sp, el=out(reg) el, mask=out(reg) mask,
+            sp=out(reg) sp, el=out(reg) el, mask=out(reg) mask,
             tcr=out(reg) tcr, low=out(reg) ttbr0, high=out(reg) ttbr1, mair=out(reg) mair,
             ctl=out(reg) sctlr, options(nostack));
-    }
+        tyrne_record_pc()
+    };
     let values = [
         cpu::affinity(),
         u64::from(target),
@@ -111,6 +103,7 @@ fn record(id: usize, target: u32, here: &crate::primary::Local) {
     for (dst, value) in REPORTS[id].iter().zip(values) {
         dst.store(value, Ordering::Relaxed);
     }
+    true
 }
 
 fn report(id: usize) -> Report {
@@ -141,7 +134,7 @@ unsafe extern "C" fn tyrne_peer_main(id: usize) -> ! {
         || cpu::affinity() != id as u64
         || TYRNE_BOOT.slots[id].load(Ordering::Acquire) != protocol::ENTERING
     {
-        cpu::park();
+        reject_claim();
     }
     let here = crate::primary::Local::entering();
     // SAFETY: The Entering owner is at EL1 with full masks and has no
@@ -167,7 +160,9 @@ unsafe extern "C" fn tyrne_peer_main(id: usize) -> ! {
         crate::GIC.init(&here, local);
         crate::GIC.get(&here).init_local()
     };
-    record(id, target, &here);
+    if !target.is_some_and(|target| record(id, target, &here)) {
+        reject_claim();
+    }
     // SAFETY: Exclusive Entering owner. A nonreturning assembly tail
     // release-publishes Ready then parks without another stack or payload
     // access, which a Rust function epilogue cannot guarantee.
@@ -265,16 +260,26 @@ impl Platform for Board {
         }
         let (begin, end) = stack(id as usize);
         let root = kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__boot_pt_l0_hh) as usize));
-        protocol::Layout {
-            text: core::ptr::addr_of!(__text_start) as u64..core::ptr::addr_of!(__text_end) as u64,
+        let target = protocol::Layout {
+            pc: tyrne_record_pc as *const () as u64,
             stack: begin as u64..end as u64,
             root: root.0 as u64,
             tcr: TCR_EL1_VALUE_HIGH_HALF | TCR_EL1_EPD0_BIT,
             mair: MAIR_EL1_VALUE,
             enable: SCTLR_EL1_MMU_ENABLE_MASK,
         }
-        .target(id, report(id as usize))
+        .target(id, report(id as usize))?;
+        if TYRNE_BOOT.count.load(Ordering::Relaxed) > 1 {
+            protocol::pinned_target(id, target)
+        } else {
+            Some(target)
+        }
     }
+}
+
+fn reject_claim() -> ! {
+    TYRNE_BOOT.rejected.store(1, Ordering::Release);
+    reject()
 }
 
 /// Park on the same named path used by pre-admission trap vectors.
@@ -284,8 +289,19 @@ pub(crate) fn reject() -> ! {
     unsafe { tyrne_rejected() }
 }
 
-pub(crate) fn launch(count: u32, hz: u64, target: u32, console: &crate::Pl011Uart) -> bool {
-    record(0, target, &crate::primary::require_primary());
+pub(crate) fn abort(console: &crate::Pl011Uart) -> ! {
+    TYRNE_BOOT.abort();
+    #[cfg(any(feature = "irq-check", feature = "preempt"))]
+    crate::run::abort_startup();
+    tyrne_hal::Console::write_bytes(console, b"tyrne: secondary startup failed\n");
+    reject()
+}
+
+/// Admit every core before reporting membership or allowing dispatch.
+pub(crate) fn launch(count: u32, hz: u64, target: u32, console: &crate::Pl011Uart) {
+    if !record(0, target, &crate::primary::require_primary()) {
+        abort(console);
+    }
     let saved: usize;
     // SAFETY: Both tables live in high executable text and are 2 KiB
     // aligned. DAIF stays masked. A startup trap must not recurse through
@@ -294,7 +310,7 @@ pub(crate) fn launch(count: u32, hz: u64, target: u32, console: &crate::Pl011Uar
         asm!("mrs {old}, vbar_el1", "msr vbar_el1, {park}", "isb",
         old=out(reg) saved, park=in(reg) core::ptr::addr_of!(tyrne_park_vectors), options(nostack));
     }
-    if !TYRNE_BOOT.admit(&Board, count, hz, 50_000_000) {
+    if !TYRNE_BOOT.admit(&Board, count, hz, protocol::STALL_POLLS) {
         // The invalid-token control requires a powered-on witness separate
         // from the stopped PC. Never issue this query before a real request.
         #[cfg(feature = "smp-bad-token")]
@@ -304,7 +320,7 @@ pub(crate) fn launch(count: u32, hz: u64, target: u32, console: &crate::Pl011Uar
         {
             tyrne_hal::Console::write_bytes(console, b"tyrne: rejected CPU 1 powered on\n");
         }
-        return false;
+        abort(console);
     }
     // SAFETY: Restore the stable high primary vector saved above, after
     // admission and before unmask. No safe intrinsic. Audit: UNSAFE-2026-0037.
@@ -312,18 +328,10 @@ pub(crate) fn launch(count: u32, hz: u64, target: u32, console: &crate::Pl011Uar
         asm!("msr vbar_el1, {}", "isb", in(reg) saved, options(nostack));
     }
     let (present, online) = TYRNE_BOOT.masks();
-    if present != (1 << count) - 1 || online != present {
-        return false;
-    }
     for (id, marker) in BANKS.iter().take(count as usize).enumerate() {
         let bank = marker.load(Ordering::Relaxed);
         let [aff, target, pc, sp, el, mask, tcr, low, high, mair, ctl] = report(id);
-        #[cfg(feature = "remote-ipc")]
-        if count > 1 && target != 1 << id {
-            return false;
-        }
         let (begin, end) = stack(id);
         let _ = writeln!(FmtWriter(console), "tyrne: core {id} ready aff={aff:#x} target={target:#x} pc={pc:#x} sp={sp:#x} stack={begin:#x}..{end:#x} el={el} daif={mask:#x} tcr={tcr:#x} ttbr0={low:#x} ttbr1={high:#x} mair={mair:#x} sctlr={ctl:#x} bank={bank:#x} present={present:#x} online={online:#x}");
     }
-    true
 }

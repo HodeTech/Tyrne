@@ -24,6 +24,7 @@ enum Fault {
     LateDuplicate,
     DuplicateTarget,
     WrongTarget,
+    PermutedTargets,
     BadRecord,
     BadState,
     OffAfterReady,
@@ -48,7 +49,7 @@ impl Model {
         }
     }
     fn run(&self, count: u32) -> bool {
-        self.boot.admit(self, count, 10, 32)
+        self.boot.admit(self, count, 10, protocol::STALL_POLLS)
     }
 }
 
@@ -114,7 +115,14 @@ impl Platform for Model {
                 _ => {}
             }
         }
-        Some(1 << id)
+        let target = if self.fault == Fault::PermutedTargets
+            && id >= self.boot.count.load(Ordering::Relaxed) - 2
+        {
+            1 << (id ^ 1)
+        } else {
+            1 << id
+        };
+        protocol::pinned_target(id, target)
     }
 }
 
@@ -205,7 +213,7 @@ fn missing_or_expired_ready_is_terminal_even_if_the_counter_stalls() {
 #[test]
 fn reject_wrong_stack_affinity_or_live_registers() {
     let layout = protocol::Layout {
-        text: 0x1000..0x2000,
+        pc: 0x1000,
         stack: 0x4000..0x8000,
         root: 0x3000,
         tcr: 0x2_b510_3590,
@@ -232,6 +240,7 @@ fn reject_wrong_stack_affinity_or_live_registers() {
         (1, 1 << 33),
         (2, 0x2000),
         (2, 0x1001),
+        (2, 0x1004),
         (3, 0x8000),
         (3, 0x8001),
         (3, 0xbff0),
@@ -243,11 +252,37 @@ fn reject_wrong_stack_affinity_or_live_registers() {
         (8, 0),
         (9, 0),
         (10, 0),
+        (10, layout.enable | 0x200),
     ] {
         let mut invalid = report;
         invalid[slot] = value;
         assert_eq!(layout.target(1, invalid), None);
     }
+}
+
+#[test]
+fn permuted_targets_abort_before_publishing_membership() {
+    for count in [2, 4] {
+        let model = Model::new(Fault::PermutedTargets);
+        assert!(!model.run(count));
+        assert_eq!(model.boot.masks(), ((1 << count) - 1, 0));
+        assert_eq!(model.boot.phase.load(Ordering::Acquire), ABORTED);
+        assert_eq!(model.calls.get(), count - 2);
+    }
+}
+
+#[test]
+fn moving_counter_keeps_full_budget_even_when_some_samples_repeat() {
+    let mut budget = protocol::WaitBudget::new(u64::MAX - 2, 10, 3);
+    for offset in 0..10 {
+        let tick = (u64::MAX - 2).wrapping_add(offset);
+        assert!(budget.within(tick));
+        assert!(budget.within(tick));
+    }
+    assert!(!budget.within(7));
+    let mut stalled = protocol::WaitBudget::new(4, 10, 2);
+    assert!(stalled.within(4));
+    assert!(!stalled.within(4));
 }
 
 #[test]

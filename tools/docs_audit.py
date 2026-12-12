@@ -591,7 +591,11 @@ def check_unsafe(corpus):
         finish()
     annotations = set()
     sources = set(workspace_sources(corpus))
-    for path in sorted(sources):
+    # Private guest proof modules are compiled only in disposable exports.
+    # Check their annotations without allowing workspace redirects to tools.
+    proofs = {path for path in corpus.walk("tools", suffixes=(".rs",))
+              if str(path).endswith("-proof.rs")}
+    for path in sorted(sources | proofs):
         text = corpus.read(path)
         if text is None:
             continue

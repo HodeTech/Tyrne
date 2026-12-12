@@ -108,10 +108,8 @@ el2_to_el1:
     eret
 
 post_eret:
-    /* Now at EL1 regardless of where boot started. From this point
-     * down, every instruction matches the pre-T-013 boot path. */
-
-    /* (3) Set the stack pointer. */
+    /* (3) Select SP_EL1 on both direct EL1 and EL2-drop entry. */
+    msr     spsel, #1
     adrp    x0, __stack_top
     add     x0, x0, :lo12:__stack_top
     mov     sp, x0

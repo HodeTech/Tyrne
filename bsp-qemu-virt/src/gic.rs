@@ -39,6 +39,7 @@ const GICD_ISENABLER_BASE: usize = 0x100;
 const GICD_ICENABLER_BASE: usize = 0x180;
 const GICD_IPRIORITYR_BASE: usize = 0x400;
 const GICD_ITARGETSR_BASE: usize = 0x800;
+const GICD_PIDR2: usize = 0xfe8;
 
 // ── CPU interface register offsets ────────────────────────────────────────────
 
@@ -87,9 +88,10 @@ impl QemuVirtGic {
     ///
     /// # Safety
     ///
-    /// `distributor_base` and `cpu_interface_base` must be the actual
-    /// MMIO bases of a `GICv2` controller; the windows must be
-    /// owned by this kernel. One primary programs global configuration.
+    /// The distributor base must address the mapped QEMU virt GIC
+    /// distributor window. A topology probe may read its `GICv2` ID
+    /// location first. All other operations require both bases to be
+    /// valid kernel-owned `GICv2` windows. One primary programs global configuration.
     /// Each CPU owns its banked registers. After validated admission
     /// any owner may issue an ordered ADR-0053 SGIR command.
     /// The windows must remain mapped for
@@ -117,12 +119,18 @@ impl QemuVirtGic {
     }
 
     /// Configured vCPU count on the QEMU virt `GICv2` model (ADR-0050).
+    /// An unrecognized peripheral ID yields zero and rejects topology.
     pub(crate) fn cpu_count(&self) -> u32 {
         // SAFETY: The constructor establishes the mapped distributor.
-        // TYPER is read-only and requires a volatile register access.
+        // Both offsets are in the first page. PIDR2 and TYPER require
+        // volatile reads. Identify the GICv2 model before trusting TYPER.
         // Audit: UNSAFE-2026-0019.
-        let typer = unsafe { self.read_distributor(GICD_TYPER) };
-        ((typer >> 5) & 7) + 1
+        unsafe {
+            if self.read_distributor(GICD_PIDR2) & 0xf0 != 0x20 {
+                return 0;
+            }
+            ((self.read_distributor(GICD_TYPER) >> 5) & 7) + 1
+        }
     }
 
     /// Run the boot-time programming sequence: disable distributor,
@@ -142,13 +150,13 @@ impl QemuVirtGic {
     /// [`Self::enable`] call.
     ///
     /// **Why `unsafe` is required:** the body performs a long
-    /// sequence of MMIO writes against the distributor and CPU
-    /// interface. Any one of them could fault if the bases are
+    /// sequence of MMIO writes against the distributor. Any one of
+    /// them could fault if the bases are
     /// wrong; the caller must have upheld [`Self::new`]'s contract.
     /// **Invariants upheld:** the sequence matches `GICv2` architecture
     /// spec §4 ("Distributor / CPU interface initialisation"):
     /// disable before reconfigure, mask all SPIs, priorities + targets
-    /// before enable, PMR wide-open last. **Rejected alternatives:**
+    /// before enable. **Rejected alternatives:**
     /// folding init into `new` would prevent the kernel from
     /// sequencing "install vector table first, then init GIC"; that
     /// ordering matters because if `init` faulted, the vector table
@@ -243,13 +251,14 @@ impl QemuVirtGic {
     }
 
     /// Prepare only this CPU's bank and return its observed target byte.
+    /// Report failed remote interrupt setup as `None`.
     ///
     /// # Safety
     ///
     /// Call once on this CPU at EL1 with DAIF masked after distributor
     /// setup. The board must provide banked `GICv2` registers and virtual
     /// timer access. Audit: UNSAFE-2026-0019.
-    pub unsafe fn init_local(&self) -> u32 {
+    pub unsafe fn init_local(&self) -> Option<u32> {
         // SAFETY: Register writes within the banked 0..32 range cannot
         // affect other interfaces. Disable PPIs and the local timer before
         // enabling reception. Safe Rust cannot express these device writes.
@@ -271,6 +280,11 @@ impl QemuVirtGic {
             self.write_cpu_interface(GICC_PMR, 0xFF);
             self.write_cpu_interface(GICC_CTLR, 1);
             core::arch::asm!("dsb sy", "isb", options(nostack));
+            if self.read_cpu_interface(GICC_PMR) <= DEFAULT_PRIORITY_BYTE
+                || self.read_cpu_interface(GICC_CTLR) & 0x201 != 1
+            {
+                return None;
+            }
             #[cfg(feature = "remote-ipc")]
             {
                 // SAFETY: Banked Group 0, one C1 owner. SGI enable may
@@ -282,13 +296,11 @@ impl QemuVirtGic {
                 if self.read_distributor(GICD_ISENABLER_BASE) & 0xe != 0xe
                     || self.read_distributor(0x80) & 0xe != 0
                     || self.read_distributor(GICD_IPRIORITYR_BASE) & 0xffff_ff00 != 0xa0a0_a000
-                    || self.read_cpu_interface(GICC_PMR) <= 0xa0
-                    || self.read_cpu_interface(GICC_CTLR) & 0x201 != 1
                 {
-                    crate::cpu::park();
+                    return None;
                 }
             }
-            self.read_distributor(GICD_ITARGETSR_BASE) & 0xff
+            Some(self.read_distributor(GICD_ITARGETSR_BASE) & 0xff)
         }
     }
 

@@ -261,6 +261,8 @@ pub(super) fn retire(here: &Local, local: &Bank, slot: usize) -> bool {
     mark(here.id(), 4);
     deliveries == 2
         && if r == 0 {
+            // The first send vacates client slot 2 and advances generation
+            // zero. The reply moves the ticket back into that slot at one.
             owns_ticket(&table, CapHandle::from_raw(2, 1), owner)
         } else {
             table.lookup(CapHandle::from_raw(2, 0)).is_err()

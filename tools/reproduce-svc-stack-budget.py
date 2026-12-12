@@ -67,16 +67,15 @@ def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK
             names[address] = name
 
     walker = 'tyrne_bsp_qemu_virt::mmu::walk_or_alloc_table'
-    inlined = 'tyrne_bsp_qemu_virt::mmu::walk_and_install_leaf'
     provider = ' as tyrne_hal::mmu::FrameProvider>::alloc_frame'
 
     def resolve_indirect(function, operation, register, previous):
-        if function in (walker, inlined) and entry == 'tyrne_run_ready' and stem.endswith(('-memory', '-memory-console')):
-            if function == walker:
-                assert (operation, register) == ('blr', 'x8') and previous == ('ldr', 'x8, [x22, #0x18]'), previous
+        if function == walker and entry in ('tyrne_run_ready', 'tyrne_svc_entry', 'syscall_entry'):
+            if stem.startswith('debug-'):
+                assert (operation, register) == ('blr', 'x8') and previous == ('ldr', 'x8, [x21, #0x18]'), previous
             else:
-                assert (operation, register) == ('blr', 'x6')
-            return prefix('<tyrne_bsp_qemu_virt::mmu::shared::owner::Tables' + provider)
+                assert (operation, register) == ('blr', 'x4')
+            return prefix('<tyrne_bsp_qemu_virt::mmu::NullFrameProvider' + provider)
         if 'syscall::dispatch::dispatch' in function and operation == 'blr' and register == 'x8':
             assert previous == ('ldr', 'x8, [x8, #0x18]'), previous
             return exact(uart_name)
@@ -140,13 +139,13 @@ def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK
             if op in ('blr', 'br'):
                 target = resolve_indirect(function, op, args, previous_indirect_load)
                 targets = {target}
-                if function in (walker, inlined):
+                if function == walker:
                     # Masked run phase. The allocator supplies the inventory
                     # before map. The walker only sees Tables or the null
                     # provider used on a non-allocating walk.
                     # Include even the boot PMM in the upper bound.
                     targets.update(addr for name, addr in symbols.items() if provider in name)
-                    assert len(targets) == 3
+                    assert len(targets) == (3 if '-memory' in stem else 2)
                 # The same indirect console call has two possible vtables
                 # in run mode. Include even the currently empty peer sink.
                 if entry == 'tyrne_svc_entry' and 'syscall::dispatch::dispatch' in function:

@@ -231,6 +231,12 @@ pub enum AddressSpaceError {
     /// `destroy_address_space` and by the cap-gated `cap_map` /
     /// `cap_unmap` wrappers when the cap's handle has gone stale.
     StaleHandle,
+    /// An isolated management domain already has a live AS for this root.
+    DuplicateRoot,
+    /// An isolated address space was constructed with a different root.
+    RootMismatch,
+    /// The isolated management domain identity counter cannot advance.
+    IsolatedDomainsExhausted,
     /// PMM exhausted: the underlying [`FrameProvider::alloc_frame`]
     /// returned `None`. Returned by [`cap_create_address_space`]
     /// when no physical frame is available for the new root
@@ -343,63 +349,6 @@ pub(crate) fn get_address_space_mut<M: Mmu>(
     handle: AddressSpaceHandle,
 ) -> Option<&mut AddressSpace<M>> {
     arena.get_mut(handle.slot())
-}
-
-/// Activate the address space named by `handle` on the current CPU.
-///
-/// Looks up the [`AddressSpace<M>`] in `arena`, then invokes
-/// [`Mmu::activate`] on its inner BSP-specific value. Used by the
-/// scheduler activation hook (T-018 commit 4) — the BSP wraps a
-/// call to this function as the closure passed to [`yield_now`] /
-/// [`ipc_send_and_yield`] / [`ipc_recv_and_yield`] / [`start`] (T-018
-/// commit 5).
-///
-/// **Stale-handle behaviour.** Returns silently if `handle` is stale
-/// (the underlying [`Arena::get`] returns `None`) **in release**.
-/// In debug builds a `debug_assert!` fires with the handle for
-/// diagnostics.
-///
-/// A stale handle on the context-switch path indicates a kernel
-/// programming error (the scheduler's `task_address_space_handles`
-/// array points at a freed arena slot — which is structurally
-/// unreachable in v1 because the scheduler only stores handles
-/// returned by live `create_address_space` calls and v1 has no
-/// `destroy_address_space` caller path that races with the
-/// activation hook). Panicking unconditionally would abort the
-/// kernel with interrupts masked (the activation hook
-/// always runs under one — see `yield_now` /
-/// `ipc_recv_and_yield` / `start` in `kernel/src/sched/mod.rs`),
-/// which is worse than continuing on the previously-active AS:
-/// the panic handler may not be able to reach the console under
-/// interrupts-disabled discipline, leaving the kernel in a
-/// silent-halt state. The release-build silent no-op is the
-/// fail-soft trade-off; the debug-build assert catches
-/// development-time regressions.
-///
-/// Crate-level (`pub`) because the BSP's activation closure invokes
-/// it; the kernel-side surface does not otherwise expose
-/// [`Mmu::activate`] outside the cap-gated `cap_*` wrappers.
-///
-/// [yield_now]: crate::sched::yield_now
-/// [ipc_send_and_yield]: crate::sched::ipc_send_and_yield
-/// [ipc_recv_and_yield]: crate::sched::ipc_recv_and_yield
-/// [start]: crate::sched::start
-pub fn activate_address_space_handle<M: Mmu>(
-    arena: &AddressSpaceArena<M>,
-    handle: AddressSpaceHandle,
-    mmu: &M,
-) {
-    if let Some(as_) = get_address_space(arena, handle) {
-        mmu.activate(as_.inner());
-    } else {
-        // Stale handle — see the doc-comment for the rationale of
-        // fail-soft (no-op in release) + debug-build assert.
-        debug_assert!(
-            false,
-            "activate_address_space_handle: stale handle {handle:?} — \
-             scheduler's task_address_space_handles invariant violated"
-        );
-    }
 }
 
 // ── Capability-gated wrappers (T-018 commit 3) ────────────────────────────────
@@ -830,10 +779,12 @@ mod tests {
             } else {
                 FakeMmu::new()
             };
-            let mut store = super::isolated::Isolated::<FakeMmu>::default();
+            let mut store = super::isolated::Isolated::<FakeMmu>::new().unwrap();
             let root = frame(0x4000);
             let mut frames = VecFrameProvider::default();
-            let id = store.register(fake_inner(&mmu, root)).unwrap();
+            let id = store
+                .register(&mmu, root, || fake_inner(&mmu, root))
+                .unwrap();
             let pages = [VirtAddr(0x1000), VirtAddr(0x2000)];
             for page in pages {
                 store
@@ -870,16 +821,108 @@ mod tests {
             assert_eq!(removed, Ok(frame(0x3000)));
             assert!(store.unmap_pair(id, &mmu, pages).iter().all(Result::is_err));
             assert_eq!(mmu.tlb_all_count(), before + 1);
-            store.retire(id).unwrap();
-            let fresh = store.register(fake_inner(&mmu, root)).unwrap();
+            store.retire(&mmu, id).unwrap();
+            let fresh = store
+                .register(&mmu, root, || fake_inner(&mmu, root))
+                .unwrap();
             assert!(fresh != id, "retired registration reused");
-            assert!(store.resolve(id).is_err());
+            assert!(store.resolve(&mmu, id).is_err());
             assert!(store.unmap(id, &mmu, pages[1]).is_err());
-            assert!(store.retire(id).is_err());
-            assert!(store.resolve(fresh).is_ok());
+            assert!(store.retire(&mmu, id).is_err());
+            assert!(store.resolve(&mmu, fresh).is_ok());
             assert_eq!(mmu.tlb_all_count(), before + 1);
-            store.retire(fresh).unwrap();
+            store.retire(&mmu, fresh).unwrap();
         }
+    }
+
+    #[test]
+    fn isolated_registration_cannot_cross_domains() {
+        use super::isolated::Isolated;
+
+        // Each simulated MMU owns its own context. Match the numerical root
+        // and slot generations so only the domain distinguishes the grants.
+        let first_mmu = FakeMmu::new();
+        let mmu = FakeMmu::new();
+        let mut first = Isolated::new().unwrap();
+        let mut second = Isolated::new().unwrap();
+        let root = frame(0x4000);
+        let first_id = first
+            .register(&first_mmu, root, || fake_inner(&first_mmu, root))
+            .unwrap();
+        let second_id = second
+            .register(&mmu, root, || fake_inner(&mmu, root))
+            .unwrap();
+        let va = VirtAddr(0x1000);
+        let leaf = frame(0x2000);
+
+        assert!(matches!(
+            second.resolve(&mmu, first_id),
+            Err(AddressSpaceError::StaleHandle)
+        ));
+        assert_eq!(
+            second.map(
+                first_id,
+                &mmu,
+                &mut VecFrameProvider::default(),
+                va,
+                leaf,
+                MappingFlags::USER
+            ),
+            Err(AddressSpaceError::StaleHandle)
+        );
+        assert_eq!(
+            second.unmap(first_id, &mmu, va),
+            Err(AddressSpaceError::StaleHandle)
+        );
+        assert_eq!(
+            second.unmap_pair(first_id, &mmu, [va, VirtAddr(0x2000)]),
+            [Err(AddressSpaceError::StaleHandle); 2]
+        );
+        assert_eq!(
+            second.retire(&mmu, first_id),
+            Err(AddressSpaceError::StaleHandle)
+        );
+        assert!(second.resolve(&mmu, second_id).is_ok());
+        assert_eq!(mmu.tlb_all_count(), 0);
+        assert!(mmu.tlb_address_invalidations().is_empty());
+    }
+
+    #[test]
+    fn isolated_duplicate_root_is_rejected_before_construction() {
+        let mmu = FakeMmu::new();
+        let mut store = super::isolated::Isolated::new().unwrap();
+        let root = frame(0x4000);
+        let id = store
+            .register(&mmu, root, || fake_inner(&mmu, root))
+            .unwrap();
+        let duplicate = store.register(&mmu, root, || panic!("duplicate constructor called"));
+        assert!(matches!(duplicate, Err(AddressSpaceError::DuplicateRoot)));
+        assert_eq!(
+            mmu.address_space_root(store.resolve(&mmu, id).unwrap()),
+            root
+        );
+    }
+
+    #[test]
+    fn isolated_registration_refuses_root_mismatch_and_checks_capacity_first() {
+        let mmu = FakeMmu::new();
+        let mut store = super::isolated::Isolated::new().unwrap();
+        let mismatch = store.register(&mmu, frame(0x1000), || fake_inner(&mmu, frame(0x2000)));
+        assert!(matches!(mismatch, Err(AddressSpaceError::RootMismatch)));
+
+        for i in 1..=super::ADDRESS_SPACE_ARENA_CAPACITY {
+            let root = frame(i * tyrne_hal::PAGE_SIZE);
+            assert!(store
+                .register(&mmu, root, || fake_inner(&mmu, root))
+                .is_ok());
+        }
+        let extra = frame(0x10000);
+        assert!(matches!(
+            store.register(&mmu, extra, || panic!(
+                "exhausted registration called constructor"
+            )),
+            Err(AddressSpaceError::ArenaFull)
+        ));
     }
 
     #[test]

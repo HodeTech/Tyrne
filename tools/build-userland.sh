@@ -57,5 +57,9 @@ if [[ ! -f "$ELF" ]]; then
     exit 1
 fi
 
+# A failed conversion must leave no valid profile marker.
+MARKER="userland/hello/hello.profile.bin"
+rm -f "$MARKER"
 "$OBJCOPY" -O binary "$ELF" "$BIN"
+printf '%s' "$PROFILE" > "$MARKER"
 echo "build-userland: wrote $BIN ($(wc -c < "$BIN" | tr -d ' ') bytes)" >&2

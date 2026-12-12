@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 import time
 
+from qemu_source import extract_archive, head_archive
+
 ROOT = Path(__file__).resolve().parents[1]
 pre = runpy.run_path(str(ROOT / "tools/test-preempt.py"))
 irq, guest, replace, require, words = (pre[k] for k in ("irq", "guest", "replace", "require", "words"))
@@ -90,8 +92,7 @@ def private(tree):
             load + "    cmp w5, #5\n    b.eq tyrne_run_stop\n    str w1, [x3, #0xf00]")
     replace(vectors, "    stlr w1, [x3]", load + """    cmp w5, #7
     b.ne 5f
-    cbnz x2, tyrne_rejected
-5:  stlr w1, [x3]""")
+""" + pre["MISSING_ACK_TAIL"])
 
 
 def snapshot(req, symbols, case):
@@ -133,6 +134,8 @@ def observed(req, symbols, args):
     if case in ("no-stop", "missing"):
         expected[1] = 0
     if words(req, symbols, "TYRNE_STOPPED", args.smp) != expected:
+        return False
+    if not pre["terminal_cpus"](req, symbols, args.smp, (1,) if case == "no-stop" else ()):
         return False
     args.final = snapshot(req, symbols, case)
     time.sleep(.075)
@@ -315,25 +318,25 @@ def exercise(elf, n, console, case):
     return args.busy
 
 
-def matrix(description, feature, cases_all, marker, inject, trial, check_image, members, check_private=None):
+def matrix(description, feature, cases_all, marker, inject, trial, check_image, members,
+           check_private=None, console_controls=()):
     """Build clean guests and single-byte-selected controls in separate exports."""
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--case", choices=cases_all)
     args = parser.parse_args()
+    archive = head_archive(ROOT)
     dest = args.artifacts.resolve()
     dest.mkdir(parents=True, exist_ok=True)
-    tree_id = subprocess.check_output(["git", "write-tree"], cwd=ROOT, text=True).strip()
-    print("Source tree", tree_id, flush=True)
-    archive = subprocess.check_output(["git", "archive", tree_id], cwd=ROOT)
     llvm = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], cwd=ROOT, text=True).strip()).parent / "bin"
     for controls in (False, True):
-        cases = cases_all[1:] if controls else cases_all[:1]
-        if args.case and args.case not in cases:
+        cases = [case for case in (cases_all[1:] if controls else cases_all[:1])
+                 if not args.case or args.case == case]
+        if not cases:
             continue
         with tempfile.TemporaryDirectory(prefix="tyrne-run-") as tmp:
             tree = Path(tmp)
-            subprocess.run(["tar", "-xf", "-"], input=archive, cwd=tree, check=True)
+            extract_archive(archive, tree)
             if controls:
                 inject(tree)
             target = tree / "target"
@@ -341,7 +344,10 @@ def matrix(description, feature, cases_all, marker, inject, trial, check_image, 
             for profile in ("debug", "release"):
                 flags = ["--release"] if profile == "release" else []
                 subprocess.run(["tools/build-userland.sh", *flags], cwd=tree, env=env, check=True)
-                for console in ((False,) if controls else (False, True)):
+                for console in (False, True):
+                    selected = [case for case in cases if not controls or not console or case in console_controls]
+                    if not selected:
+                        continue
                     features = ["--features", feature + (",debug-console" if console else "")]
                     if not controls:
                         subprocess.run(["cargo", "clippy", "--target", "aarch64-unknown-none", "-p",
@@ -354,10 +360,8 @@ def matrix(description, feature, cases_all, marker, inject, trial, check_image, 
                         # byte changes between private runs.
                         check_private(subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn",
                                                                "--print-imm-hex", built], text=True))
-                    for case in cases:
-                        if args.case and args.case != case:
-                            continue
-                        label = case if controls else ("on" if console else "off")
+                    for case in selected:
+                        label = case + ("-on" if console else "") if controls else ("on" if console else "off")
                         elf = dest / f"{profile}-{label}.elf"
                         if controls:
                             data = built.read_bytes()
@@ -373,11 +377,11 @@ def matrix(description, feature, cases_all, marker, inject, trial, check_image, 
 
 def check_image(dis, elf, console):
     irq.check_frame(dis, preempt=True)
-    for count in (1, 2, 4):
+    for count in (1, 2, 3, 4):
         busy = sum(exercise(elf, count, console, "normal") for _ in range(1 if count == 1 else 3))
         require(count == 1 or busy > 0, "no work SGI during EL0 execution")
 
 
 if __name__ == "__main__":
     matrix(__doc__, "remote-ipc", CASES, MARKER, private, exercise, check_image,
-           lambda case: 4 if case == "panic" else 2)
+           lambda case: 4 if case == "panic" else 2, console_controls=("panic", "missing"))

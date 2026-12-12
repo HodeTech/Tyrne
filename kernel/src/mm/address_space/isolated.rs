@@ -8,11 +8,19 @@ use super::{
     CapabilityTable, FrameProvider, MappingFlags, Mmu, PhysFrame, VirtAddr,
 };
 use crate::cap::Capability;
+use core::num::NonZeroUsize;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
-/// Relative to this management domain, including both generations.
+// Relaxed ordering suffices for uniqueness. Each store publishes its own state.
+// The BSP creates its sole domain before starting any peer.
+static NEXT_DOMAIN: AtomicUsize = AtomicUsize::new(1);
+
+/// Identity of one live root in this management domain, including both generations.
 /// Deliberately omit Debug to keep both management handles private.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct Registration {
+    domain: NonZeroUsize,
+    root: PhysFrame,
     cap: CapHandle,
     handle: AddressSpaceHandle,
 }
@@ -20,33 +28,76 @@ pub struct Registration {
 /// Exclusive manager for unpublished, nondelegable isolated roots.
 /// Share only inert hardware identities with authorized readers.
 pub struct Isolated<M: Mmu> {
+    domain: NonZeroUsize,
     table: CapabilityTable,
     arena: AddressSpaceArena<M>,
 }
 
-impl<M: Mmu> Default for Isolated<M> {
-    fn default() -> Self {
-        Self {
-            table: CapabilityTable::new(),
-            arena: AddressSpaceArena::new(),
-        }
-    }
-}
-
 impl<M: Mmu> Isolated<M> {
-    /// Record an already constructed root, retaining the only capability.
+    /// Create an empty management domain.
     ///
     /// # Errors
     ///
-    /// Return the allocation failure. No registration escapes on error.
-    pub fn register(&mut self, inner: M::AddressSpace) -> Result<Registration, Error> {
+    /// Return [`Error::IsolatedDomainsExhausted`] before a domain identity could repeat.
+    pub fn new() -> Result<Self, Error> {
+        let domain = NEXT_DOMAIN
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+                next.checked_add(1)
+            })
+            .ok()
+            .and_then(NonZeroUsize::new)
+            .ok_or(Error::IsolatedDomainsExhausted)?;
+        Ok(Self {
+            domain,
+            table: CapabilityTable::new(),
+            arena: AddressSpaceArena::new(),
+        })
+    }
+
+    /// Construct and record a root after checking capacity and root uniqueness.
+    ///
+    /// The constructor must return a space at `root`. The caller keeps
+    /// responsibility for the physical inventory throughout.
+    ///
+    /// # Errors
+    ///
+    /// Reject a duplicate root or exhausted storage before calling `create`.
+    /// Reject a constructor result whose root differs from `root`.
+    pub fn register(
+        &mut self,
+        mmu: &M,
+        root: PhysFrame,
+        create: impl FnOnce() -> M::AddressSpace,
+    ) -> Result<Registration, Error> {
+        if self
+            .arena
+            .values()
+            .any(|space| space.root_frame(mmu) == root)
+        {
+            return Err(Error::DuplicateRoot);
+        }
+        if self.arena.is_full() {
+            return Err(Error::ArenaFull);
+        }
+        if self.table.is_full() {
+            return Err(Error::CapError(super::CapError::CapsExhausted));
+        }
+        let inner = create();
+        if mmu.address_space_root(&inner) != root {
+            return Err(Error::RootMismatch);
+        }
         let handle =
             create_address_space(&mut self.arena, AddressSpace::from_mmu_address_space(inner))?;
         match self.table.insert_root(Capability::new(
             CapRights::empty(),
             CapObject::AddressSpace(handle),
         )) {
-            Ok(cap) => Ok(Registration { cap, handle }),
+            Ok(cap) => Ok(Registration {
+                domain: self.domain,
+                root,
+                cap,
+                handle,
+            }),
             Err(error) => {
                 destroy_address_space(&mut self.arena, handle)?;
                 Err(Error::CapError(error))
@@ -54,16 +105,18 @@ impl<M: Mmu> Isolated<M> {
         }
     }
 
-    /// Check both generations in this domain. This is no backing lease.
+    /// Check the domain, both generations, and the live root.
     ///
     /// # Errors
     ///
     /// Reject stale or mismatched identities before using the root.
-    pub fn resolve(&self, id: Registration) -> Result<&M::AddressSpace, Error> {
-        if resolve_address_space_cap(&self.table, id.cap)? != id.handle {
+    pub fn resolve(&self, mmu: &M, id: Registration) -> Result<&M::AddressSpace, Error> {
+        if id.domain != self.domain || resolve_address_space_cap(&self.table, id.cap)? != id.handle
+        {
             return Err(Error::StaleHandle);
         }
         get_address_space(&self.arena, id.handle)
+            .filter(|space| space.root_frame(mmu) == id.root)
             .map(AddressSpace::inner)
             .ok_or(Error::StaleHandle)
     }
@@ -82,7 +135,7 @@ impl<M: Mmu> Isolated<M> {
         frame: PhysFrame,
         flags: MappingFlags,
     ) -> Result<(), Error> {
-        self.resolve(id)?;
+        self.resolve(mmu, id)?;
         cap_map(
             &self.table,
             id.cap,
@@ -96,25 +149,27 @@ impl<M: Mmu> Isolated<M> {
     }
 
     /// Remove one leaf after checking the complete registration.
+    /// A shared-domain driver also checks its allowed backing before removal.
     ///
     /// # Errors
     ///
     /// Reject stale authority and propagate the ordinary removal errors.
     pub fn unmap(&mut self, id: Registration, mmu: &M, va: VirtAddr) -> Result<PhysFrame, Error> {
-        self.resolve(id)?;
+        self.resolve(mmu, id)?;
         cap_unmap(&self.table, id.cap, mmu, &mut self.arena, va)
     }
 
     /// Remove two leaves with one full invalidation. Each result reports
     /// its own commit, even if only one leaf was present. Neither frame
-    /// escapes before the common completion point.
+    /// escapes before the common completion point. A shared-domain driver
+    /// checks the allowed backing for each leaf before removing it.
     pub fn unmap_pair(
         &mut self,
         id: Registration,
         mmu: &M,
         pages: [VirtAddr; 2],
     ) -> [Result<PhysFrame, Error>; 2] {
-        if let Err(error) = self.resolve(id) {
+        if let Err(error) = self.resolve(mmu, id) {
             return [Err(error); 2];
         }
         let Some(space) = get_address_space_mut(&mut self.arena, id.handle) else {
@@ -140,8 +195,8 @@ impl<M: Mmu> Isolated<M> {
     /// # Errors
     ///
     /// Reject a stale registration before consuming the capability.
-    pub fn retire(&mut self, id: Registration) -> Result<(), Error> {
-        self.resolve(id)?;
+    pub fn retire(&mut self, mmu: &M, id: Registration) -> Result<(), Error> {
+        self.resolve(mmu, id)?;
         self.table.cap_drop(id.cap).map_err(Error::CapError)?;
         destroy_address_space(&mut self.arena, id.handle)?;
         Ok(())

@@ -16,6 +16,18 @@ mod memory_layout;
 use memory_layout::{KERNEL_IMAGE_START, KERNEL_LINK_OFFSET, PMM_EXTENT_END, PMM_EXTENT_START};
 
 fn main() {
+    // Reject incompatible images before rustc expands competing modes.
+    let enabled = |key: &str| std::env::var_os(format!("CARGO_FEATURE_{key}")).is_some();
+    let irq = enabled("IRQ_CHECK");
+    let preempt = enabled("PREEMPT");
+    if (irq && preempt)
+        || ((irq || preempt)
+            && (enabled("PERF_BENCH") || enabled("MMU_RANGE_TEST") || enabled("SMP_BAD_TOKEN")))
+    {
+        println!("cargo::error=select one dedicated run mode (irq-check or preempt), without perf-bench, mmu-range-test or smp-bad-token");
+        return;
+    }
+
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
         .expect("CARGO_MANIFEST_DIR must be set by Cargo when running build scripts");
 
@@ -25,9 +37,9 @@ fn main() {
         ("PMM_EXTENT_START", PMM_EXTENT_START as u64),
         ("PMM_EXTENT_END", PMM_EXTENT_END as u64),
     ] {
-        println!("cargo:rustc-link-arg=--defsym={symbol}={value:#x}");
+        println!("cargo:rustc-link-arg-bins=--defsym={symbol}={value:#x}");
     }
-    println!("cargo:rustc-link-arg=-T{manifest_dir}/linker.ld");
+    println!("cargo:rustc-link-arg-bins=-T{manifest_dir}/linker.ld");
     println!("cargo:rerun-if-changed=linker.ld");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/memory_layout.rs");
@@ -36,6 +48,11 @@ fn main() {
     println!("cargo:rerun-if-changed=src/vectors.s");
     println!("cargo:rerun-if-changed=src/run_vectors.s");
     println!("cargo:rerun-if-changed=src/ipc_users.s");
+
+    if irq || preempt {
+        // The run images carry their own trusted register-only programs.
+        return;
+    }
 
     // Userland image (ADR-0039 / T-027): `main.rs` embeds this via
     // `include_bytes!`. It is produced by `tools/build-userland.sh`
@@ -50,4 +67,15 @@ fn main() {
          Run `tools/build-userland.sh` before `cargo kernel-build` \
          (ADR-0039); `tools/smoke.sh` and CI do this automatically."
     );
+    let marker = format!("{manifest_dir}/../userland/hello/hello.profile.bin");
+    println!("cargo:rerun-if-changed={marker}");
+    let profile = std::env::var("PROFILE").expect("Cargo must supply PROFILE");
+    let flag = if profile == "release" {
+        " --release"
+    } else {
+        ""
+    };
+    if std::fs::read_to_string(marker).as_deref().ok() != Some(profile.as_str()) {
+        println!("cargo::error=missing or mismatched userland profile, run tools/build-userland.sh{flag}");
+    }
 }

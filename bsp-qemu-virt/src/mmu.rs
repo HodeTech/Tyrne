@@ -72,6 +72,21 @@ fn bootstrap_table(frame: PhysFrame) -> bool {
     (start..end).contains(&frame.addr())
 }
 
+pub(crate) fn bootstrap_roots() -> [PhysAddr; 2] {
+    // SAFETY: linker.ld reserves this aligned TTBR1 L0 frame for the boot
+    // lifetime. Only the symbol's address is used to identify the frame.
+    // Rust storage cannot name a linker-reserved frame. Audit: UNSAFE-2026-0028
+    // and UNSAFE-2026-0034.
+    unsafe extern "C" {
+        static __boot_pt_l0_hh: [u64; ENTRIES_PER_TABLE];
+    }
+    [
+        core::ptr::addr_of!(crate::__boot_pt_l0),
+        core::ptr::addr_of!(__boot_pt_l0_hh),
+    ]
+    .map(|root| tyrne_hal::kernel_va_to_phys(VirtAddr(root as usize)))
+}
+
 // All instances, including copies and fresh constructors, use this one
 // irreversible boot boundary. Only CPU 0 can edit, synchronously, before
 // sealing. Thus there is no racing editor between the check and the write.
@@ -249,6 +264,10 @@ impl QemuVirtAddressSpace {
     /// After retiring that regime, `kernel_main_high` uses this
     /// constructor to preserve the populated bootstrap descriptors.
     ///
+    /// # Panics
+    ///
+    /// Panics if `root` is neither of the two linker-reserved L0 tables.
+    ///
     /// # Safety
     ///
     /// The caller must guarantee that `root` is a valid, **populated**
@@ -270,8 +289,8 @@ impl QemuVirtAddressSpace {
     /// `from_existing_root` requires populated, live backing. Both
     /// contracts rely on the caller to establish the memory invariants.
     ///
-    /// v1's only caller is `bsp-qemu-virt/src/main.rs::kernel_main_high`,
-    /// which derives `root` from the `__boot_pt_l0` linker symbol — the L0
+    /// The boot path in `kernel_main_high` derives
+    /// `root` from the `__boot_pt_l0` linker symbol — the L0
     /// frame `mmu_bootstrap` populated as the low-identity root. **Post-T-022
     /// (ADR-0033) the wrap runs *after* `kernel_main_high` frees `TTBR0_EL1`
     /// (null + `EPD0 = 1`)**, so the root is a populated-but-uninstalled
@@ -284,6 +303,7 @@ impl QemuVirtAddressSpace {
     /// [adr-0028]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md
     #[must_use]
     pub unsafe fn from_existing_root(root: PhysFrame) -> Self {
+        assert!(bootstrap_roots().contains(&root.addr()));
         Self {
             root,
             #[cfg(feature = "memory-check")]
@@ -297,6 +317,12 @@ impl QemuVirtAddressSpace {
 /// `kernel_main_high` constructs an ordinary driver without edit authority after sealing. Its operations
 /// use caller-supplied table backing and core-local MMU state.
 /// Task roots use TTBR0, while TTBR1 supplies the shared kernel half.
+///
+/// `map` and `unmap` check VA alignment and address bounds first. `map`
+/// then checks flags. Both check edit authority before walking tables, so
+/// a protected tree takes precedence over descriptor and allocation errors.
+/// `translate` checks the lease for an isolated tree before VA bounds or
+/// descriptor state. An ordinary read may still inspect a frozen tree.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct QemuVirtMmu {
     #[cfg(feature = "memory-check")]
@@ -313,18 +339,29 @@ impl QemuVirtMmu {
         }
     }
 
-    fn editable(
+    fn map_path(
         self,
         space: QemuVirtAddressSpace,
         va: VirtAddr,
-        mapping: Option<(PhysFrame, MappingFlags)>,
-    ) -> bool {
+        page: PhysFrame,
+        flags: MappingFlags,
+    ) -> Option<Walk> {
         #[cfg(feature = "memory-check")]
         if space.generation != 0 || self.permit.is_some() {
-            return self.permit.is_some_and(|p| p.edit(&space, va, mapping));
+            return self.permit?.map_path(&space, va, page, flags);
         }
-        let _ = (self, va, mapping);
-        boot_editable(space.root)
+        let _ = (self, va, page, flags);
+        boot_editable(space.root).then_some(Walk::MapAllocating)
+    }
+
+    fn unmap_path(self, space: QemuVirtAddressSpace, va: VirtAddr) -> Option<Walk> {
+        #[cfg(feature = "memory-check")]
+        if space.generation != 0 || self.permit.is_some() {
+            let expected = self.permit?.expected_leaf(&space, va)?;
+            return Some(Walk::Unmap(Some(expected)));
+        }
+        let _ = (self, va);
+        boot_editable(space.root).then_some(Walk::Unmap(None))
     }
 }
 
@@ -391,7 +428,13 @@ unsafe impl Mmu for QemuVirtMmu {
         if !va.0.is_multiple_of(PAGE_SIZE) {
             return Err(MmuError::MisalignedAddress);
         }
-        if !ttbr0_contains(va) || !output_address_fits(pa.addr()) {
+        if !ttbr0_contains(va)
+            || !output_address_fits(pa.addr())
+            || (flags.contains(MappingFlags::USER)
+                && tyrne_hal::mmu::KERNEL_HIGH_HALF_OFFSET
+                    .checked_add(pa.as_usize())
+                    .is_none())
+        {
             return Err(MmuError::AddressOutOfRange);
         }
 
@@ -409,9 +452,12 @@ unsafe impl Mmu for QemuVirtMmu {
             return Err(MmuError::InvalidFlags);
         }
 
-        if !self.editable(*as_, va, Some((pa, flags))) || bootstrap_table(pa) {
+        if bootstrap_table(pa) {
             return Err(MmuError::ProtectedTable);
         }
+        let path = self
+            .map_path(*as_, va, pa, flags)
+            .ok_or(MmuError::ProtectedTable)?;
 
         // Walk L0 → L1 → L2, allocating intermediate tables when needed,
         // then write the L3 page descriptor for the (va, pa, flags)
@@ -434,10 +480,8 @@ unsafe impl Mmu for QemuVirtMmu {
         // method returns. options(nostack, nomem) is *not* applicable
         // here; the asm is `core::ptr::write_volatile` on raw
         // pointers, not inline asm. Audit: UNSAFE-2026-0025.
-        unsafe {
-            walk_and_install_leaf(as_.root, va, pa, flags, frames, /* unmap */ false)
-        }
-        .map(|_| MapperFlush::new(va, as_.root))
+        unsafe { walk_and_install_leaf(as_.root, va, pa, flags, frames, path) }
+            .map(|_| MapperFlush::new(va, as_.root))
     }
 
     fn unmap(
@@ -451,20 +495,19 @@ unsafe impl Mmu for QemuVirtMmu {
         if !ttbr0_contains(va) {
             return Err(MmuError::AddressOutOfRange);
         }
-        if !self.editable(*as_, va, None) {
-            return Err(MmuError::ProtectedTable);
-        }
-        // SAFETY: same argument as `map`, but on the unmap path: walk
-        // to the L3 leaf, capture the frame the descriptor pointed at,
-        // clear the descriptor (zero invalidates the entry per ARM ARM
+        let path = self.unmap_path(*as_, va).ok_or(MmuError::ProtectedTable)?;
+        // SAFETY: As in map, the retained root and checked indices provide
+        // live in-bounds descriptor backing. Shared edits additionally require
+        // the closed permit and the leaf frame in the owner's inventory.
+        // Clear the descriptor only after checking that frame (zero invalidates it per ARM ARM
         // §D5.3 — bit 0 = 0 = invalid). No intermediate-table
         // allocation; `frames` is unused on the unmap path. Per-VA
-        // TLB invalidate via `MapperFlush`. With `unmap = true`, the
+        // TLB invalidate via `MapperFlush`. For removal the
         // walker never reads its `pa` argument: reuse the already-valid
         // root frame instead of constructing and unwrapping a dummy zero
         // frame. Allowing unwrap here would weaken this non-init path for
-        // no benefit. Root/table ownership and lifetime remain unchanged.
-        // Audit: UNSAFE-2026-0025.
+        // no benefit. A software mapping record cannot clear a hardware
+        // descriptor. Audit: UNSAFE-2026-0025 and UNSAFE-2026-0049.
         let pa = unsafe {
             walk_and_install_leaf(
                 as_.root,
@@ -472,7 +515,7 @@ unsafe impl Mmu for QemuVirtMmu {
                 /* pa: ignored on unmap */ as_.root,
                 MappingFlags::empty(),
                 &mut NullFrameProvider,
-                /* unmap */ true,
+                path,
             )
         }?;
         Ok((MapperFlush::new(va, as_.root), pa))
@@ -497,7 +540,7 @@ unsafe impl Mmu for QemuVirtMmu {
         let l2_idx = va_index(va, VA_L2_SHIFT);
         let l3_idx = va_index(va, VA_L3_SHIFT);
 
-        // Read-only L0 → L2 walk. `walk_or_alloc_table(.., unmap = true)` is
+        // Read-only L0 → L2 walk. `Walk::Translate` is
         // the no-allocate, read-only level step: it returns `NotMapped` for
         // an empty slot and `BlockMapped` for a block descriptor, and never
         // touches its `FrameProvider` (hence `NullFrameProvider`). `translate`
@@ -514,14 +557,10 @@ unsafe impl Mmu for QemuVirtMmu {
         // roots remain live and immutable once published.
         // Audit: UNSAFE-2026-0025 (read-only walk).
         let l3_table = unsafe {
-            let l1 = walk_or_alloc_table(
-                as_.root,
-                l0_idx,
-                &mut NullFrameProvider,
-                /* unmap */ true,
-            )?;
-            let l2 = walk_or_alloc_table(l1, l1_idx, &mut NullFrameProvider, true)?;
-            walk_or_alloc_table(l2, l2_idx, &mut NullFrameProvider, true)?
+            let l1 =
+                walk_or_alloc_table(as_.root, l0_idx, &mut NullFrameProvider, Walk::Translate)?;
+            let l2 = walk_or_alloc_table(l1, l1_idx, &mut NullFrameProvider, Walk::Translate)?;
+            walk_or_alloc_table(l2, l2_idx, &mut NullFrameProvider, Walk::Translate)?
         };
 
         // Read the L3 leaf descriptor through the high-half direct map.
@@ -639,9 +678,17 @@ const fn va_index(va: VirtAddr, shift: u32) -> usize {
     (((va.0 as u64) >> shift) & VA_INDEX_MASK) as usize
 }
 
+#[derive(Clone, Copy)]
+enum Walk {
+    MapAllocating,
+    MapExisting,
+    Unmap(Option<PhysFrame>),
+    Translate,
+}
+
 /// Walk the L0 → L1 → L2 → L3 path for `va`, then either install a
-/// page descriptor (when `unmap` is `false`) or clear the existing one
-/// (when `unmap` is `true`). Returns the leaf physical frame on the
+/// page descriptor or clear the existing one.
+/// Returns the leaf physical frame on the
 /// unmap path; returns `pa` on the map path (carried for symmetry but
 /// the caller already has it).
 ///
@@ -660,17 +707,13 @@ const fn va_index(va: VirtAddr, shift: u32) -> usize {
 ///   to plumb into `root`'s table chain.
 ///
 /// Audit: UNSAFE-2026-0025.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the function is BSP-internal; splitting into a builder pattern would obscure the page-table-walk shape"
-)]
 unsafe fn walk_and_install_leaf(
     root: PhysFrame,
     va: VirtAddr,
     pa: PhysFrame,
     flags: MappingFlags,
     frames: &mut dyn FrameProvider,
-    unmap: bool,
+    walk: Walk,
 ) -> Result<PhysFrame, MmuError> {
     let l0_idx = va_index(va, VA_L0_SHIFT);
     let l1_idx = va_index(va, VA_L1_SHIFT);
@@ -680,15 +723,15 @@ unsafe fn walk_and_install_leaf(
     // SAFETY: `root` is a valid root table frame per the function's
     // safety contract; `l0_idx < ENTRIES_PER_TABLE` by `& 0x1FF`
     // construction. Audit: UNSAFE-2026-0025.
-    let l1_table = unsafe { walk_or_alloc_table(root, l0_idx, frames, unmap)? };
+    let l1_table = unsafe { walk_or_alloc_table(root, l0_idx, frames, walk)? };
 
     // SAFETY: `l1_table` is a valid table frame just installed (or
     // discovered) at L0[l0_idx]. Audit: UNSAFE-2026-0025.
-    let l2_table = unsafe { walk_or_alloc_table(l1_table, l1_idx, frames, unmap)? };
+    let l2_table = unsafe { walk_or_alloc_table(l1_table, l1_idx, frames, walk)? };
 
     // SAFETY: `l2_table` is a valid table frame at L1[l1_idx].
     // Audit: UNSAFE-2026-0025.
-    let l3_table = unsafe { walk_or_alloc_table(l2_table, l2_idx, frames, unmap)? };
+    let l3_table = unsafe { walk_or_alloc_table(l2_table, l2_idx, frames, walk)? };
 
     // L3 leaf write or clear. The page-table frame is reached through the
     // high-half direct map (ADR-0033 / T-022) — `phys_to_kernel_va(pa)` — not
@@ -702,7 +745,7 @@ unsafe fn walk_and_install_leaf(
     // UNSAFE-2026-0025.
     let leaf_slot = unsafe { l3_ptr.add(l3_idx) };
 
-    if unmap {
+    if let Walk::Unmap(expected) = walk {
         // SAFETY: `leaf_slot` is in-bounds; the read returns the
         // current descriptor. Audit: UNSAFE-2026-0025.
         let existing = unsafe { core::ptr::read_volatile(leaf_slot) };
@@ -714,6 +757,9 @@ unsafe fn walk_and_install_leaf(
         let leaf_pa = existing & PAGE_OA_MASK_L3;
         let leaf_frame = PhysFrame::from_aligned(PhysAddr(leaf_pa as usize))
             .ok_or(MmuError::MisalignedAddress)?;
+        if expected.is_some_and(|frame| frame != leaf_frame) {
+            return Err(MmuError::ProtectedTable);
+        }
         // SAFETY: clearing the descriptor invalidates it (bit 0 = 0);
         // a subsequent translation walk through this VA will fault.
         // The caller is responsible for the per-VA TLB invalidate
@@ -740,11 +786,9 @@ unsafe fn walk_and_install_leaf(
 /// Walk one level of the page-table tree: read the descriptor at
 /// `parent_table[idx]`. If it points at a next-level table, return
 /// that frame. Otherwise:
-///   - if `unmap`: return `MmuError::NotMapped` (no point traversing
-///     into an empty branch);
-///   - else: obtain a fresh zeroed frame from `frames`, install a
-///     table descriptor at `parent_table[idx]`, and return the new
-///     frame.
+///   - For a read or removal, return `MmuError::NotMapped`.
+///   - For an edit limited to existing tables, return `MmuError::ProtectedTable`.
+///   - For an allocating map, install a fresh zeroed frame from `frames`.
 ///
 /// # Safety
 ///
@@ -758,7 +802,7 @@ unsafe fn walk_or_alloc_table(
     parent_table: PhysFrame,
     idx: usize,
     frames: &mut dyn FrameProvider,
-    unmap: bool,
+    walk: Walk,
 ) -> Result<PhysFrame, MmuError> {
     debug_assert!(idx < ENTRIES_PER_TABLE);
 
@@ -785,7 +829,7 @@ unsafe fn walk_or_alloc_table(
         //     using `AlreadyMapped` for unmap would be misleading.
         let is_table = (existing & DESC_TABLE_OR_PAGE_BIT) != 0;
         if !is_table {
-            return Err(if unmap {
+            return Err(if matches!(walk, Walk::Unmap(_) | Walk::Translate) {
                 MmuError::BlockMapped
             } else {
                 MmuError::AlreadyMapped
@@ -797,8 +841,10 @@ unsafe fn walk_or_alloc_table(
     }
 
     // No existing entry.
-    if unmap {
-        return Err(MmuError::NotMapped);
+    match walk {
+        Walk::MapAllocating => {}
+        Walk::MapExisting => return Err(MmuError::ProtectedTable),
+        Walk::Unmap(_) | Walk::Translate => return Err(MmuError::NotMapped),
     }
 
     // Allocate a fresh table.

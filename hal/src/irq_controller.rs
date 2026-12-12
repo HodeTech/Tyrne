@@ -90,7 +90,7 @@ impl<'a> IrqAck<'a> {
 /// - **Idempotent enable/disable.** Calling `enable` on an already-enabled
 ///   line (or `disable` on an already-disabled line) is a no-op.
 /// - **`acknowledge` returns `None` on spurious.** The GIC's spurious ID
-///   (1023) and race-window empty reads are folded into `None`, so the
+///   (`GICv2` special IDs 1020–1023) and race-window empty reads are folded into `None`, so the
 ///   caller handles the "nothing to do" case explicitly.
 /// - **`end_of_interrupt` takes the token from `acknowledge`.** The
 ///   caller must pair each successful `acknowledge` with one

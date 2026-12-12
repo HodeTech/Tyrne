@@ -56,17 +56,6 @@ mod run;
 mod run_gate;
 #[cfg(feature = "remote-ipc")]
 mod wake;
-#[cfg(all(
-    any(feature = "irq-check", feature = "preempt"),
-    any(
-        feature = "perf-bench",
-        feature = "mmu-range-test",
-        feature = "smp-bad-token"
-    )
-))]
-compile_error!("run mode requires a dedicated image");
-#[cfg(all(feature = "irq-check", feature = "preempt"))]
-compile_error!("select one run mode");
 use core::panic::PanicInfo;
 use primary::{Owned, PerCore, Primary};
 use tyrne_kernel::sync::IrqLock;
@@ -300,19 +289,17 @@ static BOOTSTRAP_AS_TABLE: Owned<CapabilityTable> = Owned::new();
 // ─── Userland image (ADR-0029 format / ADR-0039 build pipeline) ───────────────
 
 /// The real B6 "hello" userspace image: the raw-flat (`rust-objcopy -O binary`)
-/// output of the [`tyrne-userland-hello`] crate, embedded at compile time per
+/// output of the `tyrne-userland-hello` crate, embedded at compile time per
 /// [ADR-0039][adr-0039]. Entry at offset 0 ([ADR-0029][adr-0029] raw-flat
 /// format), mapped `USER | EXECUTE` by the loader. It replaces the B4/T-019
 /// hand-coded `mov w0, #42; ret` placeholder.
 ///
 /// **Build dependency:** produced by `tools/build-userland.sh` (which the
-/// BSP [`build.rs`] requires to have run — it `panic!`s if this `.bin` is
+/// BSP `build.rs` requires to have run — it `panic!`s if this `.bin` is
 /// absent) before `cargo kernel-build`. `tools/smoke.sh` and the CI
 /// kernel-build job both run that script first.
 ///
-/// **Not yet executed (T-027).** Embedding is T-027; loading it into a real
-/// EL0 task and running the `+0x400` round-trip is the T-028 wire-up. Today the
-/// boot-time loader smoke maps it (proving it loads) and the demo then idles.
+/// The ordinary demo runs the embedded image at EL0 (T-028).
 ///
 /// [adr-0029]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0029-initial-userspace-image-format.md
 /// [adr-0039]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0039-userland-build-pipeline.md
@@ -438,9 +425,9 @@ static TASK_ARENA: Owned<TaskArena> = Owned::new();
 /// fallback slot, supersedes ADR-0022's *idle-task-location* axis), the
 /// BSP owns the idle entry function and registers it via [`register_idle`]
 /// rather than [`Scheduler::add_task`]. The loop body is
-/// `cpu.wait_for_interrupt()` + `yield_now`: `WFI` suspends the core
-/// until any unmasked IRQ raises a wake, then the cooperative `yield_now`
-/// returns control to the dispatcher. The dispatcher consults the idle
+/// `cpu.wait_for_interrupt()` + `yield_now`. ADR-0055 keeps IRQs masked.
+/// If WFI returns, retry selection. There is no cooperative timer wake
+/// guarantee. The dispatcher consults the idle
 /// fallback slot only when [`Scheduler::ready`] is empty, so idle never
 /// displaces a real Ready task — the structural fix for the 2026-05-06
 /// QEMU smoke regression where round-robin FIFO had selected idle ahead
@@ -449,9 +436,9 @@ static TASK_ARENA: Owned<TaskArena> = Owned::new();
 /// In v1's cooperative IPC demo, idle's loop body executes only when both
 /// application tasks are simultaneously blocked on IPC. The demo's flow
 /// keeps at least one of `task_a` / `task_b` Ready at every step, so idle
-/// is structurally unreachable in the demo path — but if a future caller
-/// arms a deadline via `arm_deadline` and both application tasks happen
-/// to block at the same moment, idle's `WFI` becomes observable.
+/// is structurally unreachable in the demo path.
+///
+/// A workload needing asynchronous wake must use the run vectors.
 ///
 /// Full IPC-graph deadlock (every task blocked + no wake source ever
 /// fires) is visible today as "idle waiting forever", not a panic — the
@@ -472,20 +459,7 @@ fn idle_entry() -> ! {
     // Audit: UNSAFE-2026-0010.
     let cpu = CPU.get(&here);
     loop {
-        // T-012 step 5: idle waits for an interrupt instead of busy-
-        // spinning. `wait_for_interrupt` issues a `WFI` instruction
-        // which suspends the core until any unmasked IRQ raises a
-        // wake. Closes ADR-0022 first rider's *Sub-rider* gate ("WFI
-        // activation requires *two* tasks, not one") — the time-source
-        // half landed with T-009; the IRQ-delivery half landed with
-        // T-012's GIC + vector-table install (commit `a043079`).
-        //
-        // T-014: idle is now in the dispatcher's fallback slot per
-        // ADR-0026, not the FIFO. The dispatcher routes here only when
-        // both `task_a` and `task_b` are Blocked simultaneously and no
-        // other task is Ready; the v1 cooperative IPC demo's flow
-        // keeps at least one of them Ready at every step, so this
-        // `WFI` remains structurally unreachable in the demo path.
+        // No cooperative interrupt producer. Recheck on any return.
         cpu.wait_for_interrupt();
         // SAFETY: per ADR-0021 — `SCHED.as_mut_ptr()` uses stable storage
         // (UNSAFE-2026-0013); idle's stack frame holds no `&mut` to
@@ -526,7 +500,8 @@ fn task_b() -> ! {
     // yields to Task A. Resumes when Task A delivers a message.
     //
     // SAFETY: per ADR-0021 — every `*mut` here is produced by
-    // `Owned::as_mut_ptr()`, which is a checked pointer to stable storage. `ipc_recv_and_yield` itself takes raw pointers
+    // `PerCore` for SCHED and `Owned` for the other stable slots.
+    // `ipc_recv_and_yield` itself takes raw pointers
     // and only creates momentary `&mut`s strictly outside its
     // `cpu.context_switch` window (per the scheduler module's shared safety
     // contract). The four statics (`SCHED`, `EP_ARENA`, `IPC_QUEUES`,
@@ -1267,7 +1242,8 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
             let gic_ref = GIC.get(&here);
             gic_ref.init_distributor();
             gic_ref.init_local()
-        };
+        }
+        .unwrap_or_else(|| startup::abort(console));
 
         // ── Timer banner — T-009 (now post-MMU) ──────────────────────────────────
         //
@@ -1511,14 +1487,10 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
         // no-current-task fail-closed property the stub demonstrated is covered by
         // the host dispatcher tests (`*_with_no_current_task_fails_closed`).
 
-        if !startup::launch(count, cpu.frequency_hz(), target, console) {
-            console.write_bytes(b"tyrne: secondary startup failed\n");
-            startup::reject();
-        }
+        startup::launch(count, cpu.frequency_hz(), target, console);
         #[cfg(feature = "irq-check")]
         run::launch(count, user_as_handle, loaded.entry_va, loaded.stack_top_va);
-        // Keep all masks through first dispatch. Only an EL0 return
-        // may select a different PSTATE before the C3 IRQ gate.
+        // ADR-0055 keeps ordinary EL1 and EL0 masked through idle.
         console.write_bytes(b"tyrne: starting cooperative scheduler\n");
 
         // Transfer control to Task B (the first ready task). Does not return.

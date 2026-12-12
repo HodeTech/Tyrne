@@ -16,6 +16,7 @@
 #   tools/perf-harness.sh --timeout=SECONDS                   - per-run timeout
 #   tools/perf-harness.sh --release                           - forwarded to run-qemu
 #   tools/perf-harness.sh --debug-console                     - require exactly one greeting
+#   tools/perf-harness.sh --require-all                       - reject any missing sample (CI)
 #   tools/perf-harness.sh --quiet                             - no per-iter progress
 #   tools/perf-harness.sh --report=CONTEXT                    - also write a report
 #
@@ -108,6 +109,7 @@ QUIET=""
 PROFILE_FLAG=""
 PROFILE_LABEL="debug"
 REQUIRE_CONSOLE=""
+REQUIRE_ALL=""
 
 # ─── Argument parsing ─────────────────────────────────────────────────────────
 
@@ -134,6 +136,7 @@ for arg in "$@"; do
         --debug-console)
             REQUIRE_CONSOLE="yes"
             ;;
+        --require-all) REQUIRE_ALL=yes ;;
         --quiet)
             QUIET="yes"
             ;;
@@ -321,31 +324,35 @@ fi
 
 i=1
 while [[ "$i" -le "$ITERATIONS" ]]; do
-    # Capture stdout+stderr of the wrapped run; discard QEMU's exit status
-    # (the watchdog kills it after the demo finishes, so non-zero is the
-    # expected outcome on a *successful* iteration).
-    OUTPUT=""
-    set +e
-    OUTPUT=$(run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG --smp 1 "$SNAPSHOT_ELF" 2>&1)
-    set -e
-
-    # Keep the first timing sample and count exact ordinary-console greetings
-    # in the same run. Reject mixed workloads before aggregating samples.
-    read -r SAMPLE GREETINGS LATE_GREETINGS < <(awk '
+    # The watchdog normally ends the parked guest with TERM. Keep a
+    # process failure from contributing a sample even after valid UART.
+    status=0
+    OUTPUT=$(run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG --smp 1 "$SNAPSHOT_ELF" 2>&1) || status=$?
+    read -r SAMPLE GREETINGS LATE_GREETINGS CPUS < <(awk '
         { sub(/\r$/, "") }
+        /panic|[Aa]bort|[Ff]ault|Undefined Instruction/ { bad = 1 }
+        /^tyrne: core / {
+            if ($0 !~ /^tyrne: core 0 ready .* present=0x1 online=0x1$/ || done || sample != "") bad = 1
+            cores++
+        }
         $0 == "hello from userspace" {
             if (sample == "") greetings++
             else late++
         }
-        sample == "" && /boot-to-end elapsed = [0-9]+ ns/ {
-            sub(/.*boot-to-end elapsed = /, "")
-            sub(/ ns.*/, "")
-            sample = $0
+        $0 == "tyrne: all tasks complete" { done++ }
+        /boot-to-end elapsed/ {
+            if ($0 !~ /^tyrne: boot-to-end elapsed = [1-9][0-9]* ns$/ ||
+                done != 1 || sample != "") bad = 1
+            sample = $5
         }
-        END { print (sample == "" ? "-" : sample), greetings + 0, late + 0 }
+        END {
+            if (bad || done != 1 || cores != 1 || sample == "") sample = "-"
+            print sample, greetings + 0, late + 0, cores + 0
+        }
     ' <<< "$OUTPUT")
 
-    if [[ "$SAMPLE" != "-" ]]; then
+    if [[ "$SAMPLE" != "-" && ( "$status" == 0 || "$status" == 143 ) ]]; then
+        OBSERVED_CPUS=$CPUS
         if [[ "$LATE_GREETINGS" -ne 0 ]]; then
             echo "error: hello greeting followed the timing marker in iteration $i" >&2
             exit 1
@@ -368,7 +375,7 @@ while [[ "$i" -le "$ITERATIONS" ]]; do
     else
         FAIL_COUNT=$((FAIL_COUNT + 1))
         if [[ -z "$QUIET" ]]; then
-            printf '  iter %2d/%d: FAIL (no boot-to-end line within %ss)\n' \
+            printf '  iter %2d/%d: FAIL (no valid boot sample within %ss)\n' \
                 "$i" "$ITERATIONS" "$TIMEOUT_S" >&2
         fi
     fi
@@ -392,6 +399,10 @@ fi
 # than 50 % is required (e.g. n=5 ⇒ HALF=3 ⇒ needs 3/5 = 60 %); this matches
 # the "at least ⌈n/2⌉ valid runs" wording in docs/standards/infrastructure.md.
 HALF=$(( (ITERATIONS + 1) / 2 ))
+if [[ -n "$REQUIRE_ALL" && "$FAIL_COUNT" -ne 0 ]]; then
+    echo "error: expected every sample, got $VALID_COUNT/$ITERATIONS valid" >&2
+    exit 1
+fi
 if [[ "$VALID_COUNT" -lt "$HALF" ]]; then
     echo "error: only $VALID_COUNT/$ITERATIONS iterations produced a boot-to-end sample" >&2
     echo "       (threshold is $HALF; below this we treat the run as environmental rather" >&2
@@ -588,7 +599,7 @@ if [[ -n "$REPORT_CONTEXT" ]]; then
         echo "| Iterations failed | ${FAIL_COUNT} |"
         echo "| Per-run timeout | ${TIMEOUT_S} s |"
         echo "| Build profile | ${PROFILE_LABEL} |"
-        echo "| QEMU CPUs | 1 |"
+        echo "| QEMU CPUs | $OBSERVED_CPUS |"
         echo "| Debug-console workload | ${CONSOLE_WORKLOAD} |"
         echo "| Kernel ELF | \`${ELF_REPORT_PATH}\` |"
         echo "| Kernel ELF SHA-256 | \`${KERNEL_SHA256}\` |"

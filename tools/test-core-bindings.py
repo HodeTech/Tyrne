@@ -10,6 +10,10 @@ import shutil
 import subprocess
 import tempfile
 
+from importlib import import_module
+
+from qemu_source import extract_archive, head_archive
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("observer", ROOT / "tools/check-smp.py")
 guest = importlib.util.module_from_spec(SPEC)
@@ -78,7 +82,7 @@ pub static ROLLBACK_VERIFIED: core::sync::atomic::AtomicBool =
         if case == "quarantine":
             # Reject removal of the committed image before touching
             # the descriptor. The actual loader must strand its frame.
-            anchor = "        if !self.editable(*as_, va, None) {"
+            anchor = "        let path = self.unmap_path(*as_, va).ok_or(MmuError::ProtectedTable)?;"
             replace(tree / BSP / "mmu.rs", anchor, """        if va.0 == 0x800000 {
             return Err(MmuError::ProtectedTable);
         }
@@ -102,10 +106,10 @@ pub static ROLLBACK_VERIFIED: core::sync::atomic::AtomicBool =
             crate::EP_ARENA.borrow(here), crate::IPC_QUEUES.borrow(here));
 """ + anchor)
         replace(svc, """.claim(here, identity)
-                .unwrap_or_else(|| crate::cpu::park());""", r""".claim(here, identity)
+                .unwrap_or_else(|| reject(Rejection::Table));""", r""".claim(here, identity)
                 .unwrap_or_else(|| {
                     tyrne_hal::Console::write_bytes(crate::CONSOLE.get(here), b"tyrne: private table conflict\n");
-                    crate::startup::reject()
+                    reject(Rejection::Table)
                 });""")
     elif case == "wrong-root":
         anchor = "        let root = space.root().as_usize();"
@@ -155,21 +159,26 @@ def verify(log, trace, count, console, symbols, cpus, case):
                 and "MapFailed(MmuMapError(AlreadyMapped))" in log, "unproven failed load")
 
 
+def inspect(request, symbols, args, version):
+    words = import_module("test-preempt").words
+    cause = words(request, symbols, "TYRNE_SVC_REJECTION")
+    require(cause == [{"wrong-root": 3, "table-conflict": 4}.get(args.failure, 0)],
+            f"unexpected cooperative SVC rejection {cause}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, help="retain private ELFs outside the source tree")
     args = parser.parse_args()
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    source = subprocess.check_output(["git", "write-tree"], cwd=ROOT, text=True).strip()
-    committed = subprocess.check_output(["git", "rev-parse", revision + "^{tree}"], cwd=ROOT, text=True).strip()
-    print("Source tree", source, "revision", revision if committed == source else "staged", flush=True)
+    archive = head_archive(ROOT)
+    if args.artifacts:
+        args.artifacts = args.artifacts.resolve()
+        args.artifacts.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix="tyrne-binding-") as tmp:
-        archive = Path(tmp) / "source.tar"
-        subprocess.run(["git", "archive", "-o", archive, source], cwd=ROOT, check=True)
         for case in ("yield", "wrong-root", "table-conflict", "partial-load", "quarantine"):
             tree = Path(tmp) / case
             tree.mkdir()
-            subprocess.run(["tar", "-xf", archive, "-C", tree], check=True)
+            extract_archive(archive, tree)
             control(tree, case)
             target = tree / "target"
             env = dict(os.environ, CARGO_TARGET_DIR=str(target))
@@ -179,12 +188,13 @@ def main():
                     subprocess.run(command + flags, cwd=tree, env=env, check=True, timeout=120)
                 elf = target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt"
                 if args.artifacts:
-                    args.artifacts.mkdir(exist_ok=True, parents=True)
-                    shutil.copy2(elf, args.artifacts / f"{case}-{profile}.elf")
+                    retained = args.artifacts / f"{case}-{profile}.elf"
+                    shutil.copy2(elf, retained)
+                    elf = retained
                 image = tree / "userland/hello/hello.bin"
                 print(case, profile, "EL0", hashlib.sha256(image.read_bytes()).hexdigest())
                 guest.run(argparse.Namespace(elf=elf, smp=1, debug_console=False, el2=False,
-                                             unimp=True, timeout=10, failure=case), verify, (MISMATCH, CONFLICT))
+                                             unimp=True, timeout=10, failure=case), verify, (MISMATCH, CONFLICT), inspect=inspect)
                 print("PASS", case, profile, flush=True)
 
 

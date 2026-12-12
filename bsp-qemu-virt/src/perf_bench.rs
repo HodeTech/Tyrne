@@ -119,7 +119,7 @@ const _: () = assert!(
 ///
 /// Number 0 decodes to `BadSyscallNumber` **before** any capability is touched
 /// (no cap lookup, no yield, no log), so each `svc` is the *pure* fixed
-/// round-trip overhead (trap, 800 bytes of saved state, decode and return) with no
+/// round-trip overhead (trap, 272-byte GPR frame, 528-byte FP/SIMD spill, decode and return) with no
 /// side effect — and the task never switches away, so `syscall_entry` sees
 /// back-to-back entries until the kernel forces termination after N.
 #[rustfmt::skip]
@@ -493,8 +493,9 @@ fn driver_send(cpu: &QemuVirtCpu, here: &crate::primary::Access) {
         label: 0xBE0C,
         params: [0; 3],
     };
-    // SAFETY: per [ADR-0021] — every `*mut` is a checked `Owned::as_mut_ptr`
-    // result (UNSAFE-2026-0013); `ipc_send_and_yield` materialises momentary
+    // SAFETY: per [ADR-0021] — SCHED uses checked `PerCore` access and
+    // the remaining pointers use checked `Owned` access
+    // (UNSAFE-2026-0013); `ipc_send_and_yield` materialises momentary
     // `&mut`s strictly outside its switch window per the scheduler module's
     // shared contract; `SCHED` / `EP_ARENA` / `IPC_QUEUES` / `TABLE_A` are
     // distinct, initialised referents and `CPU` is borrowed `&`. No `&mut`

@@ -180,7 +180,8 @@ pub enum SchedError {
     NoCurrentTask,
     /// The registration conflicts with an occupied slot, table or user root.
     Occupied,
-    /// A user binding must include a table and a nonempty private range.
+    /// Kernel tasks require the bootstrap root. A user binding must
+    /// include a table and a nonempty private range.
     InvalidBinding,
     /// The ready queue is full.
     ///
@@ -441,12 +442,14 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     /// [`SchedError::QueueFull`] if the ready queue is already at capacity
     /// (cannot happen when `TASK_ARENA_CAPACITY` slots exist and only one
     /// task occupies each slot). This leaves the context and registration
-    /// unchanged.
+    /// unchanged. [`SchedError::InvalidBinding`] rejects a non-bootstrap
+    /// address space. [`SchedError::Occupied`] rejects an invalid or
+    /// already reserved slot before the context is touched.
     ///
     /// # Safety
     ///
-    /// Register a live `handle` whose slot is unused by this scheduler,
-    /// including its dedicated idle task. Keep that handle and generation
+    /// For inputs passing these checks register a live handle in a free slot,
+    /// distinct from the idle slot. Keep that handle and generation
     /// live and its slot exclusive for the full registration lifetime,
     /// including any time the task is blocked. This method relies on the
     /// caller for slot ownership and generation validity.
@@ -468,13 +471,10 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
             return Err(SchedError::QueueFull);
         }
         let idx = handle.slot().index() as usize;
-        if self.task_handles.get(idx) != Some(&None)
-            || self
-                .task_cap_tables
-                .iter()
-                .zip(&self.task_address_space_handles)
-                .any(|(t, a)| t.is_some() && *a == Some(address_space_handle))
-        {
+        if address_space_handle != crate::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE {
+            return Err(SchedError::InvalidBinding);
+        }
+        if self.task_handles.get(idx) != Some(&None) {
             return Err(SchedError::Occupied);
         }
         // SAFETY: caller guarantees stack_top validity per the # Safety doc.
@@ -515,10 +515,13 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     ///
     /// # Safety
     ///
-    /// The `handle` must satisfy the live-handle and exclusive-slot contract
-    /// of [`Self::add_task`], including while this task is blocked.
+    /// Inputs rejected by the preflight above need no backing. The method
+    /// checks scalar values and pointer identities without dereferencing
+    /// the supplied pointers. For inputs that pass preflight, the caller
+    /// must establish live, exclusive ownership of the task slot and
+    /// generation before calling and retain it while blocked.
     ///
-    /// If both stack tops pass their nonzero and 16-byte-alignment checks,
+    /// For such inputs,
     /// `user_entry`, `user_sp` and `kernel_stack_top` must satisfy
     /// [`ContextSwitch::init_user_context`]'s contract. The kernel stack
     /// must be valid for the task's lifetime. The entry must be executable
@@ -528,7 +531,7 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     /// installed and `EPD0` cleared. The entry trampoline installs no
     /// `TTBR0` of its own.
     ///
-    /// Before registration the caller must verify the live Task/AS pair,
+    /// For accepted inputs the caller must verify the live Task/AS pair,
     /// including uniqueness of the physical root, and retain those bindings.
     /// A mapped executable page at VA zero is valid.
     ///
@@ -855,7 +858,7 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
 /// # Panics
 ///
 /// Panics unconditionally (in **both** debug and release builds) if
-/// [`Scheduler::idle`] was already set. Calling `register_idle` more than
+/// the address space is not the bootstrap root or [`Scheduler::idle`] was already set. Calling `register_idle` more than
 /// once is a kernel programming error — silently overwriting the slot
 /// would break the single-idle invariant ADR-0026 relies on (the
 /// previously-registered idle's `TaskContext` is still in
@@ -890,6 +893,10 @@ pub unsafe fn register_idle<C: ContextSwitch + Cpu>(
     stack_top: *mut u8,
 ) {
     debug_assert!(!sched.is_null(), "register_idle requires a scheduler");
+    assert_eq!(
+        address_space_handle,
+        crate::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE
+    );
     // SAFETY: caller satisfies the Shared safety contract for `sched`; the
     // `&mut` is contained to this block and dropped before return.
     // Rejected alternatives match `add_task`'s shape (`&mut self` on the
@@ -1034,6 +1041,8 @@ pub unsafe fn start<C: ContextSwitch + Cpu>(
     cpu: &C,
     activate_address_space: impl FnOnce(DispatchTarget),
 ) -> ! {
+    // The outgoing frame is abandoned. Mask before any state change.
+    let _abandoned = cpu.disable_irqs();
     // SAFETY: caller satisfies the Shared safety contract for `sched`.
     // `start_prelude` materialises a momentary `&mut Scheduler<C>` inside
     // its own block and drops it before returning, so no `&mut` is alive
@@ -1075,6 +1084,8 @@ pub unsafe fn task_exit_current<C: ContextSwitch + Cpu>(
     cpu: &C,
     activate_address_space: impl FnOnce(DispatchTarget),
 ) -> ! {
+    // The outgoing frame is abandoned. Mask before any state change.
+    let _abandoned = cpu.disable_irqs();
     // SAFETY: This is the same masked exclusive handoff as start_prelude.
     // Retire in a separate statement before selecting another context.
     // A safe receiver on this bridge would span the raw transfer (ADR-0021).
@@ -1118,7 +1129,6 @@ unsafe fn run_dispatched<C: ContextSwitch + Cpu>(
     let target = unsafe { (*sched).target(next_idx) };
 
     let mut throwaway = <C::TaskContext as Default>::default();
-    let _boot_mask = cpu.disable_irqs();
     // The immutable handoff is consumed before touching the raw slots.
     // Initial selection and terminal exit always validate the next root.
     activate_address_space(target);
@@ -1145,6 +1155,17 @@ unsafe fn run_dispatched<C: ContextSwitch + Cpu>(
     loop {
         core::hint::spin_loop();
     }
+}
+
+// Unlike IrqGuard::with, this private bridge may suspend. Keep only
+// a value on the pinned stack. Early returns from the closure also
+// restore the invoking CPU's mask. No guard or lock spans a switch.
+#[inline]
+fn masked_handoff<C: Cpu, T>(cpu: &C, operation: impl FnOnce() -> T) -> T {
+    let prior = cpu.disable_irqs();
+    let outcome = operation();
+    cpu.restore_irq_state(prior);
+    outcome
 }
 
 /// Yield the current task cooperatively.
@@ -1174,106 +1195,106 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
     cpu: &C,
     activate_address_space: impl FnOnce(DispatchTarget),
 ) -> Result<(), SchedError> {
-    debug_assert!(!sched.is_null(), "yield_now requires a scheduler");
-    // Pre-switch work — momentary &mut Scheduler, dropped before the switch.
-    let (current_idx, next_idx, target) = {
-        // SAFETY: caller contract — `sched` is valid, exclusively-owned for
-        // the duration of this inner block, and this `&mut` does not cross
-        // the `cpu.context_switch` call below because the block ends first.
-        // Rejected alternatives: see §Rejected safer alternatives in the
-        // Shared safety contract above — `&mut self` on the bridge
-        // reintroduces UNSAFE-2026-0012; a lock relocates the unsafety
-        // and deadlocks under preemption. Audit: UNSAFE-2026-0014.
-        let s = unsafe { &mut *sched };
+    masked_handoff(cpu, || {
+        debug_assert!(!sched.is_null(), "yield_now requires a scheduler");
+        // Pre-switch work — momentary &mut Scheduler, dropped before the switch.
+        let (current_idx, next_idx, target) = {
+            // SAFETY: caller contract — `sched` is valid, exclusively-owned for
+            // the duration of this inner block, and this `&mut` does not cross
+            // the `cpu.context_switch` call below because the block ends first.
+            // Rejected alternatives: see §Rejected safer alternatives in the
+            // Shared safety contract above — `&mut self` on the bridge
+            // reintroduces UNSAFE-2026-0012; a lock relocates the unsafety
+            // and deadlocks under preemption. Audit: UNSAFE-2026-0014.
+            let s = unsafe { &mut *sched };
 
-        let current_handle = s.current.ok_or(SchedError::NoCurrentTask)?;
-        let current_idx = s
-            .live_index(current_handle)
-            .ok_or(SchedError::NoCurrentTask)?;
-        let current_is_idle = s.idle == Some(current_handle);
+            let current_handle = s.current.ok_or(SchedError::NoCurrentTask)?;
+            let current_idx = s
+                .live_index(current_handle)
+                .ok_or(SchedError::NoCurrentTask)?;
+            let current_is_idle = s.idle == Some(current_handle);
 
-        // Mark current Ready (idempotent: idle and any regular running task
-        // are already Ready by invariant; the assignment matches what
-        // `add_task` and `register_idle` initialise to).
-        s.task_states[current_idx] = TaskState::Ready;
+            // Mark current Ready (idempotent: idle and any regular running task
+            // are already Ready by invariant; the assignment matches what
+            // `add_task` and `register_idle` initialise to).
+            s.task_states[current_idx] = TaskState::Ready;
 
-        // Re-enqueue current ONLY if it is a regular task. Idle is never
-        // in the ready queue per ADR-0026 — when idle is currently
-        // running, it returns to the fallback slot via `s.idle`, not
-        // through `ready.enqueue`. Cannot be full: the running task was
-        // not in the ready queue (it was dequeued when it started running),
-        // so at most TASK_ARENA_CAPACITY-1 other tasks are queued — the
-        // exact invariant `enqueue_ready` encapsulates (shared with
-        // `unblock_receiver_on`; see its doc for the panic rationale).
-        if !current_is_idle {
-            s.enqueue_ready(current_handle);
-        }
-
-        // Pick next: head of ready queue, or fall back to idle when empty.
-        // Per ADR-0026, idle is the dispatcher's fallback — never a queue
-        // resident. The fast-path early-return covers two cases:
-        //   (a) current was a regular task and was just re-enqueued as the
-        //       sole queue entry (single-task self-yield, no idle): dequeue
-        //       returns current; no switch.
-        //   (b) current is idle and queue is empty (idle yields to itself
-        //       when no real task is ready): fallback resolves to current;
-        //       no switch.
-        let next_handle = match s.ready.dequeue() {
-            Some(h) if h != current_handle => h,
-            Some(_) => {
-                // Dequeue returned current itself (case a). No other ready
-                // task. Stay on current — nothing to switch to. Idle is
-                // not a useful fallback here because there is no event
-                // pending that idle's WFI could service.
-                return Ok(());
+            // Re-enqueue current ONLY if it is a regular task. Idle is never
+            // in the ready queue per ADR-0026 — when idle is currently
+            // running, it returns to the fallback slot via `s.idle`, not
+            // through `ready.enqueue`. Cannot be full: the running task was
+            // not in the ready queue (it was dequeued when it started running),
+            // so at most TASK_ARENA_CAPACITY-1 other tasks are queued — the
+            // exact invariant `enqueue_ready` encapsulates (shared with
+            // `unblock_receiver_on`; see its doc for the panic rationale).
+            if !current_is_idle {
+                s.enqueue_ready(current_handle);
             }
-            None => match s.idle {
-                Some(idle_h) if idle_h != current_handle => idle_h,
-                _ => {
-                    // Either: queue empty and idle is None (no fallback
-                    // exists; nothing to switch to); or idle is current
-                    // (case b). Either way, no switch.
+
+            // Pick next: head of ready queue, or fall back to idle when empty.
+            // Per ADR-0026, idle is the dispatcher's fallback — never a queue
+            // resident. The fast-path early-return covers two cases:
+            //   (a) current was a regular task and was just re-enqueued as the
+            //       sole queue entry (single-task self-yield, no idle): dequeue
+            //       returns current; no switch.
+            //   (b) current is idle and queue is empty (idle yields to itself
+            //       when no real task is ready): fallback resolves to current;
+            //       no switch.
+            let next_handle = match s.ready.dequeue() {
+                Some(h) if h != current_handle => h,
+                Some(_) => {
+                    // Dequeue returned current itself (case a). No other ready
+                    // task. Stay on current — nothing to switch to. Idle is
+                    // not a useful fallback here because there is no event
+                    // pending that idle's WFI could service.
                     return Ok(());
                 }
-            },
-        };
+                None => match s.idle {
+                    Some(idle_h) if idle_h != current_handle => idle_h,
+                    _ => {
+                        // Either: queue empty and idle is None (no fallback
+                        // exists; nothing to switch to); or idle is current
+                        // (case b). Either way, no switch.
+                        return Ok(());
+                    }
+                },
+            };
 
-        let next_idx = s.dispatch_index(next_handle);
-        s.task_states[next_idx] = TaskState::Ready;
-        s.current = Some(next_handle);
+            let next_idx = s.dispatch_index(next_handle);
+            s.task_states[next_idx] = TaskState::Ready;
+            s.current = Some(next_handle);
 
-        // Validate even when the next task shares the kernel root.
-        let target = s.target(next_idx);
+            // Validate even when the next task shares the kernel root.
+            let target = s.target(next_idx);
 
-        (current_idx, next_idx, target)
-    }; // `s: &mut Scheduler<C>` drops here
+            (current_idx, next_idx, target)
+        }; // `s: &mut Scheduler<C>` drops here
 
-    // Switch window — no `&mut Scheduler<C>` is live.
-    debug_assert_ne!(
-        current_idx, next_idx,
-        "split-borrow invariant: current and next task indices must differ"
-    );
-    let prior_mask = cpu.disable_irqs();
+        // Switch window — no `&mut Scheduler<C>` is live.
+        debug_assert_ne!(
+            current_idx, next_idx,
+            "split-borrow invariant: current and next task indices must differ"
+        );
 
-    // Verify registration on every handoff. The BSP avoids a
-    // redundant TTBR replacement when the empty root is live.
-    activate_address_space(target);
+        // Verify registration on every handoff. The BSP avoids a
+        // redundant TTBR replacement when the empty root is live.
+        activate_address_space(target);
 
-    // SAFETY: `current_idx != next_idx` by construction (the running task is
-    // never in the ready queue, so `next_handle != current_handle` → distinct
-    // indices). Both indices are within [0, TASK_ARENA_CAPACITY). Interrupts
-    // are disabled by `disable_irqs`. Rejected alternatives: context-switch is
-    // register-save assembly with no safe-Rust equivalent (see
-    // UNSAFE-2026-0008); the slot projection uses raw-pointer arithmetic
-    // because `&mut Scheduler` spanning the switch would violate the
-    // Shared safety contract's non-aliasing rule. Audit: UNSAFE-2026-0008.
-    unsafe {
-        let slots = core::ptr::addr_of_mut!((*sched).contexts).cast::<C::TaskContext>();
-        cpu.context_switch(slots.add(current_idx), slots.add(next_idx));
-    }
-    cpu.restore_irq_state(prior_mask);
+        // SAFETY: `current_idx != next_idx` by construction (the running task is
+        // never in the ready queue, so `next_handle != current_handle` → distinct
+        // indices). Both indices are within [0, TASK_ARENA_CAPACITY). Interrupts
+        // are disabled by `disable_irqs`. Rejected alternatives: context-switch is
+        // register-save assembly with no safe-Rust equivalent (see
+        // UNSAFE-2026-0008); the slot projection uses raw-pointer arithmetic
+        // because `&mut Scheduler` spanning the switch would violate the
+        // Shared safety contract's non-aliasing rule. Audit: UNSAFE-2026-0008.
+        unsafe {
+            let slots = core::ptr::addr_of_mut!((*sched).contexts).cast::<C::TaskContext>();
+            cpu.context_switch(slots.add(current_idx), slots.add(next_idx));
+        }
 
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Send a message; if the send delivers to a waiting receiver, unblock that
@@ -1305,77 +1326,79 @@ pub unsafe fn ipc_send_and_yield<C: ContextSwitch + Cpu>(
     transfer: Option<CapHandle>,
     activate_address_space: impl FnOnce(DispatchTarget),
 ) -> Result<SendOutcome, SchedError> {
-    debug_assert!(!sched.is_null(), "ipc_send_and_yield requires a scheduler");
-    debug_assert!(
-        !ep_arena.is_null(),
-        "ipc_send_and_yield requires an endpoint arena"
-    );
-    debug_assert!(!queues.is_null(), "ipc_send_and_yield requires IPC queues");
-    debug_assert!(
-        !caller_table.is_null(),
-        "ipc_send_and_yield requires a caller table"
-    );
-    // Pre-switch work — momentary &muts, dropped before the switch.
-    // SAFETY: caller contract — all four pointers are valid, distinct, and
-    // exclusively-owned for the duration of this inner block. Distinctness is
-    // load-bearing here: this block is the one site that holds *four* live
-    // `&mut` referents at once (`s`/`arena_ref`/`queues_ref`/`table_ref`), so
-    // soundness requires `sched`, `ep_arena`, `queues`, and `caller_table` to
-    // point at four DISJOINT objects (the Shared safety contract's "must not
-    // alias each other" clause) — otherwise two of these `&mut`s would alias.
-    // Each `&mut` materialised in the tuple below lives only inside this block
-    // and is dropped before the `yield_now` call site. Rejected alternatives: see
-    // §Rejected safer alternatives in the Shared safety contract above —
-    // `&mut` parameter receivers would pin the borrow across the switch
-    // (reproducing UNSAFE-2026-0012); ADR-0021 §Decision outcome enumerates
-    // the full alternative set. Audit: UNSAFE-2026-0014.
-    let (outcome, needs_yield) = unsafe {
-        let s: &mut Scheduler<C> = &mut *sched;
-        let arena_ref: &mut EndpointArena = &mut *ep_arena;
-        let queues_ref: &mut IpcQueues = &mut *queues;
-        let table_ref: &mut CapabilityTable = &mut *caller_table;
+    masked_handoff(cpu, || {
+        debug_assert!(!sched.is_null(), "ipc_send_and_yield requires a scheduler");
+        debug_assert!(
+            !ep_arena.is_null(),
+            "ipc_send_and_yield requires an endpoint arena"
+        );
+        debug_assert!(!queues.is_null(), "ipc_send_and_yield requires IPC queues");
+        debug_assert!(
+            !caller_table.is_null(),
+            "ipc_send_and_yield requires a caller table"
+        );
+        // Pre-switch work — momentary &muts, dropped before the switch.
+        // SAFETY: caller contract — all four pointers are valid, distinct, and
+        // exclusively-owned for the duration of this inner block. Distinctness is
+        // load-bearing here: this block is the one site that holds *four* live
+        // `&mut` referents at once (`s`/`arena_ref`/`queues_ref`/`table_ref`), so
+        // soundness requires `sched`, `ep_arena`, `queues`, and `caller_table` to
+        // point at four DISJOINT objects (the Shared safety contract's "must not
+        // alias each other" clause) — otherwise two of these `&mut`s would alias.
+        // Each `&mut` materialised in the tuple below lives only inside this block
+        // and is dropped before the `yield_now` call site. Rejected alternatives: see
+        // §Rejected safer alternatives in the Shared safety contract above —
+        // `&mut` parameter receivers would pin the borrow across the switch
+        // (reproducing UNSAFE-2026-0012); ADR-0021 §Decision outcome enumerates
+        // the full alternative set. Audit: UNSAFE-2026-0014.
+        let (outcome, needs_yield) = unsafe {
+            let s: &mut Scheduler<C> = &mut *sched;
+            let arena_ref: &mut EndpointArena = &mut *ep_arena;
+            let queues_ref: &mut IpcQueues = &mut *queues;
+            let table_ref: &mut CapabilityTable = &mut *caller_table;
 
-        if !s.has_live_caller() {
-            return Err(SchedError::NoCurrentTask);
-        }
+            if !s.has_live_caller() {
+                return Err(SchedError::NoCurrentTask);
+            }
 
-        // Resolve the endpoint handle up-front so it remains valid even after
-        // `ipc_send` mutates the endpoint state.
-        let ep_handle = Scheduler::<C>::resolve_ep_cap(table_ref, ep_cap)?;
+            // Resolve the endpoint handle up-front so it remains valid even after
+            // `ipc_send` mutates the endpoint state.
+            let ep_handle = Scheduler::<C>::resolve_ep_cap(table_ref, ep_cap)?;
 
-        let outcome = ipc_send(arena_ref, queues_ref, ep_cap, table_ref, msg, transfer)?;
+            let outcome = ipc_send(arena_ref, queues_ref, ep_cap, table_ref, msg, transfer)?;
 
-        let needs_yield = if outcome == SendOutcome::Delivered {
-            s.unblock_receiver_on(ep_handle);
-            true
+            let needs_yield = if outcome == SendOutcome::Delivered {
+                s.unblock_receiver_on(ep_handle);
+                true
+            } else {
+                false
+            };
+
+            (outcome, needs_yield)
+        }; // All `&mut`s drop here.
+
+        // Switch window — no `&mut` to any shared state is alive.
+        if needs_yield {
+            // SAFETY: `sched` still satisfies the caller contract; we have just
+            // released our `&mut` so the re-entrant `yield_now` can acquire its
+            // own momentary `&mut` without overlapping ours. Rejected
+            // alternatives: passing the already-materialised `&mut Scheduler`
+            // would violate the non-aliasing rule in the Shared safety contract
+            // (the callee's switch spans this frame); see §Rejected safer
+            // alternatives above. Audit: UNSAFE-2026-0014.
+            unsafe {
+                yield_now(sched, cpu, activate_address_space)?;
+            }
         } else {
-            false
-        };
-
-        (outcome, needs_yield)
-    }; // All `&mut`s drop here.
-
-    // Switch window — no `&mut` to any shared state is alive.
-    if needs_yield {
-        // SAFETY: `sched` still satisfies the caller contract; we have just
-        // released our `&mut` so the re-entrant `yield_now` can acquire its
-        // own momentary `&mut` without overlapping ours. Rejected
-        // alternatives: passing the already-materialised `&mut Scheduler`
-        // would violate the non-aliasing rule in the Shared safety contract
-        // (the callee's switch spans this frame); see §Rejected safer
-        // alternatives above. Audit: UNSAFE-2026-0014.
-        unsafe {
-            yield_now(sched, cpu, activate_address_space)?;
+            // No yield happened, so the activation closure is unused. The
+            // closure is `FnOnce` and consumed here by dropping; if the
+            // BSP captured `&Mmu` + `&AddressSpaceArena<M>` there is no
+            // side effect.
+            drop(activate_address_space);
         }
-    } else {
-        // No yield happened, so the activation closure is unused. The
-        // closure is `FnOnce` and consumed here by dropping; if the
-        // BSP captured `&Mmu` + `&AddressSpaceArena<M>` there is no
-        // side effect.
-        drop(activate_address_space);
-    }
 
-    Ok(outcome)
+        Ok(outcome)
+    })
 }
 
 /// Receive a message; if none is ready, mark the current task `Blocked`,
@@ -1427,203 +1450,202 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
     ep_cap: CapHandle,
     activate_address_space: impl FnOnce(DispatchTarget),
 ) -> Result<RecvOutcome, SchedError> {
-    debug_assert!(!sched.is_null(), "ipc_recv_and_yield requires a scheduler");
-    debug_assert!(
-        !ep_arena.is_null(),
-        "ipc_recv_and_yield requires an endpoint arena"
-    );
-    debug_assert!(!queues.is_null(), "ipc_recv_and_yield requires IPC queues");
-    debug_assert!(
-        !caller_table.is_null(),
-        "ipc_recv_and_yield requires a caller table"
-    );
-    // Pre-Phase-1 guard: verify a current task exists *before* Phase 1
-    // mutates endpoint state (Idle → RecvWaiting). If we deferred this
-    // check to Phase 2 (as the original code did), a NoCurrentTask
-    // early-return would leave the endpoint in RecvWaiting without a
-    // matching ipc_cancel_recv rollback — neither the Deadlock path
-    // nor any other recovery branch would clean it up.
-    // SAFETY: read-only snapshot with no live exclusive borrow. A
-    // receiver spanning this bridge would alias on resumption (ADR-0021).
-    // Audit: UNSAFE-2026-0014.
-    if !unsafe { (*sched).has_live_caller() } {
-        return Err(SchedError::NoCurrentTask);
-    }
-
-    // Phase 1 — try non-blocking recv, momentary &muts.
-    // SAFETY: caller contract — all pointers valid, distinct, and
-    // exclusively-owned for this inner block. Each `&mut` materialised here
-    // is dropped before the switch below. Rejected alternatives: see
-    // §Rejected safer alternatives in the Shared safety contract above —
-    // a `&mut`-parameter signature pins the borrow across the Phase 2
-    // switch; Option B (scheduler owns the arenas) collapses the
-    // kernel/cap / kernel/obj / kernel/ipc layering for no incremental
-    // benefit. Audit: UNSAFE-2026-0014.
-    let (ep_handle, outcome) = unsafe {
-        let arena_ref: &mut EndpointArena = &mut *ep_arena;
-        let queues_ref: &mut IpcQueues = &mut *queues;
-        let table_ref: &mut CapabilityTable = &mut *caller_table;
-
-        let ep_handle = Scheduler::<C>::resolve_ep_cap(table_ref, ep_cap)?;
-        let outcome = ipc_recv(arena_ref, queues_ref, ep_cap, table_ref)?;
-        (ep_handle, outcome)
-    };
-
-    if !matches!(outcome, RecvOutcome::Pending) {
-        return Ok(outcome);
-    }
-
-    // Phase 2 — block current, dequeue next, switch. Momentary &mut to
-    // scheduler only, dropped before the switch.
-    //
-    // Per ADR-0026, the dispatch chain is `ready.dequeue().or_else(|| idle)`
-    // — idle is consulted only when the ready queue is empty. If both
-    // halves are `None` (no other Ready task AND no idle registered),
-    // every task in the system is blocked on IPC and the kernel cannot
-    // make progress. Per [ADR-0032], that path restores the pre-call
-    // shape of *both* the scheduler state (current + task_states slot)
-    // and the endpoint state (the Phase 1 `Idle → RecvWaiting`
-    // transition is reversed via `ipc_cancel_recv`) before returning
-    // `Err(SchedError::Deadlock)`. The two rollbacks live in separate
-    // momentary borrows: the scheduler `&mut` is dropped before the
-    // endpoint borrows are taken, so no cross-arena alias is alive at
-    // any instant. With idle registered (the v1 expected configuration),
-    // Deadlock is structurally unreachable.
-    //
-    // [ADR-0032]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0032-endpoint-rollback-and-cancel-recv.md
-    let dispatch = {
-        // SAFETY: caller contract — `sched` valid and exclusive for this
-        // block; `&mut` does not cross the switch below. Rejected
-        // alternatives as above (Shared safety contract §Rejected safer
-        // alternatives). Audit: UNSAFE-2026-0014.
-        let s = unsafe { &mut *sched };
-        // Pre-Phase-1 guard (above) guarantees current is Some here;
-        // the ok_or is a defensive fallback for any future code path
-        // that bypasses the guard.
-        let current_handle = s.current.ok_or(SchedError::NoCurrentTask)?;
-        let current_idx = s
-            .live_index(current_handle)
-            .ok_or(SchedError::NoCurrentTask)?;
-        let prior_state = s.task_states[current_idx];
-        debug_assert_eq!(
-            prior_state,
-            TaskState::Ready,
-            "scheduler invariant: the running task's slot must be marked Ready"
+    masked_handoff(cpu, || {
+        debug_assert!(!sched.is_null(), "ipc_recv_and_yield requires a scheduler");
+        debug_assert!(
+            !ep_arena.is_null(),
+            "ipc_recv_and_yield requires an endpoint arena"
         );
-        s.task_states[current_idx] = TaskState::Blocked { on: ep_handle };
-        s.current = None;
-
-        // Mirror yield_now's guard: fall back to idle only when it is a
-        // *distinct* task from current. If idle == current (e.g., the
-        // idle task somehow called ipc_recv_and_yield), treating it as
-        // a dispatch candidate would produce next_idx == current_idx —
-        // the save and restore would target the same slot in violation
-        // of the HAL contract, even though the arguments are raw.
-        // The debug_assert at the switch site catches this in debug but
-        // not in release, so we reject the self-dispatch here.
-        if let Some(next_handle) = s
-            .ready
-            .dequeue()
-            .or_else(|| s.idle.filter(|&idle_h| idle_h != current_handle))
-        {
-            let next_idx = s.dispatch_index(next_handle);
-            s.task_states[next_idx] = TaskState::Ready;
-            s.current = Some(next_handle);
-            // Validate even when the next task shares the kernel root.
-            let target = s.target(next_idx);
-            Some((current_idx, next_idx, target))
-        } else {
-            // Restore so Err(Deadlock) leaves the scheduler unchanged.
-            // The endpoint-side rollback runs after this block drops its
-            // `&mut Scheduler<C>` (see the Deadlock branch below).
-            s.task_states[current_idx] = prior_state;
-            s.current = Some(current_handle);
-            None
+        debug_assert!(!queues.is_null(), "ipc_recv_and_yield requires IPC queues");
+        debug_assert!(
+            !caller_table.is_null(),
+            "ipc_recv_and_yield requires a caller table"
+        );
+        // Pre-Phase-1 guard: verify a current task exists *before* Phase 1
+        // mutates endpoint state (Idle → RecvWaiting). If we deferred this
+        // check to Phase 2 (as the original code did), a NoCurrentTask
+        // early-return would leave the endpoint in RecvWaiting without a
+        // matching ipc_cancel_recv rollback — neither the Deadlock path
+        // nor any other recovery branch would clean it up.
+        // SAFETY: read-only snapshot with no live exclusive borrow. A
+        // receiver spanning this bridge would alias on resumption (ADR-0021).
+        // Audit: UNSAFE-2026-0014.
+        if !unsafe { (*sched).has_live_caller() } {
+            return Err(SchedError::NoCurrentTask);
         }
-    }; // `s: &mut Scheduler<C>` drops here.
 
-    let Some((current_idx, next_idx, target)) = dispatch else {
-        // Endpoint-side rollback per ADR-0032: reverse Phase 1's
-        // `Idle → RecvWaiting` transition so the caller observes the
-        // same endpoint state it had before the bridge was called.
-        // Phase 1 just validated `ep_cap` with RECV; the cancel cannot
-        // surface a new capability error (the ADR-0030 split variants
-        // StaleHandle / WrongObjectKind / MissingRight) under v1's
-        // single-thread cooperative invariant, so the result is asserted
-        // in debug and discarded in release.
-        // SAFETY: caller contract — `ep_arena`, `queues`, `caller_table`
-        // valid + distinct for this momentary block; `ep_arena` and
-        // `queues` are exclusively owned (`&mut` reborrows below),
-        // `caller_table` is shared (`&` reborrow — recovery does not
-        // mutate caller-table state, mirrored by UNSAFE-2026-0014's 4th
-        // Amendment). The scheduler `&mut` was dropped at the end of
-        // the dispatch block above; no cross-referent alias is alive
-        // here. Audit: UNSAFE-2026-0014.
-        let cancel_result = unsafe {
+        // Phase 1 — try non-blocking recv, momentary &muts.
+        // SAFETY: caller contract — all pointers valid, distinct, and
+        // exclusively-owned for this inner block. Each `&mut` materialised here
+        // is dropped before the switch below. Rejected alternatives: see
+        // §Rejected safer alternatives in the Shared safety contract above —
+        // a `&mut`-parameter signature pins the borrow across the Phase 2
+        // switch; Option B (scheduler owns the arenas) collapses the
+        // kernel/cap / kernel/obj / kernel/ipc layering for no incremental
+        // benefit. Audit: UNSAFE-2026-0014.
+        let (ep_handle, outcome) = unsafe {
             let arena_ref: &mut EndpointArena = &mut *ep_arena;
             let queues_ref: &mut IpcQueues = &mut *queues;
-            let table_ref: &CapabilityTable = &*caller_table;
-            ipc_cancel_recv(arena_ref, queues_ref, ep_cap, table_ref)
+            let table_ref: &mut CapabilityTable = &mut *caller_table;
+
+            let ep_handle = Scheduler::<C>::resolve_ep_cap(table_ref, ep_cap)?;
+            let outcome = ipc_recv(arena_ref, queues_ref, ep_cap, table_ref)?;
+            (ep_handle, outcome)
         };
-        debug_assert!(
-            cancel_result.is_ok(),
-            "ipc_cancel_recv on the same ep_cap that just passed Phase 1's validation \
-             cannot fail under v1's cooperative single-thread invariant"
-        );
-        return Err(SchedError::Deadlock);
-    };
 
-    // Switch window — no `&mut` is alive.
-    debug_assert_ne!(
-        current_idx, next_idx,
-        "split-borrow invariant: current and next task indices must differ"
-    );
-    {
-        let prior_mask = cpu.disable_irqs();
-
-        // Verify registration on every handoff. The BSP avoids a
-        // redundant TTBR replacement when the empty root is live.
-        activate_address_space(target);
-
-        // SAFETY: `current_idx != next_idx` (running task was removed from
-        // the ready queue before dequeue); both indices in range. Rejected
-        // alternatives: context-switch is register-save assembly, no safe
-        // Rust equivalent (UNSAFE-2026-0008); the slot projection uses
-        // raw-pointer arithmetic to avoid any live context borrow per
-        // the Shared safety contract. Audit: UNSAFE-2026-0008.
-        unsafe {
-            let slots = core::ptr::addr_of_mut!((*sched).contexts).cast::<C::TaskContext>();
-            cpu.context_switch(slots.add(current_idx), slots.add(next_idx));
+        if !matches!(outcome, RecvOutcome::Pending) {
+            return Ok(outcome);
         }
-        cpu.restore_irq_state(prior_mask);
-    }
 
-    // Phase 3 — resumed; collect the delivered message.
-    // SAFETY: caller contract — arenas/queues/table still valid; the
-    // `&mut`s reacquired here did not exist during the switch. Rejected
-    // alternatives: reusing the Phase 1 `&mut`s would carry them across
-    // the switch (UNSAFE-2026-0012 hazard); the re-acquisition discipline
-    // here is the per-phase pattern that Shared safety contract §Rejected
-    // safer alternatives argues for. Audit: UNSAFE-2026-0014.
-    let result = unsafe {
-        let arena_ref = &mut *ep_arena;
-        let queues_ref = &mut *queues;
-        let table_ref = &mut *caller_table;
-        ipc_recv(arena_ref, queues_ref, ep_cap, table_ref)
-    };
+        // Phase 2 — block current, dequeue next, switch. Momentary &mut to
+        // scheduler only, dropped before the switch.
+        //
+        // Per ADR-0026, the dispatch chain is `ready.dequeue().or_else(|| idle)`
+        // — idle is consulted only when the ready queue is empty. If both
+        // halves are `None` (no other Ready task AND no idle registered),
+        // every task in the system is blocked on IPC and the kernel cannot
+        // make progress. Per [ADR-0032], that path restores the pre-call
+        // shape of *both* the scheduler state (current + task_states slot)
+        // and the endpoint state (the Phase 1 `Idle → RecvWaiting`
+        // transition is reversed via `ipc_cancel_recv`) before returning
+        // `Err(SchedError::Deadlock)`. The two rollbacks live in separate
+        // momentary borrows: the scheduler `&mut` is dropped before the
+        // endpoint borrows are taken, so no cross-arena alias is alive at
+        // any instant. With idle registered (the v1 expected configuration),
+        // Deadlock is structurally unreachable.
+        //
+        // [ADR-0032]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0032-endpoint-rollback-and-cancel-recv.md
+        let dispatch = {
+            // SAFETY: caller contract — `sched` valid and exclusive for this
+            // block; `&mut` does not cross the switch below. Rejected
+            // alternatives as above (Shared safety contract §Rejected safer
+            // alternatives). Audit: UNSAFE-2026-0014.
+            let s = unsafe { &mut *sched };
+            // Pre-Phase-1 guard (above) guarantees current is Some here;
+            // the ok_or is a defensive fallback for any future code path
+            // that bypasses the guard.
+            let current_handle = s.current.ok_or(SchedError::NoCurrentTask)?;
+            let current_idx = s
+                .live_index(current_handle)
+                .ok_or(SchedError::NoCurrentTask)?;
+            let prior_state = s.task_states[current_idx];
+            debug_assert_eq!(
+                prior_state,
+                TaskState::Ready,
+                "scheduler invariant: the running task's slot must be marked Ready"
+            );
+            s.task_states[current_idx] = TaskState::Blocked { on: ep_handle };
+            s.current = None;
 
-    // A second `Pending` result is a scheduler bug — the sender should
-    // have delivered before unblocking this task. Per ADR-0022 the bridge
-    // returns `Err(SchedError::Ipc(IpcError::PendingAfterResume))` in this
-    // case; the typed return *is* the loud signal (unhandled, it surfaces
-    // at the caller's error path and carries the bridge's context), so a
-    // redundant `debug_assert!` that made the condition untestable is not
-    // kept.
-    match result {
-        Ok(RecvOutcome::Pending) => Err(SchedError::Ipc(IpcError::PendingAfterResume)),
-        Ok(outcome) => Ok(outcome),
-        Err(e) => Err(SchedError::Ipc(e)),
-    }
+            // Mirror yield_now's guard: fall back to idle only when it is a
+            // *distinct* task from current. If idle == current (e.g., the
+            // idle task somehow called ipc_recv_and_yield), treating it as
+            // a dispatch candidate would produce next_idx == current_idx —
+            // the save and restore would target the same slot in violation
+            // of the HAL contract, even though the arguments are raw.
+            // The debug_assert at the switch site catches this in debug but
+            // not in release, so we reject the self-dispatch here.
+            if let Some(next_handle) = s
+                .ready
+                .dequeue()
+                .or_else(|| s.idle.filter(|&idle_h| idle_h != current_handle))
+            {
+                let next_idx = s.dispatch_index(next_handle);
+                s.task_states[next_idx] = TaskState::Ready;
+                s.current = Some(next_handle);
+                // Validate even when the next task shares the kernel root.
+                let target = s.target(next_idx);
+                Some((current_idx, next_idx, target))
+            } else {
+                // Restore so Err(Deadlock) leaves the scheduler unchanged.
+                // The endpoint-side rollback runs after this block drops its
+                // `&mut Scheduler<C>` (see the Deadlock branch below).
+                s.task_states[current_idx] = prior_state;
+                s.current = Some(current_handle);
+                None
+            }
+        }; // `s: &mut Scheduler<C>` drops here.
+
+        let Some((current_idx, next_idx, target)) = dispatch else {
+            // Endpoint-side rollback per ADR-0032: reverse Phase 1's
+            // `Idle → RecvWaiting` transition so the caller observes the
+            // same endpoint state it had before the bridge was called.
+            // Phase 1 just validated `ep_cap` with RECV; the cancel cannot
+            // surface a new capability error (the ADR-0030 split variants
+            // StaleHandle / WrongObjectKind / MissingRight) under v1's
+            // single-thread cooperative invariant, so the result is asserted
+            // in debug and discarded in release.
+            // SAFETY: caller contract — `ep_arena`, `queues`, `caller_table`
+            // valid + distinct for this momentary block; `ep_arena` and
+            // `queues` are exclusively owned (`&mut` reborrows below),
+            // `caller_table` is shared (`&` reborrow — recovery does not
+            // mutate caller-table state, mirrored by UNSAFE-2026-0014's 4th
+            // Amendment). The scheduler `&mut` was dropped at the end of
+            // the dispatch block above; no cross-referent alias is alive
+            // here. Audit: UNSAFE-2026-0014.
+            let cancel_result = unsafe {
+                let arena_ref: &mut EndpointArena = &mut *ep_arena;
+                let queues_ref: &mut IpcQueues = &mut *queues;
+                let table_ref: &CapabilityTable = &*caller_table;
+                ipc_cancel_recv(arena_ref, queues_ref, ep_cap, table_ref)
+            };
+            debug_assert!(
+                cancel_result.is_ok(),
+                "ipc_cancel_recv on the same ep_cap that just passed Phase 1's validation \
+             cannot fail under v1's cooperative single-thread invariant"
+            );
+            return Err(SchedError::Deadlock);
+        };
+
+        // Switch window — no `&mut` is alive.
+        debug_assert_ne!(
+            current_idx, next_idx,
+            "split-borrow invariant: current and next task indices must differ"
+        );
+        {
+            // Verify registration on every handoff. The BSP avoids a
+            // redundant TTBR replacement when the empty root is live.
+            activate_address_space(target);
+
+            // SAFETY: `current_idx != next_idx` (running task was removed from
+            // the ready queue before dequeue); both indices in range. Rejected
+            // alternatives: context-switch is register-save assembly, no safe
+            // Rust equivalent (UNSAFE-2026-0008); the slot projection uses
+            // raw-pointer arithmetic to avoid any live context borrow per
+            // the Shared safety contract. Audit: UNSAFE-2026-0008.
+            unsafe {
+                let slots = core::ptr::addr_of_mut!((*sched).contexts).cast::<C::TaskContext>();
+                cpu.context_switch(slots.add(current_idx), slots.add(next_idx));
+            }
+        }
+
+        // Phase 3 — resumed; collect the delivered message.
+        // SAFETY: caller contract — arenas/queues/table still valid; the
+        // `&mut`s reacquired here did not exist during the switch. Rejected
+        // alternatives: reusing the Phase 1 `&mut`s would carry them across
+        // the switch (UNSAFE-2026-0012 hazard); the re-acquisition discipline
+        // here is the per-phase pattern that Shared safety contract §Rejected
+        // safer alternatives argues for. Audit: UNSAFE-2026-0014.
+        let result = unsafe {
+            let arena_ref = &mut *ep_arena;
+            let queues_ref = &mut *queues;
+            let table_ref = &mut *caller_table;
+            ipc_recv(arena_ref, queues_ref, ep_cap, table_ref)
+        };
+
+        // A second `Pending` result is a scheduler bug — the sender should
+        // have delivered before unblocking this task. Per ADR-0022 the bridge
+        // returns `Err(SchedError::Ipc(IpcError::PendingAfterResume))` in this
+        // case; the typed return *is* the loud signal (unhandled, it surfaces
+        // at the caller's error path and carries the bridge's context), so a
+        // redundant `debug_assert!` that made the condition untestable is not
+        // kept.
+        match result {
+            Ok(RecvOutcome::Pending) => Err(SchedError::Ipc(IpcError::PendingAfterResume)),
+            Ok(outcome) => Ok(outcome),
+            Err(e) => Err(SchedError::Ipc(e)),
+        }
+    })
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -1716,6 +1738,7 @@ mod tests {
             current: *mut Self::TaskContext,
             next: *const Self::TaskContext,
         ) {
+            assert!(!self.irqs_enabled(), "IRQ unmasked at the actual switch");
             // SAFETY: delegates to the shared `FakeContextSwitch`, which
             // performs no real register save/restore — it only records. The
             // trait contract is inherited; the fake never dereferences a real
@@ -2370,33 +2393,45 @@ mod tests {
         sched.ready.dequeue(); // h0 starts running
         sched.current = Some(h0);
 
-        // Pre-condition: the shared fake boots with IRQs enabled.
-        assert!(cpu.irqs_enabled(), "FakeCpu starts with IRQs enabled");
-        assert_eq!(cpu.switch_count(), 0);
-
-        // SAFETY: stack-local `sched`; single-threaded test, no aliasing. The
-        // shared `FakeContextSwitch` only records, so the switch never alters
-        // host control flow.
-        unsafe {
-            yield_now(core::ptr::from_mut(&mut sched), &cpu, |_| {}).unwrap();
+        for (iteration, enabled) in [true, false].into_iter().enumerate() {
+            if !enabled {
+                let _ = cpu.disable_irqs();
+            }
+            assert_eq!(cpu.irqs_enabled(), enabled);
+            let mut activated = false;
+            // SAFETY: exclusive stack-local scheduler. The fake verifies
+            // the switch mask and records the switch without dereferencing.
+            unsafe {
+                yield_now(core::ptr::from_mut(&mut sched), &cpu, |_| {
+                    assert!(!cpu.irqs_enabled(), "unmasked during activation");
+                    activated = true;
+                })
+                .unwrap();
+            }
+            assert!(activated);
+            assert_eq!(cpu.switch_count(), iteration as u64 + 1);
+            assert_eq!(cpu.irqs_enabled(), enabled);
         }
-
-        // A returning switch restores the mask saved on this CPU.
-        assert_eq!(cpu.switch_count(), 1, "exactly one context_switch occurred");
-        assert!(
-            cpu.irqs_enabled(),
-            "the switch bridge restored IRQs to enabled after the switch window"
-        );
     }
 
     #[test]
     fn yield_now_with_no_current_returns_error() {
         let cpu = FakeCpu::new();
         let mut sched: Scheduler<FakeCpu> = Scheduler::new();
-        // SAFETY: same reasoning as the test above — `sched` is stack-local,
-        // single-threaded test; no aliasing.
-        let result = unsafe { yield_now(core::ptr::from_mut(&mut sched), &cpu, |_| {}) };
-        assert_eq!(result, Err(SchedError::NoCurrentTask));
+        for enabled in [true, false] {
+            if !enabled {
+                let _ = cpu.disable_irqs();
+            }
+            // SAFETY: Exclusive stack-local scheduler, no aliases or switch.
+            let result = unsafe {
+                yield_now(core::ptr::from_mut(&mut sched), &cpu, |_| {
+                    panic!("activation on error")
+                })
+            };
+            assert_eq!(result, Err(SchedError::NoCurrentTask));
+            assert_eq!(cpu.irqs_enabled(), enabled);
+            assert_eq!(cpu.switch_count(), 0);
+        }
     }
 
     // ── Activation hook tests (T-018 commit 4) ────────────────────────────────
@@ -2473,13 +2508,19 @@ mod tests {
         let as_a = BOOTSTRAP_ADDRESS_SPACE_HANDLE; // slot 0
         let as_b = AddressSpaceHandle::test_handle(1, 0); // distinct slot
 
-        // SAFETY: stack-local sched; FakeCpu's init_context is a no-op.
+        let mut table = CapabilityTable::new();
+        // SAFETY: distinct stacks and table, with an exclusive synthetic
+        // user binding. The fake records addresses without accessing them.
         unsafe {
             sched
                 .add_task(&cpu, h0, as_a, spin_entry(), s0.top())
                 .unwrap();
+            assert_eq!(
+                sched.add_task(&cpu, h1, as_b, spin_entry(), s1.top()),
+                Err(SchedError::InvalidBinding)
+            );
             sched
-                .add_task(&cpu, h1, as_b, spin_entry(), s1.top())
+                .add_user_task(&cpu, h1, as_b, 0x1000, 0x2000, s1.top(), &raw mut table)
                 .unwrap();
         }
         sched.current = Some(h0);

@@ -235,6 +235,7 @@ pub unsafe fn mmu_bootstrap() {
 
     // ── Step 3 — invalidate, then enable the MMU ────────────────────────────────
     //
+    let installed: u64;
     // SAFETY: TLBI VMALLE1 + IC IALLU drop any speculatively-cached
     // translation / instruction state from the pre-MMU regime; DSB
     // ISH ensures the invalidates complete inner-shareable; the second
@@ -253,7 +254,8 @@ pub unsafe fn mmu_bootstrap() {
     // expressed without inline asm because each barrier's effect is
     // global to the CPU pipeline state, not modelled in any safe
     // abstraction. Audit: UNSAFE-2026-0024 (TLB / I-cache asm) +
-    // UNSAFE-2026-0023 (SCTLR_EL1 write).
+    // UNSAFE-2026-0023 (SCTLR_EL1 write). ADR-0055 requires EL0
+    // DAIF access to stay disabled regardless of inherited UMA.
     unsafe {
         asm!(
             "tlbi vmalle1",
@@ -263,14 +265,20 @@ pub unsafe fn mmu_bootstrap() {
             "isb",
             "mrs   x9, sctlr_el1",
             "orr   x9, x9, {mask}",
+            "bic   x9, x9, #0x200",
             "msr   sctlr_el1, x9",
             "isb",
+            "mrs   {value}, sctlr_el1",
+            value = lateout(reg) installed,
             mask = in(reg) SCTLR_EL1_MMU_ENABLE_MASK,
             // x9 is a temporary; the asm declares it via `out` so the
             // compiler does not assume any value across the block.
             out("x9") _,
-            options(nostack, nomem),
+            options(nostack),
         );
+    }
+    if installed & 0x200 != 0 {
+        crate::cpu::park();
     }
 }
 

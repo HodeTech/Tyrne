@@ -41,6 +41,7 @@ count=$((count + 1))
 echo "$count" > "$PERF_COUNTER"
 case "$PERF_SAMPLES" in
  zero) exit 1 ;;
+ half) [[ "$count" -gt 10 ]] || exit 1 ;;
  partial) [[ "$count" -ne 1 ]] || exit 1 ;;
  replace) printf 'replacement ELF' > "$input" ;;
 esac
@@ -49,7 +50,18 @@ case "$PERF_GREETING" in
  mixed) if [[ "$count" -eq 1 ]]; then echo 'hello from userspace'; fi ;;
  double) printf 'hello from userspace\nhello from userspace\n' ;;
 esac
+echo "tyrne: core 0 ready aff=0x0 present=0x1 online=0x1"
+echo "tyrne: all tasks complete"
+case "$PERF_SAMPLES" in
+ extra) echo "tyrne: core 1 ready aff=0x1 present=0x3 online=0x3" ;;
+ duplicate) echo "tyrne: boot-to-end elapsed = 1000 ns" ;;
+ panic) echo '!! tyrne panic !!' ;;
+ zero_time) count=0 ;;
+ malformed) echo "tyrne: boot-to-end elapsed = 997 ns extra"; exit 0 ;;
+ shuffled) count=$(( (count * 7) % 20 + 1 )) ;;
+esac
 echo "tyrne: boot-to-end elapsed = $((count * 1000000)) ns"
+if [[ "$PERF_SAMPLES" == failed ]]; then exit 1; fi
 if [[ "$PERF_GREETING" == late ]]; then echo 'hello from userspace'; fi
 ''',
             "bin/qemu-system-aarch64": "#!/usr/bin/env bash\necho 'QEMU fixture version'\n",
@@ -88,7 +100,8 @@ esac
 
     def test_twenty_samples_metadata_and_band(self):
         self.env["QEMU_SMP"] = "2"
-        run = self.run_harness(20)
+        self.env["PERF_SAMPLES"] = "shuffled"
+        run = self.run_harness(20, "--require-all")
         self.assertEqual(run.returncode, 0, run.stderr)
         report = self.report().read_text()
         for text in ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "rustc fixture compiler", "nightly-fixture-aarch64-host",
@@ -100,6 +113,9 @@ esac
         self.assertIn("| Active toolchain | `nightly-fixture-aarch64-host` |", report)
         self.assertNotIn(self.env["PERF_PRIVATE_PATH"], report)
         self.assertIn("| QEMU CPUs | 1 |", report)
+        for metric, value in (("min", 1), ("p10", 2), ("p50", 10), ("p90", 18),
+                              ("p99", 20), ("max", 20), ("mean", 10.5), ("stddev", 5.766281)):
+            self.assertIn(f"| {metric} | {value * 1e6:,.0f} | {value:.3f} |", report)
         self.assertIn("cached `CNTFRQ_EL0` frequency", report)
         self.assertIn("does not enable `-icount`", report)
         self.assertNotIn("based on emulated instructions", report)
@@ -155,6 +171,21 @@ esac
         report = self.report().read_text()
         self.assertIn("| Iterations valid | 2 |", report)
         self.assertIn("| Iterations failed | 1 |", report)
+
+    def test_incomplete_ci_series_is_rejected(self):
+        self.env["PERF_SAMPLES"] = "half"
+        result = self.run_harness(20, "--require-all")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("10/20 valid", result.stderr)
+        self.assertFalse(list((self.root / "docs/analysis/reports").iterdir()))
+
+    def test_invalid_samples_never_count(self):
+        for sample in ("extra", "duplicate", "panic", "malformed", "zero_time", "failed"):
+            with self.subTest(sample=sample):
+                self.env["PERF_SAMPLES"] = sample
+                run = self.run_harness(1)
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn("zero valid samples", run.stderr)
 
     def test_release_boots_the_selected_target_elf(self):
         run = self.run_harness(1, "--release")

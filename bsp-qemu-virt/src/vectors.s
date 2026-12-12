@@ -27,12 +27,9 @@
  *
  * Tyrne runs at EL1 with SPSel = 1 (per ADR-0024's EL drop +
  * SPSR_EL2 = 0x3c5 = EL1h). An IRQ taken from kernel code lands at
- * +0x280. The two *sync* entries (+0x200 current-EL and +0x400 lower-EL
- * AArch64) route to the SVC sync trampoline (T-021): on ESR_EL1.EC ==
- * SVC64 they save the full register frame and call the Rust syscall
- * dispatcher; any other sync cause falls through to the panic path.
- * Ordinary v1 smoke exercises +0x400 through the live EL0 task. +0x200
- * still routes SVCs from EL1. IRQ delivery uses separate complete run vectors.
+ * +0x280. Only lower-EL AArch64 sync (+0x400) may enter the
+ * syscall trampoline. Current-EL sync (+0x200) is fatal (ADR-0055).
+ * IRQ delivery uses separate complete run vectors.
  * FIQ/SError on any class, and sync on the unused SP_EL0 / AArch32
  * categories, still trampoline to a panic.
  *
@@ -58,7 +55,7 @@ tyrne_vectors:
 
     // ── Current EL with SP_ELx (EL1h) ──────────────
     .balign 0x80
-    b       tyrne_sync_trampoline                   // +0x200 sync (SVC→dispatch; else→panic) ★
+    b       tyrne_unhandled_exception_trampoline    // +0x200 sync
     .balign 0x80
     b       tyrne_unhandled_irq_trampoline          // +0x280 IRQ
     .balign 0x80
@@ -89,10 +86,9 @@ tyrne_vectors:
     // (table ends at +0x800 — 2 KiB total)
 
 /*
- * ── SVC sync trampoline (current-EL +0x200 and lower-EL +0x400) ──────
+ * ── SVC sync trampoline (lower-EL +0x400) ──────
  *
- * Installed at BOTH sync slots (T-021); the save → dispatch → ERET
- * mechanism is privilege-entry-agnostic. Saves all GPRs (x0..x30)
+ * Saves all GPRs (x0..x30)
  * plus SP_EL0, ELR_EL1, and SPSR_EL1 to a 272-byte frame,
  * routes on ESR_EL1.EC, and — for SVC64 (EC == 0x15) — calls the Rust
  * dispatcher with a pointer to that frame after saving FP/SIMD state.
@@ -145,9 +141,12 @@ tyrne_sync_trampoline:
     mrs     x1,  spsr_el1
     stp     x0,  x1,  [sp, #0x100]     // ELR_EL1 + SPSR_EL1
 
-    // Route on ESR_EL1.EC (bits [31:26]). SVC64 == 0x15 → syscall
-    // dispatch; any other sync cause → panic path.
+    // Require EL0t and the v1 SVC #0 encoding (ADR-0030, ADR-0055).
+    tst     x1,  #0x1f
+    b.ne    1f
     mrs     x0,  esr_el1
+    tst     x0,  #0xffff
+    b.ne    1f
     lsr     x0,  x0,  #26
     and     x0,  x0,  #0x3f
     cmp     x0,  #0x15

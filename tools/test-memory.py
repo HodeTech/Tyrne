@@ -137,6 +137,8 @@ def observed(req, symbols, args):
         return False
     if words(req, symbols, "TYRNE_STOPPED", args.smp) != [1] * args.smp:
         return False
+    if not remote["pre"]["terminal_cpus"](req, symbols, args.smp):
+        return False
     args.final = snapshot(req, symbols, case)
     time.sleep(.04)
     return True
@@ -326,11 +328,12 @@ def check_image(dis, elf, console):
     maintenance(dis)
     irq.reject(maintenance, dis.replace("vmalle1is", "vmalle1"))
     irq.reject(maintenance, dis + "\n1234 <peer>:\n1234: tlbi vae1, x1")
-    for count in (1, 2, 4):
+    for count in (1, 2, 3, 4):
         busy = sum(exercise(elf, count, console, "normal") for _ in range(1 if count == 1 else 3))
         require(count == 1 or busy > 0, "no work SGI during EL0 execution")
 
 
 if __name__ == "__main__":
     remote["matrix"](__doc__, "memory-check", CASES, MARKER, private, exercise, check_image,
-                     lambda case: {"delay": 4, "races": 4, "stale": 1}.get(case, 2), maintenance)
+                     lambda case: {"delay": 4, "races": 4, "stale": 1}.get(case, 2), maintenance,
+                     console_controls=("delay", "missing"))

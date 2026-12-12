@@ -10,6 +10,9 @@ on:
     paths:
       - '.github/workflows/performance.yml'
       - 'tools/perf-harness.sh'
+      - 'tools/run-qemu.sh'
+      - 'tools/test-perf-harness.py'
+      - '.cargo/config.toml'
 
 permissions:
   contents: read
@@ -73,7 +76,7 @@ jobs:
           cargo +"$NIGHTLY_PIN" kernel-build-debug
       - name: Collect 20 debug measurements
         run: |
-          tools/perf-harness.sh --iterations=20 --debug-console --report=ci-nightly 2>&1 | tee "$PERF_EVIDENCE/harness.output.log"
+          tools/perf-harness.sh --iterations=20 --require-all --debug-console --report=ci-nightly 2>&1 | tee "$PERF_EVIDENCE/harness.output.log"
           REPORT_PATH="$(sed -n 's/^report written: //p' "$PERF_EVIDENCE/harness.output.log")"
           [[ "$REPORT_PATH" =~ ^docs/analysis/reports/perf-baseline-[0-9]{4}-[0-9]{2}-[0-9]{2}-ci-nightly\.md$ ]]
           cp "$REPORT_PATH" "$PERF_EVIDENCE/"

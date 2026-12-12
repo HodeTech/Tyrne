@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 import time
 
+from qemu_source import extract_archive, head_archive
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -45,6 +47,19 @@ def snapshot(request, symbols):
             (("SETUP", 1), ("FAILED", 1), ("STOP", 1), ("STOPPED", 4), ("CAUSE", 4), ("OBS", 4 * WIDTH))}
 
 
+def terminal_cpus(request, symbols, count, sleepers=()):
+    request("stop")
+    try:
+        registers = request("human-monitor-command", **{"command-line": "info registers -a"})
+        cpus = guest.stopped_cpus(registers, count)
+        park, sleep = symbols["tyrne_reject_wait"], symbols["tyrne_idle_delivery"] - 4
+        return all(cpu["PSTATE"] & 0x3CF == 0x3C5 and
+                   cpu["PC"] in ((sleep,) if i in sleepers else (park, park + 4))
+                   for i, cpu in cpus.items())
+    finally:
+        request("cont")
+
+
 def ready(request, symbols, args):
     if args.failure == "sleep":
         witness_sleep(request, symbols, args)
@@ -53,7 +68,8 @@ def ready(request, symbols, args):
     else:
         stopped = words(request, symbols, "TYRNE_STOPPED", args.smp)
         observed = stopped == ([1, 0] if args.failure == "missing" else [1] * args.smp)
-    if not observed:
+    sleepers = range(args.smp) if args.failure == "no-timer" else ()
+    if not observed or not terminal_cpus(request, symbols, args.smp, sleepers):
         return False
     before = snapshot(request, symbols)
     time.sleep(.075)
@@ -304,11 +320,37 @@ fn switch_failure() -> ! {""")
     if !installed(next) {""")
 
 
+# Keep CPU 1 at a known nonterminal PC after CPU 0 can acknowledge.
+# The guest clock delay is long enough to exercise the early-snapshot
+# regression, and the observer still waits for the independent park PC.
+MISSING_ACK_TAIL = """    cbz x2, 5f
+    mrs x5, cntfrq_el0
+    lsr x5, x5, #3
+    isb
+    mrs x6, cntvct_el0
+6:  isb
+    mrs x7, cntvct_el0
+    sub x7, x7, x6
+    cmp x7, x5
+    b.lo 6b
+    b tyrne_rejected
+5:  stlr w1, [x3]"""
+
+
 def private(tree, case):
     mode = tree / "bsp-qemu-virt/src/preempt.rs"
     vectors = tree / "bsp-qemu-virt/src/run_vectors.s"
     run = mode.with_name("run.rs")
     if case in TRAP_CASES:
+        # Peers retain an active EL0 task even if CPU 0 is descheduled.
+        # Count up to the ordinary bound before spinning in place.
+        replace(mode, "        let (program, actor) = (PULSE, false);", """
+        const LIVE_PEER: &[u8] = &[
+            0x00, 0x04, 0x00, 0x91, // add x0,x0,#1
+            0xe0, 0xff, 0xd7, 0x36, // tbz x0,#26,.-4
+            0x00, 0x00, 0x00, 0x14, // b .
+        ];
+        let (program, actor) = (if cpu == 0 { PULSE } else { LIVE_PEER }, false);""")
         anchor = "    mode::interrupt(&here, frame, timer);"
         replace(run, anchor, anchor + """
     #[unsafe(no_mangle)]
@@ -318,6 +360,16 @@ def private(tree, case):
 """)
         # TCG may schedule one vCPU late. Do not trigger the control
         # before every peer has made measurable progress under preemption.
+        skew = """
+            if n > 1 {
+                let start = super::count();
+                let delay = CPU.get(here).frequency_hz() / 10;
+                while super::count().wrapping_sub(start) < delay {
+                    check_stop();
+                    require(within());
+                    core::hint::spin_loop();
+                }
+            }""" if case == "fault" else ""
         anchor = "        state.active = Some(local.identity(i));"
         replace(mode, anchor, """
         if i == 2 {
@@ -326,7 +378,7 @@ def private(tree, case):
             while TYRNE_OBS[1..n].iter().any(|row| row[FIRST].load(Acquire) == 0) {
                 check_stop();
                 require(within());
-            }
+            }""" + skew + """
         }
 """ + anchor)
     if case in ("sleep", "panic", "spurious"):
@@ -389,7 +441,7 @@ pub(crate) static TYRNE_PROBE: AtomicU32 = AtomicU32::new(0);""")
     elif case == "no-timer":
         replace(vectors, "    wfi", "    msr cntv_ctl_el0, xzr\n    isb\n    wfi")
     elif case == "missing":
-        replace(vectors, "    stlr w1, [x3]", "    cbnz x2, tyrne_rejected\n    stlr w1, [x3]")
+        replace(vectors, "    stlr w1, [x3]", MISSING_ACK_TAIL)
 
 
 def exercise(elf, n, console, case):
@@ -421,26 +473,23 @@ def main():
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--case", choices=("normal", *CASES))
     args = parser.parse_args()
+    archive = head_archive(ROOT)
     dest = args.artifacts.resolve()
     dest.mkdir(parents=True, exist_ok=True)
-    source = subprocess.check_output(["git", "write-tree"], cwd=ROOT, text=True).strip()
-    print("Source tree", source, flush=True)
-    archive = subprocess.check_output(["git", "archive", source], cwd=ROOT)
     llvm = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], cwd=ROOT, text=True).strip()).parent / "bin"
     for case in (None, *CASES):
         if args.case and args.case != (case or "normal"):
             continue
         with tempfile.TemporaryDirectory(prefix="tyrne-preempt-") as tmp:
             tree = Path(tmp)
-            subprocess.run(["tar", "-xf", "-"], input=archive, cwd=tree, check=True)
+            extract_archive(archive, tree)
             private(tree, case)
             target = tree / "target"
             env = dict(os.environ, CARGO_TARGET_DIR=str(target))
             for profile in ("debug", "release"):
                 flags = ["--release"] if profile == "release" else []
                 subprocess.run(["tools/build-userland.sh", *flags], cwd=tree, env=env, check=True)
-                matrix = case in (None, "fault", "panic")
-                for console in ((False, True) if matrix else (False,)):
+                for console in ((False, True) if case in (None, "fault", "panic", "missing") else (False,)):
                     features = ["--features", "preempt,debug-console" if console else "preempt"]
                     if not case:
                         subprocess.run(["cargo", "clippy", "--target", "aarch64-unknown-none", "-p",
@@ -455,7 +504,11 @@ def main():
                                                        "--print-imm-hex", elf], text=True)
                         irq.check_frame(dis, preempt=True)
                     counts = (1,) if case in ("no-timer", "spurious", "wrong-window", "readback") else (2,)
-                    for n in ((1, 2, 4) if matrix else counts):
+                    if not case:
+                        counts = (1, 2, 3, 4)
+                    elif case in ("fault", "panic"):
+                        counts = (1, 2, 4)
+                    for n in counts:
                         exercise(elf, n, console, case)
 
 

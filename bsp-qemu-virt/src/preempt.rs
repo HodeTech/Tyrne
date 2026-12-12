@@ -90,6 +90,8 @@ impl Binding {
         frame
     }
 
+    // The fixed register-only guests never adjust SP. A general user
+    // stack would require a different return contract.
     fn validate(&self, frame: &Frame) {
         require(
             frame.bank == bank(self.root.owner.cpu)
@@ -160,6 +162,8 @@ impl Bank {
             .unwrap_or_else(|| fail())
     }
 
+    // Task and AS generations are frozen at publication. No allocator
+    // can recycle their slots while a bank or retained binding exists.
     fn identity(&self, i: usize) -> (Owner, AddressSpaceHandle, usize) {
         let b = self.binding(i);
         (
@@ -356,12 +360,12 @@ pub(crate) fn boot(count: u32, target: u32, mixed: &LoadedImage) {
     #[cfg(feature = "memory-check")]
     mmu::shared::prepare();
     mmu::seal();
-    require(startup::launch(
+    startup::launch(
         count,
         CPU.get(&here).frequency_hz(),
         target,
         crate::CONSOLE.get(&here),
-    ));
+    );
     release(count)
 }
 
@@ -475,6 +479,7 @@ pub(super) fn interrupt(here: &Local, frame: &mut Frame, timer: bool) {
         let b = local.binding(i);
         b.validate(frame);
         if !timer {
+            guard(here);
             check_stop();
             return;
         }
@@ -533,6 +538,12 @@ impl Console for Silent {
 }
 
 fn syscall(here: &Local, local: &Bank, i: usize, frame: &Frame) -> SyscallEffect {
+    // Only CPU 0 has a console backend. Reject before touching caller
+    // state so a future grant cannot turn a discarded write into success.
+    use tyrne_kernel::syscall::{SyscallError, SyscallNumber, SyscallReturn};
+    if here.id() != 0 && frame.x[8] == SyscallNumber::ConsoleWrite.as_u64() {
+        return SyscallEffect::Resume(SyscallReturn::error(SyscallError::BadSyscallNumber));
+    }
     let b = local.binding(i);
     let mut table;
     let mut ipc = local
@@ -601,7 +612,7 @@ unsafe extern "C" fn tyrne_svc_entry(raw: *mut Frame) {
     // SAFETY: Synchronous EL1 owns the syndrome until the next exception.
     // A safe read is unavailable. Audit: UNSAFE-2026-0044.
     unsafe { asm!("mrs {},esr_el1",out(reg) esr,options(nostack)) };
-    if esr >> 26 != 0x15 {
+    if esr >> 26 != 0x15 || esr & 0xffff != 0 {
         // SAFETY: The masked synchronous vector cannot resume a fault.
         // A direct branch records the class without another prologue or
         // revealing the syndrome. Audit: UNSAFE-2026-0044.
@@ -669,8 +680,13 @@ unsafe extern "C" fn tyrne_svc_entry(raw: *mut Frame) {
     check_stop();
 }
 
+/// # Safety
+///
+/// The idle vector calls this with IRQs masked on the admitted owner's
+/// run stack, with no live frame borrow. Only assembly can establish
+/// the stack handoff and consume the returned frame. Audit: UNSAFE-2026-0044.
 #[unsafe(no_mangle)]
-extern "C" fn tyrne_idle_check() -> *mut Frame {
+unsafe extern "C" fn tyrne_idle_check() -> *mut Frame {
     let here = Local::admitted();
     check_stop();
     guard(&here);

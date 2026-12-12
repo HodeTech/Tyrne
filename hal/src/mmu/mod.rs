@@ -345,7 +345,11 @@ crate::u32_flag_operations!(MappingFlags);
 #[non_exhaustive]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum MmuError {
-    /// The root belongs to a frozen tree or the leaf would alias a reserved table.
+    /// The requested access falls outside the driver's table or backing authority.
+    ///
+    /// Examples include edits to a frozen tree, walking an isolated root
+    /// without a current lease, aliasing reserved tables and changing a
+    /// shared leaf or path outside the permitted inventory.
     ProtectedTable,
     /// The target virtual address is already mapped in this address space.
     AlreadyMapped,
@@ -489,6 +493,8 @@ impl MapperFlush {
 /// See [`docs/architecture/hal.md`] and [ADR-0009] for the 4 KiB
 /// mapping and local completion contract. A driver may strengthen
 /// completion for a bounded shared domain, as in ADR-0054.
+/// Implementations specify validation order where more than one error
+/// can apply. Protected operations fail before any unauthorized walk.
 ///
 /// `Mmu` uses an associated `AddressSpace` type because BSPs have genuinely
 /// different in-memory representations (`VMSAv8` vs. future `Sv39`). Kernel
@@ -606,7 +612,9 @@ pub unsafe trait Mmu: Send + Sync {
     ///
     /// # Errors
     ///
-    /// - [`MmuError::ProtectedTable`] for an immutable tree or protected table PA.
+    /// - [`MmuError::ProtectedTable`] if the driver cannot edit the tree, the
+    ///   request aliases a reserved table or the edit would extend a fixed
+    ///   table inventory.
     /// - [`MmuError::AlreadyMapped`] if `va` already has a mapping. Note
     ///   that a `va` falling inside an existing large block (e.g. a 2 MiB
     ///   block at L1/L2 from the bootstrap mapping) also returns
@@ -616,8 +624,8 @@ pub unsafe trait Mmu: Send + Sync {
     ///   block case as `BlockMapped`; the asymmetry is deliberate.)
     /// - [`MmuError::MisalignedAddress`] if `va` is not
     ///   [`PAGE_SIZE`]-aligned.
-    /// - [`MmuError::AddressOutOfRange`] if `va` or `pa` exceeds the
-    ///   address width configured by the implementation.
+    /// - [`MmuError::AddressOutOfRange`] if `va` or `pa` exceeds a limit
+    ///   configured by the implementation for the requested mapping.
     /// - [`MmuError::OutOfFrames`] if an intermediate table needed a frame
     ///   and `frames` returned `None`. Per (3) above, intermediate
     ///   frames already pulled from `frames` may have been installed
@@ -647,7 +655,8 @@ pub unsafe trait Mmu: Send + Sync {
     ///
     /// # Errors
     ///
-    /// - [`MmuError::ProtectedTable`] for an immutable tree.
+    /// - [`MmuError::ProtectedTable`] if the driver cannot edit the tree or
+    ///   the current backing differs from the permitted frame.
     /// - [`MmuError::NotMapped`] if `va` has no mapping.
     /// - [`MmuError::MisalignedAddress`] if `va` is not
     ///   [`PAGE_SIZE`]-aligned.
@@ -683,6 +692,8 @@ pub unsafe trait Mmu: Send + Sync {
     ///
     /// # Errors
     ///
+    /// - [`MmuError::ProtectedTable`] if an isolated tree requires read
+    ///   authority that the driver does not hold.
     /// - [`MmuError::NotMapped`] if no valid leaf descriptor covers `va`.
     /// - [`MmuError::AddressOutOfRange`] if `va` exceeds the
     ///   virtual address range of the implementation.

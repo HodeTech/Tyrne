@@ -62,9 +62,11 @@ pub(crate) fn run(pmm: &mut BspPmm, console: &dyn Console) {
         let bad_pa = PhysFrame::from_aligned(PhysAddr(IPS_END)).expect("aligned IPS boundary");
         let last_pa =
             PhysFrame::from_aligned(PhysAddr(IPS_END - PAGE_SIZE)).expect("aligned final IPS page");
+        let beyond_direct_map =
+            PhysFrame::from_aligned(PhysAddr(1 << 32)).expect("aligned direct-map boundary");
         let flags = MappingFlags::WRITE;
 
-        check_frozen(&mmu, &mut space, data, &mut frames);
+        check_frozen(mmu, &mut space, data, &mut frames);
 
         // The final representable PA is a descriptor witness only. This root
         // is never activated and no leaf address is dereferenced.
@@ -102,6 +104,17 @@ pub(crate) fn run(pmm: &mut BspPmm, console: &dyn Console) {
         assert_eq!(
             mmu.map(&mut space, unused, bad_pa, flags, &mut frames)
                 .err(),
+            Some(MmuError::AddressOutOfRange),
+        );
+        assert_eq!(
+            mmu.map(
+                &mut space,
+                unused,
+                beyond_direct_map,
+                MappingFlags::USER,
+                &mut frames
+            )
+            .err(),
             Some(MmuError::AddressOutOfRange),
         );
         assert_eq!(
@@ -144,33 +157,46 @@ pub(crate) fn run(pmm: &mut BspPmm, console: &dyn Console) {
 
 #[allow(clippy::expect_used, reason = "linker invariant in the EL1 fixture")]
 fn check_frozen(
-    mmu: &QemuVirtMmu,
+    mmu: QemuVirtMmu,
     space: &mut crate::mmu::QemuVirtAddressSpace,
     data: PhysFrame,
     frames: &mut ScratchFrames<'_>,
 ) {
-    // ADR-0050. Reject through copies of *both* physical roots.
+    // ADR-0050. Reject through copies of both physical roots.
     // A cold branch would allocate, a shared branch would reach L2.
-    unsafe extern "C" {
-        static __boot_pt_l0_hh: u8;
-    }
     let unused = VirtAddr(1 << 39);
+    let invalid = VirtAddr(1 << 48);
     let flags = MappingFlags::WRITE;
+    let invalid_flags = MappingFlags::DEVICE | MappingFlags::EXECUTE;
     let requests = frames.requests;
-    for root_va in [
-        core::ptr::addr_of!(crate::__boot_pt_l0) as usize,
-        core::ptr::addr_of!(__boot_pt_l0_hh) as usize,
-    ] {
-        let frame = PhysFrame::from_aligned(tyrne_hal::kernel_va_to_phys(VirtAddr(root_va)))
-            .expect("aligned bootstrap root");
+    for root in crate::mmu::bootstrap_roots() {
+        let frame = PhysFrame::from_aligned(root).expect("aligned bootstrap root");
         // SAFETY: Both linker-reserved roots were populated by bootstrap
         // and remain live. Only this constructor preserves the populated
         // descriptors. Audit: UNSAFE-2026-0034.
         let frozen = unsafe { crate::mmu::QemuVirtAddressSpace::from_existing_root(frame) };
         let mut copy = frozen;
         assert_eq!(
+            mmu.map(&mut copy, invalid, data, invalid_flags, frames)
+                .err(),
+            Some(MmuError::AddressOutOfRange)
+        );
+        assert_eq!(
+            mmu.map(&mut copy, unused, data, invalid_flags, frames)
+                .err(),
+            Some(MmuError::InvalidFlags)
+        );
+        assert_eq!(
             mmu.map(&mut copy, unused, data, flags, frames).err(),
             Some(MmuError::ProtectedTable)
+        );
+        assert_eq!(
+            mmu.unmap(&mut copy, VirtAddr(invalid.0 + 1)).err(),
+            Some(MmuError::MisalignedAddress)
+        );
+        assert_eq!(
+            mmu.unmap(&mut copy, invalid).err(),
+            Some(MmuError::AddressOutOfRange)
         );
         assert_eq!(
             mmu.unmap(&mut copy, VirtAddr(0x4000_0000)).err(),

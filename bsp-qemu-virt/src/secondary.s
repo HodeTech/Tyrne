@@ -51,6 +51,7 @@ tyrne_secondary:
     mrs x1, sctlr_el1
     mov x2, #{enable}
     orr x1, x1, x2
+    bic x1, x1, #0x200  // Clear UMA before any EL0 entry.
     msr sctlr_el1, x1
     isb
     adr x1, tyrne_secondary_high
@@ -74,9 +75,9 @@ tyrne_secondary_high:
     add x4, x4, :lo12:TYRNE_BOOT
     ldar w5, [x4]
     cmp w5, #4
-    b.hi tyrne_rejected
+    b.hi .Labort
     cmp w19, w5
-    b.hs tyrne_rejected
+    b.hs .Labort
     add x6, x4, #8
     add x6, x6, x19, lsl #2
     mov w7, #{entering}
@@ -119,6 +120,12 @@ tyrne_publish_ready:
 tyrne_peer_park:
     wfe
     b tyrne_peer_park
+
+/* Return the live address of the witnessed instruction in x0. */
+.global tyrne_record_pc
+tyrne_record_pc:
+    adr x0, tyrne_record_pc
+    ret
 
 .balign 2048
 .global tyrne_park_vectors

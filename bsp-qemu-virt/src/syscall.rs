@@ -11,14 +11,13 @@
 //!   `stp` sequence byte-for-byte. Compile-time checks pin size, alignment and offsets.
 //! - [`syscall_entry`] — reads the syscall number + arguments from the saved
 //!   frame, builds a [`SyscallContext`] from the BSP statics, calls
-//!   [`tyrne_kernel::syscall::dispatch`], and applies the returned
+//!   [`tyrne_kernel::syscall::dispatch()`], and applies the returned
 //!   [`SyscallEffect`] by writing the status + payload back into the frame.
 //!
 //! ## The `0x200` / `0x400` split
 //!
-//! The shared trampoline handles current-EL sync entries at
-//! `VBAR_EL1 + 0x200` and lower-EL `AArch64` sync entries at `+0x400`.
-//! The ordinary userspace task takes the lower-EL path into this dispatcher.
+//! Only lower-EL `AArch64` sync at `+0x400` can dispatch SVC #0.
+//! Current-EL sync at `+0x200` is terminal under ADR-0055.
 //!
 //! The scheduler supplies the running task's capability table, access window
 //! and resolved live address space. An invalid execution
@@ -42,10 +41,9 @@ use tyrne_kernel::syscall::{
 /// `#[repr(C)]` is **mandatory**: the field order and byte offsets must match
 /// the asm `stp` sequence in `vectors.s` exactly. The frame is 272 bytes total
 /// (`x0`–`x29` as 15 pairs, then `x30`/`SP_EL0`, then `ELR_EL1`/`SPSR_EL1`),
-/// 16-byte SP-aligned. Unlike the IRQ [`TrapFrame`][crate::exceptions::TrapFrame]
-/// (which saves only the AAPCS64 caller-saved set), the syscall frame saves the
-/// **full** general-purpose register file plus `SP_EL0`. The trampoline
-/// preserves FP/SIMD in a separate assembly-owned spill under ADR-0048.
+/// 16-byte SP-aligned. The cooperative trampoline preserves FP/SIMD in
+/// a separate 528-byte spill (ADR-0048). The independent asynchronous
+/// run vectors use a complete 832-byte frame (ADR-0052).
 ///
 /// Fields are private: the only reader/writer is [`syscall_entry`] in this
 /// module, and keeping the raw register snapshot un-`pub` avoids exposing
@@ -100,6 +98,25 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 // (T-026) the user-access window is **per task**, sourced from the scheduler's
 // current task (`current_user_window()`), not a fixed extent — see `syscall_entry`.
 
+// A private, payload-free postmortem word. Only the cooperative primary
+// can store here and the rejecting path never returns to dispatch.
+#[unsafe(no_mangle)]
+static TYRNE_SVC_REJECTION: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[repr(u32)]
+enum Rejection {
+    Execution = 1,
+    Registration,
+    Root,
+    Table,
+    Resumption,
+}
+
+fn reject(reason: Rejection) -> ! {
+    TYRNE_SVC_REJECTION.store(reason as u32, core::sync::atomic::Ordering::Release);
+    crate::startup::reject()
+}
+
 type Execution = (
     tyrne_kernel::obj::TaskHandle,
     tyrne_kernel::mm::AddressSpaceHandle,
@@ -123,17 +140,17 @@ fn dispatch_current(
         let tasks = crate::TASK_ARENA.borrow(here);
         let arena = crate::AS_ARENA.borrow(here);
         let Some((task, handle)) = sched.execution(&tasks) else {
-            crate::cpu::park()
+            reject(Rejection::Execution)
         };
         let Some(space) = tyrne_kernel::mm::get_address_space(&arena, handle) else {
-            crate::cpu::park()
+            reject(Rejection::Registration)
         };
         let space = space.inner();
         let root = space.root().as_usize();
         if handle == tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE
             || !crate::mmu::installed(root)
         {
-            crate::startup::reject();
+            reject(Rejection::Root);
         }
         expected = (task, handle, root);
         let selected = select_task_bindings(
@@ -150,7 +167,7 @@ fn dispatch_current(
         let caller = if let Some((identity, window, space)) = selected {
             table = crate::USER_TASK_TABLE
                 .claim(here, identity)
-                .unwrap_or_else(|| crate::cpu::park());
+                .unwrap_or_else(|| reject(Rejection::Table));
             // SAFETY: The live Task and root match the registration. Its
             // private loaded leaves are disjoint from kernel storage and
             // retained under the global edit seal. The checked table and
@@ -184,7 +201,7 @@ fn dispatch_current(
 /// Rust entry for the `SVC` sync trampoline (`vectors.s`).
 ///
 /// Reads the syscall number (`x8`) and arguments (`x0`–`x5`) from the saved
-/// `frame`, dispatches through [`tyrne_kernel::syscall::dispatch`], and applies
+/// `frame`, dispatches through [`tyrne_kernel::syscall::dispatch()`], and applies
 /// the resulting [`SyscallEffect`] by writing the status (`x0`) and payload
 /// (`x1`–`x7`) back into the frame. Returns to the trampoline, which restores
 /// the (now result-bearing) frame and `ERET`s.
@@ -291,7 +308,7 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
                         .execution(&crate::TASK_ARENA.borrow(&here))
                         != Some((expected.0, expected.1))
                 {
-                    crate::cpu::park();
+                    reject(Rejection::Resumption);
                 }
                 (*frame).x0_x1[0] = tyrne_kernel::syscall::OK_STATUS;
             }
@@ -325,6 +342,6 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
     }
     // A yield may have replaced TTBR0 while this SVC was suspended.
     if !crate::mmu::installed(expected.2) {
-        crate::cpu::park();
+        reject(Rejection::Root);
     }
 }

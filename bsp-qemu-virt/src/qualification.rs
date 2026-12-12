@@ -127,8 +127,13 @@ unsafe extern "C" fn tyrne_irq_report(slot: *mut u32, ticks: u32) -> ! {
     naked_asm!("stlr w1, [x0]", "b tyrne_rejected")
 }
 
+/// # Safety
+///
+/// Enter only via the terminal ERET with the admitted CPU's run stack and
+/// all masks set, after it has completed its final qualification sample.
+/// Audit: UNSAFE-2026-0042.
 #[unsafe(no_mangle)]
-extern "C" fn tyrne_irq_finish() -> ! {
+unsafe extern "C" fn tyrne_irq_finish() -> ! {
     let here = Local::admitted();
     guard(&here);
     let id = here.id();

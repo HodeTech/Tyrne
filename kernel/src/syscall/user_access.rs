@@ -309,8 +309,8 @@ pub(super) unsafe fn copy_from_probed_user<M: Mmu>(
             // allocations / address regions, so `core::ptr::copy` (conservative
             // memmove) moves between non-overlapping memory. (4) **No interleaving**
             // — the caller retains stable backing for both passes through
-            // this access. Boot, sealed owner mappings and the ADR-0054
-            // shared read lease each supply that guarantee. Audit:
+            // this access. Cooperative and pinned syscalls use sealed owner
+            // mappings. The isolated ADR-0054 tree is never their source. Audit:
             // UNSAFE-2026-0030 (per-page translation; supersedes the v1 identity map).
             unsafe {
                 let kptr = phys_frame_kernel_ptr(frame).add(in_page);

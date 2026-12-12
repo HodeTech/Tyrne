@@ -165,6 +165,18 @@ pub(crate) fn started() -> bool {
     TYRNE_SETUP.load(Acquire) != 0
 }
 
+/// Wake peers waiting for setup without authorizing setup or execution.
+pub(crate) fn abort_startup() {
+    TYRNE_FAILED.store(1, Release);
+    wake_peers();
+}
+
+fn wake_peers() {
+    // SAFETY: Complete the release publication before signaling peers.
+    // A compiler fence cannot order SEV. Audit: UNSAFE-2026-0041.
+    unsafe { asm!("dsb sy", "sev", options(nostack)) };
+}
+
 #[unsafe(naked)]
 pub(crate) extern "C" fn fail() -> ! {
     // SAFETY: EL1 in the high regime. A suspect guard must never cause
@@ -202,7 +214,9 @@ pub(crate) unsafe extern "C" fn publish(slot: *mut u32) -> ! {
         "msr vbar_el1,x1", "isb",
         "mov w1, #3", "stlr w1, [x0]",
         "adrp x1, TYRNE_SETUP", "add x1,x1,:lo12:TYRNE_SETUP",
-        "2: ldar w2,[x1]", "cbnz w2,3f", "wfe", "b 2b",
+        "adrp x3, TYRNE_FAILED", "add x3,x3,:lo12:TYRNE_FAILED",
+        "2: ldar w2,[x3]", "cbnz w2,tyrne_run_stop",
+        "ldar w2,[x1]", "cbnz w2,3f", "wfe", "b 2b",
         "3: b {setup}", setup=sym setup,
     )
 }
@@ -214,11 +228,13 @@ fn release(count: u32) -> ! {
     unsafe {
         asm!("msr vbar_el1,{}", "isb", in(reg) core::ptr::addr_of!(tyrne_run_vectors),options(nostack));
     }
+    require(TYRNE_FAILED.load(Acquire) == 0);
     TYRNE_SETUP.store(count, Release);
-    // SAFETY: Complete the setup store before waking coherent peers.
-    // A compiler fence cannot order SEV. Audit: UNSAFE-2026-0041.
-    unsafe { asm!("dsb sy", "sev", options(nostack)) };
-    setup()
+    wake_peers();
+    // SAFETY: The primary has installed run vectors and authorized
+    // masked setup. Only setup writes its private initial frame.
+    // Audit: UNSAFE-2026-0041.
+    unsafe { setup() }
 }
 
 pub(crate) fn count() -> u64 {
@@ -230,9 +246,9 @@ pub(crate) fn count() -> u64 {
 }
 
 pub(crate) fn budget(hz: u64) -> impl FnMut() -> bool {
-    let start = count();
-    let mut polls = 0..20_000_000;
-    move || polls.next().is_some() && count().wrapping_sub(start) < hz
+    let mut budget =
+        crate::start_protocol::WaitBudget::new(count(), hz, crate::start_protocol::STALL_POLLS);
+    move || budget.within(count())
 }
 
 fn protect(id: usize) {
@@ -285,7 +301,13 @@ unsafe extern "C" fn tyrne_run_enter(frame: *mut Frame) -> ! {
     naked_asm!("mov sp,x0", "bl {ready}", "b tyrne_run_restore", ready=sym tyrne_run_ready)
 }
 
-extern "C" fn setup() -> ! {
+/// # Safety
+///
+/// This admitted CPU must have a valid private bootstrap stack, run
+/// vectors installed and DAIF masked. Setup must have been released.
+/// Enter once on each CPU before any application work.
+/// Audit: UNSAFE-2026-0041.
+unsafe extern "C" fn setup() -> ! {
     let here = Local::admitted();
     let id = here.id();
     protect(id);
@@ -311,8 +333,13 @@ extern "C" fn setup() -> ! {
     unsafe { tyrne_run_enter(slot(&here)) }
 }
 
+/// # Safety
+///
+/// The naked entry calls once at EL1 with DAIF masked, using the admitted
+/// CPU's run stack. Its initialized exception slot must be above SP.
+/// Audit: UNSAFE-2026-0042.
 #[unsafe(no_mangle)]
-extern "C" fn tyrne_run_ready() {
+unsafe extern "C" fn tyrne_run_ready() {
     let here = Local::admitted();
     let id = here.id();
     let hz = CPU.get(&here).frequency_hz();

@@ -14,6 +14,7 @@
 #   tools/smoke.sh --int                 — add -d int,unimp (fault-class check)
 #   tools/smoke.sh --smp N               — one to four QEMU CPUs
 #   tools/smoke.sh --timeout 30          — override the wall-clock budget (s)
+#   tools/smoke.sh --expect-sha256 HEX <elf> — run a digest-checked private copy
 #   tools/smoke.sh <path/to/elf>         — explicit ELF
 #   tools/smoke.sh --debug-console <elf> — explicit ELF with console enabled
 #
@@ -28,6 +29,7 @@ DEBUG_CONSOLE=off
 TO=20
 INT_FLAGS=()
 KERNEL=""
+EXPECTED=""
 SMP="${QEMU_SMP-1}"
 
 usage() {
@@ -45,6 +47,9 @@ while [[ $# -gt 0 ]]; do
         --release) PROFILE="release"; shift ;;
         --debug-console) DEBUG_CONSOLE=on; shift ;;
         --int) INT_FLAGS=(-d "int,unimp"); shift ;;  # no guest_errors: PL011 noise interleaves the trace
+        --expect-sha256)
+            [[ $# -ge 2 && "$2" =~ ^[0-9a-f]{64}$ ]] || usage_error "--expect-sha256 requires 64 lowercase hex digits"
+            EXPECTED="$2"; shift 2 ;;
         --timeout)
             [[ $# -ge 2 ]] || usage_error "--timeout requires a value"
             TO="$2"; shift 2 ;;
@@ -63,12 +68,8 @@ if ! [[ "$SMP" =~ ^[1-4]$ ]]; then
     usage_error "--smp / QEMU_SMP must be an integer from 1 to 4; got '$SMP'"
 fi
 
-# Validate the budget: it is passed to `timeout`/`alarm()` as integer seconds.
-# Both fail (or misbehave) on a non-numeric value, and zero is worse than
-# invalid — `timeout 0s` *disables* the timeout and `alarm(0)` cancels it, so a
-# zero budget would let the completed demo hang the run forever. Require a
-# strictly positive integer (the regex rejects "0", non-numerics, and "").
-if ! [[ "$TO" =~ ^[1-9][0-9]*$ ]]; then
+# Validate the budget: the watchdog expects positive integer seconds.
+if ! [[ "$TO" =~ ^[1-9][0-9]{0,8}$ ]]; then
     usage_error "--timeout must be a positive integer (seconds); got '$TO'"
 fi
 
@@ -99,6 +100,20 @@ if [[ ! -f "$KERNEL" ]]; then
     exit 1
 fi
 
+if [[ -n "$EXPECTED" ]]; then
+    SNAPSHOT=$(mktemp -d "${TMPDIR:-/tmp}/tyrne-elf.XXXXXX")
+    trap 'rm -rf "$SNAPSHOT"' EXIT
+    cp -- "$KERNEL" "$SNAPSHOT/kernel.elf"
+    KERNEL="$SNAPSHOT/kernel.elf"
+fi
+DIGEST=$(python3 -c 'import hashlib,sys
+with open(sys.argv[1], "rb") as stream:
+    print(hashlib.sha256(stream.read()).hexdigest())' "$KERNEL")
+if [[ -n "$EXPECTED" && "$EXPECTED" != "$DIGEST" ]]; then
+    echo "FAIL: ELF SHA-256 mismatch (got $DIGEST)" >&2
+    exit 1
+fi
+echo "smoke: ELF SHA-256 $DIGEST" >&2
 LOG="${TMPDIR:-/tmp}/tyrne-smoke.$$.log"
 echo "smoke: $KERNEL ($PROFILE, debug-console=$DEBUG_CONSOLE, budget ${TO}s) log -> $LOG" >&2
 
@@ -113,32 +128,42 @@ if [[ "$SMP" != 1 ]]; then
     exit $?
 fi
 
-# The demo keeps spinning after completion and never exits on its own, so the
-# run must be bounded by a wall-clock timeout. Prefer coreutils `timeout(1)`
-# (present on most Linux CI images); fall back to a Perl `alarm()` wrapper
-# (macOS ships Perl but not `timeout`); error out if neither is available.
+# This guest parks forever. Only our own deadline is a normal exit,
+# even if an early process exit or reset follows every expected marker.
 QEMU_ARGS=(
-    -M virt -cpu cortex-a72 -m 128M -smp "$SMP"
+    -accel tcg -M "virt,gic-version=2,virtualization=off,secure=off" -no-reboot
+    -cpu cortex-a72 -m 128M -smp "$SMP"
     -display none -serial stdio -monitor none
     "${INT_FLAGS[@]+"${INT_FLAGS[@]}"}"
     -kernel "$KERNEL"
 )
-if command -v timeout >/dev/null 2>&1; then
-    timeout "${TO}s" qemu-system-aarch64 "${QEMU_ARGS[@]}" </dev/null > "$LOG" 2>&1 || true
-elif command -v perl >/dev/null 2>&1; then
-    # Perl alarm wrapper: fork QEMU, SIGTERM it after $TO seconds. QEMU inherits
-    # the child's stdout/stderr (redirected to $LOG by the caller below).
-    TO="$TO" perl -e '
-        my $pid = fork();
-        if ($pid == 0) { open(STDIN, "<", "/dev/null"); exec(@ARGV) or die "exec: $!"; }
-        $SIG{ALRM} = sub { kill("TERM", $pid); };
-        alarm($ENV{TO});
-        waitpid($pid, 0);
-    ' qemu-system-aarch64 "${QEMU_ARGS[@]}" > "$LOG" 2>&1 || true
-else
-    echo "error: neither 'timeout(1)' nor 'perl' is available to bound the ${TO}s run" >&2
-    exit 1
-fi
+rc=0
+python3 - "$TO" "$LOG" "${QEMU_ARGS[@]}" <<'PYTHON' || rc=1
+import subprocess
+import sys
+
+with open(sys.argv[2], "wb") as trace:
+    child = subprocess.Popen(["qemu-system-aarch64", *sys.argv[3:]],
+                             stdin=subprocess.DEVNULL, stdout=trace, stderr=subprocess.STDOUT)
+    try:
+        status = child.wait(timeout=int(sys.argv[1]))
+    except subprocess.TimeoutExpired:
+        child.terminate()
+        try:
+            status = child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+            sys.exit("FAIL: QEMU did not stop on TERM")
+        if status not in (0, -15):
+            sys.exit(f"FAIL: QEMU failed during shutdown ({status})")
+    else:
+        sys.exit(f"FAIL: premature QEMU exit ({status})")
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+PYTHON
 
 echo "===== trace =====" >&2
 cat "$LOG"
@@ -148,15 +173,7 @@ echo "===== fault classes (int log, if --int) =====" >&2
 grep -nE "Taking exception|Translation fault|Permission fault|Data Abort|Prefetch Abort" "$LOG" | head -40 || true
 
 # ── Gate (usable as a CI / regression check) ──────────────────────────────────
-# The demo keeps spinning after completion and is SIGTERM'd, so a non-zero QEMU
-# exit is expected and ignored above (|| true). Pass/fail is decided by the
-# trace contents. Every run requires exit and completion. The selected console
-# feature controls whether the userspace greeting must appear. Match the flags
-# to the build when supplying an existing ELF.
-# There must be no panic or CPU fault. `--int` uses `-d int,unimp` (no
-# `guest_errors`), so the pre-existing PL011 "data written to disabled UART"
-# noise does not interleave with the serial markers or the fault grep.
-rc=0
+# Keep any process failure while diagnosing all missing or invalid markers.
 REQUIRED_MARKERS=('tyrne: userspace task exited' 'tyrne: all tasks complete')
 if [[ "$DEBUG_CONSOLE" == "on" ]]; then
     REQUIRED_MARKERS=('hello from userspace' "${REQUIRED_MARKERS[@]}")

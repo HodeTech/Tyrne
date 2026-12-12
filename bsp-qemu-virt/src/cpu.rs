@@ -7,29 +7,18 @@
 //!   (generic; see [ADR-0020]).
 //! - [`tyrne_hal::Timer`] — monotonic time via the ARM Generic Timer's
 //!   **virtual** counter (`CNTVCT_EL0`) and frequency register
-//!   (`CNTFRQ_EL0`); see [ADR-0010]. The deadline-arming half
-//!   (`arm_deadline` / `cancel_deadline`) is **implemented** (it programs
-//!   `CNTV_CVAL_EL0` / `CNTV_CTL_EL0` per ADR-0010's 2026-04-28 revision /
-//!   T-012); it stays runtime-unexercised in the v1 cooperative demo,
-//!   which arms no deadline, but the code path is complete. Reading the
-//!   virtual counter (rather than the physical `CNTPCT_EL0`) keeps the
-//!   read side aligned with the deadline-arming side, which programs
-//!   `CNTV_CVAL_EL0` / `CNTV_CTL_EL0` per ADR-0010's references and
-//!   ADR-0022's first-rider sub-rider.
+//!   (`CNTFRQ_EL0`); see [ADR-0010]. Deadlines program `CNTV_CVAL_EL0`
+//!   and `CNTV_CTL_EL0` and use the executing CPU's banked GIC PPI 27.
 //!
 //! # Safety overview
 //!
-//! The context-switch assembly (`context_switch_asm`) is the only intrinsically
-//! unsafe operation in this file. Every other `unsafe impl` is a marker that
-//! follows from the struct's invariants, and every inline-asm system-register
-//! read is a non-mutating MRS at EL1. See the individual `// SAFETY:` comments
+//! The assembly controls context switches, exception return, DAIF, and the
+//! executing CPU's timer. See the individual `// SAFETY:` comments
 //! and the audit entries `UNSAFE-2026-0006` through `UNSAFE-2026-0009`, plus
 //! `UNSAFE-2026-0015` for the Timer-trait additions and `UNSAFE-2026-0016`
 //! (boot-time `CurrentEL` self-check, with its T-013 Amendment recording the
-//! load-bearing-post-condition shift after ADR-0024). The `MRS CurrentEL` itself
-//! is now performed by the safe-Rust `tyrne_hal::cpu::current_el()` helper —
-//! audited under `UNSAFE-2026-0018` — rather than duplicated as an inline-asm
-//! block in this file.
+//! boot postcondition after ADR-0024). Timer programming is covered by
+//! `UNSAFE-2026-0021`, and first EL0 entry by `UNSAFE-2026-0032`.
 //!
 //! [ADR-0010]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0010-timer-trait.md
 //! [ADR-0020]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0020-cpu-trait-v2-context-switch.md
@@ -62,8 +51,8 @@ pub(crate) const TIMER_IRQ: IrqNumber = IrqNumber(27);
 ///
 /// - `frequency_hz` — value of `CNTFRQ_EL0`, the system counter frequency
 ///   in Hz. ARM ARM treats this as firmware-set; QEMU virt sets it to
-///   62.5 MHz. `Timer::now_ns` reads it on every call (along with
-///   `CNTVCT_EL0`) and forwards to [`tyrne_hal::timer::ticks_to_ns`],
+///   62.5 MHz. `Timer::now_ns` combines this cached value with a fresh
+///   `CNTVCT_EL0` sample via [`tyrne_hal::timer::ticks_to_ns`],
 ///   which performs the 128-bit `count * 1e9 / frequency_hz` conversion.
 /// - `resolution_ns` — round-to-nearest result of
 ///   [`tyrne_hal::timer::resolution_ns_for_freq`] computed once at
@@ -199,10 +188,9 @@ impl QemuVirtCpu {
 // SAFETY: `QemuVirtCpu` holds two `u64` fields written exactly once at
 // construction (`frequency_hz` and `resolution_ns`); afterwards it is
 // effectively immutable. It has no interior mutability and holds no
-// pointers. Sending it between threads is safe — the only shared hardware
-// resources (DAIF, the generic timer's CNTVCT/CNTFRQ) are accessed via
-// per-core system registers that are inherently thread-local in a
-// single-core system.
+// pointers. DAIF and timer control access the executing core's registers.
+// Deadline methods validate the pinned handle and local interrupt bank
+// before making changes.
 // Rejected alternatives: wrapping in a `Mutex` or `AtomicUsize` would add
 // overhead with no benefit — the cached fields never change after `new()`,
 // and DAIF / CNTVCT are per-core registers, not shared memory; there is
@@ -644,10 +632,10 @@ impl ContextSwitch for QemuVirtCpu {
 impl Timer for QemuVirtCpu {
     fn now_ns(&self) -> u64 {
         let count: u64;
-        // SAFETY: `MRS x, CNTVCT_EL0` is a non-privileged read of the
+        // SAFETY: `MRS x, CNTVCT_EL0` is a side-effect-free read of the
         // virtual count register of the ARM Generic Timer. Tyrne reads the
         // **virtual** counter (CNTVCT) rather than the physical one
-        // (CNTPCT) so the read side and the deferred deadline-arming side
+        // (CNTPCT) so the read side and the deadline-arming side
         // (`CNTV_CVAL_EL0` / `CNTV_CTL_EL0`, see ADR-0010 references and
         // ADR-0022's first-rider sub-rider) live in the same register
         // family. On QEMU virt with `CNTVOFF_EL2 = 0` the two counters
@@ -670,7 +658,7 @@ impl Timer for QemuVirtCpu {
         // Rejected alternatives:
         // (a) Read `CNTPCT_EL0` (physical) instead — rejected during
         //     T-009's second-read review per ADR-0010's register-family
-        //     mandate; would silently mismatch the deferred deadline-
+        //     mandate; would silently mismatch the deadline-
         //     arming side once `CNTVOFF_EL2 ≠ 0`.
         // (b) No safe-Rust way to read a system register; the `Timer`
         //     trait is the safe abstraction wrapping this MRS.
@@ -696,69 +684,50 @@ impl Timer for QemuVirtCpu {
         // at the ~584-year extreme.
         let target_ticks = ns_to_ticks(deadline_ns, self.frequency_hz);
 
-        // Step 1: Write the comparator (`CNTV_CVAL_EL0`).
-        // SAFETY: `MSR x, CNTV_CVAL_EL0` is the architected write to
-        // the EL1 virtual timer's compare register. At EL1 in the
-        // non-VHE configuration (per ADR-0024 + UNSAFE-2026-0017),
-        // CNTV_CVAL_EL0 is unconditionally writable — the
-        // `CNTHCTL_EL2.EL1{V,P}TEN` gating that exists in VHE mode
-        // does not apply. The instruction does not modify any other
-        // state; `options(nostack, nomem)` is correct.
-        // Audit: UNSAFE-2026-0021.
-        unsafe {
-            asm!(
-                "msr cntv_cval_el0, {}",
-                in(reg) target_ticks,
-                options(nostack, nomem),
-            );
-        }
-
-        // Step 2: Write `CNTV_CTL_EL0 = 0b01` (ENABLE = 1, IMASK = 0,
-        // ISTATUS bit ignored on write). This arms the timer; when
-        // CNTVCT_EL0 reaches CNTV_CVAL_EL0 the timer raises PPI 27.
-        // SAFETY: same EL1 / non-VHE preconditions as the CVAL write
-        // above. Audit: UNSAFE-2026-0021.
-        unsafe {
-            asm!(
-                "msr cntv_ctl_el0, {}",
-                in(reg) 1u64,
-                options(nostack, nomem),
-            );
-        }
-
-        // Step 3: Enable the timer's IRQ line at the GIC. Idempotent
-        // if already enabled.
-        // SAFETY: `GIC` is initialised in `kernel_entry` before any
-        // task runs (and therefore before any `arm_deadline` caller
-        // exists). Audit: UNSAFE-2026-0019 (GIC MMIO surface).
-        GIC.get(&crate::primary::require_primary())
-            .enable(TIMER_IRQ);
+        self.with_timer_gic(|gic| {
+            // SAFETY: The validated owner is at EL1 in the board's
+            // non-VHE regime. Only privileged assembly can program the
+            // comparator and enable the local source. Synchronize both
+            // writes before enabling PPI 27 in this owner's GIC bank.
+            // Audit: UNSAFE-2026-0021.
+            unsafe {
+                asm!("msr cntv_cval_el0, {}", "isb", "msr cntv_ctl_el0, {}", "isb",
+                    in(reg) target_ticks, in(reg) 1u64, options(nostack));
+            }
+            gic.enable(TIMER_IRQ);
+        });
     }
 
     fn cancel_deadline(&self) {
-        // Step 1: Mask + disable the timer at the source. Writing
-        // `CNTV_CTL_EL0 = 0b10` clears ENABLE and sets IMASK, so any
-        // already-pending delivery is also masked at the timer level.
-        // SAFETY: same EL1 / non-VHE preconditions as `arm_deadline`'s
-        // CTL write. Audit: UNSAFE-2026-0021.
-        unsafe {
-            asm!(
-                "msr cntv_ctl_el0, {}",
-                in(reg) 2u64,
-                options(nostack, nomem),
-            );
-        }
-
-        // Step 2: Disable the timer's IRQ line at the GIC.
-        // Idempotent if already disabled.
-        // SAFETY: see `arm_deadline`'s GIC interaction.
-        // Audit: UNSAFE-2026-0019.
-        GIC.get(&crate::primary::require_primary())
-            .disable(TIMER_IRQ);
+        self.with_timer_gic(|gic| {
+            // SAFETY: The validated EL1 owner masks and disables the
+            // local source before disabling its banked PPI. This
+            // source write requires assembly. Audit: UNSAFE-2026-0021.
+            unsafe { asm!("msr cntv_ctl_el0, {}", "isb", in(reg) 2u64, options(nostack)) };
+            gic.disable(TIMER_IRQ);
+        });
     }
 
     fn resolution_ns(&self) -> u64 {
         self.resolution_ns
+    }
+}
+
+impl QemuVirtCpu {
+    fn with_timer_gic(&self, update: impl FnOnce(&crate::gic::QemuVirtGic)) {
+        let local_update = |here: &crate::primary::Local| {
+            if !core::ptr::eq(self, crate::CPU.get(here)) {
+                park();
+            }
+            let gic = GIC.get(here);
+            tyrne_hal::IrqGuard::with(self, || update(gic));
+        };
+        #[cfg(any(feature = "irq-check", feature = "preempt"))]
+        if affinity() != 0 {
+            local_update(&crate::primary::Local::admitted());
+            return;
+        }
+        local_update(&crate::primary::require_primary());
     }
 }
 

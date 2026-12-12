@@ -15,6 +15,40 @@ pub(crate) const FEATURES: u64 = 0x8400_000a;
 pub(crate) const CPU_ON: u64 = 0xc400_0003;
 pub(crate) const AFFINITY_INFO: u64 = 0xc400_0004;
 
+/// A moving counter gets the full elapsed-time budget. Consecutive
+/// identical samples have a separate bound in case the counter stalls.
+pub(crate) struct WaitBudget {
+    start: u64,
+    last: u64,
+    ticks: u64,
+    stall_limit: u32,
+    stalled: u32,
+}
+
+impl WaitBudget {
+    pub(crate) const fn new(start: u64, ticks: u64, stall_limit: u32) -> Self {
+        Self {
+            start,
+            last: start,
+            ticks,
+            stall_limit,
+            stalled: 0,
+        }
+    }
+
+    pub(crate) fn within(&mut self, now: u64) -> bool {
+        if now == self.last {
+            self.stalled = self.stalled.saturating_add(1);
+        } else {
+            self.last = now;
+            self.stalled = 0;
+        }
+        now.wrapping_sub(self.start) < self.ticks && self.stalled < self.stall_limit
+    }
+}
+
+pub(crate) const STALL_POLLS: u32 = 1_000_000;
+
 /// The assembly indexes one naturally aligned 32-bit word per CPU.
 #[repr(C)]
 pub(crate) struct Rendezvous {
@@ -82,10 +116,17 @@ impl Rendezvous {
         membership(count, self.phase.load(Ordering::Acquire) == COMPLETE)
     }
 
+    /// CPU 0 permanently rejects a start that has not completed.
+    pub(crate) fn abort(&self) {
+        if self.phase.load(Ordering::Relaxed) == STARTING {
+            self.phase.store(ABORTED, Ordering::Release);
+        }
+    }
+
     /// Only the primary may call this, once, after global initialization.
     /// CPU 0 alone writes count, requests and terminal phase. Lost peer
     /// claims can only set rejected. No unbounded exclusive retry here.
-    pub(crate) fn admit(&self, hw: &impl Platform, count: u32, hz: u64, polls: u32) -> bool {
+    pub(crate) fn admit(&self, hw: &impl Platform, count: u32, hz: u64, stall_limit: u32) -> bool {
         if self.phase.load(Ordering::Acquire) != STARTING {
             return false;
         }
@@ -93,16 +134,19 @@ impl Rendezvous {
             && self.count.load(Ordering::Relaxed) == 0
             && {
                 self.count.store(count, Ordering::Release);
-                self.prepare(hw, count, hz, polls)
+                self.prepare(hw, count, hz, stall_limit)
             }
             // Admission linearizes here. A later rejection cannot revoke it.
             && self.rejected.load(Ordering::Acquire) == 0;
-        self.phase
-            .store(if valid { COMPLETE } else { ABORTED }, Ordering::Release);
+        if valid {
+            self.phase.store(COMPLETE, Ordering::Release);
+        } else {
+            self.abort();
+        }
         valid
     }
 
-    fn prepare(&self, hw: &impl Platform, count: u32, hz: u64, polls: u32) -> bool {
+    fn prepare(&self, hw: &impl Platform, count: u32, hz: u64, stall_limit: u32) -> bool {
         let Some(mut mask) = hw.target_if_valid(0) else {
             return false;
         };
@@ -110,7 +154,7 @@ impl Rendezvous {
             return mask <= 1;
         }
         if hz == 0
-            || polls == 0
+            || stall_limit == 0
             || !mask.is_power_of_two()
             || mask >= 1 << count
             || hw.probe(VERSION, 0) >> 16 != 1
@@ -129,28 +173,22 @@ impl Rendezvous {
             // No peer can claim Empty. A concurrent rejection can overlap
             // this authorized request, but still wins before admission.
             slot.store(REQUESTED, Ordering::Release);
-            let start = hw.now();
+            let mut budget = WaitBudget::new(hw.now(), hz, stall_limit);
             if hw.start(id) != 0 {
                 return false;
             }
-            let mut seen = false;
-            for _ in 0..polls {
+            loop {
                 let state = slot.load(Ordering::Acquire);
-                if self.rejected.load(Ordering::Acquire) != 0 || hw.now().wrapping_sub(start) >= hz
-                {
+                if self.rejected.load(Ordering::Acquire) != 0 || !budget.within(hw.now()) {
                     return false;
                 }
                 if state == READY {
-                    seen = true;
                     break;
                 }
                 if state != REQUESTED && state != ENTERING {
                     return false;
                 }
                 core::hint::spin_loop();
-            }
-            if !seen {
-                return false;
             }
             let Some(target) = hw.target_if_valid(id) else {
                 return false;
@@ -159,7 +197,7 @@ impl Rendezvous {
                 || target >= 1 << count
                 || mask & target != 0
                 || hw.probe(AFFINITY_INFO, u64::from(id)) != 0
-                || hw.now().wrapping_sub(start) >= hz
+                || !budget.within(hw.now())
             {
                 return false;
             }
@@ -172,7 +210,7 @@ impl Rendezvous {
 /// The caller supplies the linked limits for the expected slot. The
 /// record cannot choose its own bounds, identity or translation root.
 pub(crate) struct Layout {
-    pub(crate) text: core::ops::Range<u64>,
+    pub(crate) pc: u64,
     pub(crate) stack: core::ops::Range<u64>,
     pub(crate) root: u64,
     pub(crate) tcr: u64,
@@ -184,8 +222,7 @@ impl Layout {
     pub(crate) fn target(&self, id: u32, report: [u64; 11]) -> Option<u32> {
         let [aff, target, pc, sp, el, mask, tcr, low, high, mair, ctl] = report;
         if aff != u64::from(id)
-            || !self.text.contains(&pc)
-            || !pc.is_multiple_of(4)
+            || pc != self.pc
             || !self.stack.contains(&sp)
             || !sp.is_multiple_of(16)
             || el != 1
@@ -195,9 +232,16 @@ impl Layout {
             || high != self.root
             || mair != self.mair
             || ctl & self.enable != self.enable
+            || ctl & 0x200 != 0
+        // SCTLR_EL1.UMA
         {
             return None;
         }
         u32::try_from(target).ok()
     }
+}
+
+/// The qualified board uses the affinity as the GIC target bit index.
+pub(crate) fn pinned_target(id: u32, target: u32) -> Option<u32> {
+    (1u32.checked_shl(id) == Some(target)).then_some(target)
 }

@@ -107,6 +107,7 @@ fn flags() -> MappingFlags {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
     Reader,
+    Build,
     Map(VirtAddr),
     Unmap,
     Pair,
@@ -121,6 +122,7 @@ pub(super) struct Permit {
     generation: u32,
     id: usize,
     role: Role,
+    leaves: Option<[PhysFrame; 2]>,
 }
 impl Permit {
     fn matches(self, space: &Space) -> bool {
@@ -148,22 +150,36 @@ impl Permit {
             }
     }
 
-    pub(super) fn edit(
+    pub(super) fn map_path(
         self,
         space: &Space,
         va: VirtAddr,
-        mapping: Option<(PhysFrame, MappingFlags)>,
-    ) -> bool {
-        if !self.matches(space) || !self.writer() {
-            return false;
+        page: PhysFrame,
+        permission: MappingFlags,
+    ) -> Option<super::Walk> {
+        if !self.matches(space)
+            || !self.writer()
+            || page != frame(PAGE.load(Acquire))
+            || permission != flags()
+        {
+            return None;
         }
         match self.role {
-            Role::Map(target) => {
-                va == target && mapping == Some((frame(PAGE.load(Acquire)), flags()))
-            }
-            Role::Unmap => va == VA && mapping.is_none(),
-            Role::Pair => (va == VA || va == SECOND) && mapping.is_none(),
-            Role::Reader | Role::Sweep => false,
+            Role::Build if va == VA && installed(empty_root()) => Some(super::Walk::MapAllocating),
+            Role::Map(target) if va == target => Some(super::Walk::MapExisting),
+            _ => None,
+        }
+    }
+
+    pub(super) fn expected_leaf(self, space: &Space, va: VirtAddr) -> Option<PhysFrame> {
+        if !self.matches(space) || !self.writer() {
+            return None;
+        }
+        let [first, second] = self.leaves?;
+        match self.role {
+            Role::Unmap | Role::Pair if va == VA => Some(first),
+            Role::Pair if va == SECOND => Some(second),
+            _ => None,
         }
     }
 
@@ -251,6 +267,7 @@ fn enter(here: &Local, epoch: u32, space: &Space, op: u32) -> Option<Permit> {
         generation: space.generation,
         id,
         role: Role::Reader,
+        leaves: None,
     };
     if id == 0 && space.generation == 3 {
         let old = RETIRED.get(&require_primary());
@@ -428,7 +445,7 @@ fn round(here: &Local, op: u32) {
 }
 
 pub(crate) fn prepare() {
-    STORE.init(Isolated::default());
+    STORE.init(Isolated::new().unwrap_or_else(|_| fail()));
 }
 
 #[inline(never)]

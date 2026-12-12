@@ -18,6 +18,7 @@ if [[ "${QEMU_TEST_GREETING:-0}" == 1 ]]; then
     printf '%s\n' 'hello from userspace'
 fi
 printf '%s\n' 'tyrne: userspace task exited' 'tyrne: all tasks complete'
+if [[ " $* " == *" -smp 1 "* && " $* " == *" -no-reboot "* && " $* " != *" -qmp "* ]]; then exec sleep 4; fi
 STUB
 chmod +x "$PROBE_DIR/bin/qemu-system-aarch64"
 export PATH="$PROBE_DIR/bin:$PATH"
@@ -56,7 +57,15 @@ check_smp() {
     # A stub has no QMP greeting. Require the real observer to fail closed
     # while we independently inspect its argv.
     if [[ "$expected" != 1 && " $* " == *" tools/smoke.sh "* ]]; then rc=1; fi
-    check_run "$rc" "$@"
+    if [[ "$expected" == 1 && " $* " == *" tools/smoke.sh "* ]]; then
+        check_run "$rc" "$@" --timeout 1
+        grep -Fxq -- -no-reboot "$QEMU_TEST_ARGS"
+    else
+        check_run "$rc" "$@"
+        if [[ "$rc" == 1 ]]; then
+            grep -Eq 'early emulator exit|Expecting value|QMP greeting' "$PROBE_DIR/output"
+        fi
+    fi
     local actual
     actual="$(awk '$0 == "-smp" { getline; print; exit }' "$QEMU_TEST_ARGS")"
     [[ "$actual" == "$expected" ]] || {
@@ -91,6 +100,10 @@ for script in tools/run-qemu.sh tools/smoke.sh; do
     grep -q 'QEMU_SMP' "$PROBE_DIR/output"
 done
 
+check_run 2 tools/smoke.sh --expect-sha256 bogus "$ELF"
+check_run 1 tools/smoke.sh --expect-sha256 "$(printf '%064d' 0)" "$ELF"
+grep -Fq 'FAIL: ELF SHA-256 mismatch' "$PROBE_DIR/output"
+[[ ! -f "$QEMU_TEST_ARGS" ]]
 check_run 2 tools/smoke.sh --timeout
 grep -q -- '--timeout requires a value' "$PROBE_DIR/output"
 for invalid in 0 abc -1 1.5 '' --int; do

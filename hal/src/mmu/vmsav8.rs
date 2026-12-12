@@ -235,7 +235,7 @@ pub const TCR_EL1_VALUE_HIGH_HALF: u64 = TCR_EL1_VALUE & !TCR_EL1_EPD1_BIT;
 ///
 /// Per [ADR-0027 §Decision outcome (a)][adr-0027]. Other `SCTLR_EL1`
 /// bits are read-modify-written: the bootstrap reads the current value,
-/// ORs in this mask, and writes back.
+/// sets this mask and clears UMA (bit 9) under ADR-0055.
 ///
 /// [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
 pub const SCTLR_EL1_MMU_ENABLE_MASK: u64 = (1 << 0) | (1 << 2) | (1 << 12);

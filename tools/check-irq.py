@@ -18,6 +18,8 @@ require = guest.require
 DONE = "tyrne: irq qualification complete"
 IRQ = "Taking exception 5 [IRQ] on CPU "
 PRIV = "Taking exception 1 [Undefined Instruction] on CPU 0"
+EL0_ENTRY = 0x800000
+SYNDROMES = {"timer": 0x6232F806, "daif": 0x620793E4}
 
 
 def check_frame(dis, *, preempt=False):
@@ -71,8 +73,13 @@ def check_frame(dis, *, preempt=False):
                 pc = symbols[label] + 4 * i
                 require(ops[pc] == expected, f"{label} {pc:#x} expected {expected}, got {ops[pc]}")
         stop = symbols["tyrne_run_stop"]
-        require(ops[stop + 48] == "stlr w1, [x3]" and
-                ops[stop + 52] == f"b {symbols['tyrne_rejected']:#x} <tyrne_rejected>",
+        reject = f"{symbols['tyrne_rejected']:#x} <tyrne_rejected>"
+        affinity = ["mrs x2, mpidr_el1", "ubfx x3, x2, #32, #8", f"cbnz x3, {reject}",
+                    "and x2, x2, #0xffffff", "cmp x2, #0x3", f"b.hi {reject}"]
+        require([ops[stop + 16 + 4*i] for i in range(len(affinity))] == affinity,
+                "terminal slot must use the complete CPU affinity")
+        require(ops[stop + 56] == "stlr w1, [x3]" and
+                ops[stop + 60] == f"b {reject}",
                 "post-acknowledgement access")
     base = symbols["tyrne_irq_save"]
     require(symbols["tyrne_run_restore"] == base + 4 * len(save), "wrong ERET entry")
@@ -127,6 +134,71 @@ def check_failure(request, symbols, args, version):
     require(int(state.split(":")[1], 16) == int(bool(args.privilege)), "wrong sticky failure state")
 
 
+def trace_values(trace, prefix, fields):
+    values = []
+    for line in trace.splitlines():
+        if line.startswith(prefix):
+            match = re.fullmatch(fields, line)
+            require(match, f"malformed QEMU exception field: {line}")
+            values.append(tuple(int(part, 0) for part in match.groups()))
+    return values
+
+
+def check_exception_fields(trace, count, symbols, case):
+    # QEMU may interleave lines from different vCPUs. The field inventories
+    # cover every event without depending on cross-CPU line order.
+    el1_irqs = 4 * count
+    el0_irqs = 0 if case else 4
+    el0_events = el0_irqs + int(bool(case))
+    firmware_calls = 0 if count == 1 else 3 * count + 1
+    vectors = symbols["tyrne_run_vectors"]
+    spin = symbols["tyrne_irq_spin"]
+    origin = trace_values(trace, "...from EL", r"\.\.\.from EL(\d+) to EL(\d+)")
+    expected_origins = Counter({(1, 2): firmware_calls, (1, 1): el1_irqs, (0, 1): el0_events})
+    require(Counter(origin) == +expected_origins, "unexpected origin")
+
+    vector = trace_values(trace, "...to EL", r"\.\.\.to EL(\d+) PC (0x[\da-f]+) PSTATE (0x[\da-f]+)")
+    expected_vectors = Counter({(1, vectors + 0x280, 0x3C5): el1_irqs,
+                                (1, vectors + 0x480, 0x3C5): el0_irqs,
+                                (1, vectors + 0x400, 0x3C5): int(bool(case))})
+    require(Counter(vector) == +expected_vectors, "wrong exception vector or handler PSTATE")
+
+    statuses = trace_values(trace, "...with SPSR", r"\.\.\.with SPSR (0x[\da-f]+)")
+    if symbols["trace_spsr"] or statuses:
+        require(Counter(statuses) == Counter({(0xA0000345,): el1_irqs, (0xA0000340,): el0_events}),
+                "incorrect exception return mask or flags")
+
+    syndromes = trace_values(trace, "...with ESR", r"\.\.\.with ESR (0x[\da-f]+)/(0x[\da-f]+)")
+    require(Counter(ec for ec, _ in syndromes) ==
+            +Counter({0x0: el1_irqs + el0_irqs, 0x16: firmware_calls, 0x18: int(bool(case))}),
+            "unexpected exception syndrome class")
+    if case:
+        # IRQ ISS values vary with QEMU/interrupt timing. A synchronous
+        # privilege trap has an exact instruction syndrome and fault PC.
+        require(syndromes[-1] == (0x18, SYNDROMES[case]), "wrong privilege syndrome")
+
+    saved = trace_values(trace, "...with ELR", r"\.\.\.with ELR (0x[\da-f]+)")
+    el1_pcs, el0_pcs = {spin, spin + 4}, {EL0_ENTRY, EL0_ENTRY + 4}
+    require(len(saved) == el1_irqs + el0_events and
+            sum(pc in el1_pcs for pc, in saved) == el1_irqs and
+            sum(pc in el0_pcs for pc, in saved) == el0_events,
+            "unexpected saved exception address")
+    if case:
+        require(saved[-1] == (EL0_ENTRY,), "wrong privilege fault address")
+
+    returns = trace_values(trace, "Exception return", r"Exception return from AArch64 EL(\d+) "
+                          r"to AArch64 EL(\d+) PC (0x[\da-f]+)")
+    require(Counter((source, target) for source, target, _ in returns) ==
+            Counter({(1, 1): el1_irqs + (0 if case else count), (1, 0): 1 if case else 4}),
+            "incorrect exception return count")
+    kernel = [pc for _, target, pc in returns if target == 1]
+    user = [pc for _, target, pc in returns if target == 0]
+    finish = symbols["tyrne_irq_finish"]
+    require(sum(pc in el1_pcs for pc in kernel) == el1_irqs and
+            kernel.count(finish) == (0 if case else count), "unexpected EL1 return address")
+    require(user[0] == EL0_ENTRY and all(pc in el0_pcs for pc in user), "unexpected EL0 return address")
+
+
 def verify(log, trace, count, console, symbols, cpus, case):
     del console
     check_gic(trace, count, case)
@@ -155,9 +227,8 @@ def verify(log, trace, count, console, symbols, cpus, case):
     if case:
         require(events[-1] == PRIV and DONE not in log and "tyrne: irq cpu" not in log, "privilege test returned")
         tail = trace.rsplit(PRIV, 1)[1]
-        syndrome = "0x6232f806" if case == "timer" else "0x620793e4"
-        require("...from EL0 to EL1" in tail and f"...with ESR 0x18/{syndrome}" in tail
-                and "...with ELR 0x800000" in tail and "Exception return" not in tail,
+        require("...from EL0 to EL1" in tail.splitlines() and
+                not any(line.startswith("Exception return") for line in tail.splitlines()),
                 "wrong privilege fault or unexpected resumption")
         events.pop()
     else:
@@ -167,18 +238,7 @@ def verify(log, trace, count, console, symbols, cpus, case):
         require(reports == [f"tyrne: irq cpu={i} el1=4 el0={4 if i == 0 else 0} source=27 registers=ok canary=ok"
                             for i in range(count)] + [DONE], "wrong IRQ reports")
     require(Counter(events[calls:]) == expected, "missing or repeated interrupt")
-    # QEMU can interleave trace lines from different CPUs. Compare totals
-    # and exact vector addresses, independent of their relative ordering.
-    for origin, n, offset in [(1, 4 * count, 0x280), (0, 0 if case else 4, 0x480)]:
-        dest = symbols["tyrne_run_vectors"] + offset
-        require(trace.count(f"...to EL1 PC {dest:#x} PSTATE 0x3c5") == n, "wrong IRQ vector")
-        require(trace.count(f"...from EL{origin} to EL1") == n + int(case is not None and not origin),
-                "unexpected origin")
-        if symbols["trace_spsr"] or "...with SPSR" in trace:
-            require(trace.count(f"...with SPSR 0xa000034{5 if origin else 0}") ==
-                    n + int(case is not None and not origin), "incorrect IRQ return mask or flags")
-    require(trace.count("Exception return from AArch64 EL1 to AArch64 EL0 PC 0x80000") ==
-            (1 if case else 4), "incorrect user resume count")
+    check_exception_fields(trace, count, symbols, case)
 
 
 def reject(check, *args):
@@ -208,6 +268,33 @@ def controls(log, trace, count, console, symbols, cpus, case):
     print("PASS synthetic rejection: canary, source, report, missed/extra IRQ, fault and mask")
 
 
+def privilege_controls(log, trace, count, console, symbols, cpus, case):
+    args = (count, console, symbols, cpus, case)
+    verify(log, trace, *args)
+    # Older QEMU omits the SPSR line. Normalize the known single-core
+    # trace shape for this parser test, after verifying the original.
+    if not symbols["trace_spsr"] and "...with SPSR" not in trace:
+        trace = re.sub(r"(\.\.\.from EL([01]) to EL1\n\.\.\.with ESR [^\n]+\n)",
+                       lambda match: (match[1] + f"...with SPSR 0xa000034{5 if match[2] == '1' else 0}\n"),
+                       trace)
+        symbols = dict(symbols, trace_spsr=True)
+        args = (count, console, symbols, cpus, case)
+        verify(log, trace, *args)
+    syndrome = f"{SYNDROMES[case]:#x}"
+    returns = "Exception return from AArch64 EL1 to AArch64 EL0 PC "
+    changes = (
+        ("ELR 0x800000\n", "ELR 0x8000000\n"),
+        ("SPSR 0xa0000340\n", "SPSR 0xa00003400\n"),
+        (f"ESR 0x18/{syndrome}\n", f"ESR 0x18/{syndrome}0\n"),
+        (returns + "0x800000\n", returns + "0x800008\n"),
+        (returns + "0x800000\n", returns + "0x800000\n" + returns + "0x810000\n"),
+    )
+    for old, new in changes:
+        require(trace.count(old) == 1, f"missing or ambiguous control field {old.strip()}")
+        reject(verify, log, trace.replace(old, new, 1), *args)
+    print(f"PASS {case} synthetic rejection: wrong ELR, SPSR, ESR, EL0 return address and extra return")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
@@ -217,14 +304,13 @@ def main():
     parser.add_argument("--privilege", choices=("timer", "daif"))
     parser.add_argument("--controls", action="store_true", help="exercise observation failures")
     args = parser.parse_args()
-    require(not args.controls or not args.privilege, "controls require the positive image")
     require(1 <= args.timeout <= 120, "timeout must be in 1..120 seconds")
     require(not args.privilege or args.smp == 1, "privilege controls run on one CPU")
     llvm = Path(subprocess.check_output(["rustc", "--print", "target-libdir"], cwd=ROOT, text=True).strip()).parent / "bin"
     dis = subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn",
                                    "--print-imm-hex", args.elf], text=True)
     check_frame(dis)
-    if args.controls:
+    if args.controls and not args.privilege:
         restore = dis.index("<tyrne_run_restore>:")
         reject(check_frame, dis[:restore] + dis[restore:].replace("q30, q31", "q28, q29", 1))
     args.failure, args.unimp, args.el2 = args.privilege, True, False
@@ -243,9 +329,10 @@ def main():
             word = 0xd51be320 if args.privilege == "timer" else 0xd50342df
             copy.write_bytes(data[:start] + word.to_bytes(4, "little") + data[start + 4:])
             args.elf = copy
-        guest.run(args, controls if args.controls else verify, (DONE,), trap_stop=PRIV if args.privilege else None,
+        observer = (privilege_controls if args.privilege else controls) if args.controls else verify
+        guest.run(args, observer, (DONE,), trap_stop=PRIV if args.privilege else None,
                   extra_trace=GIC_EVENTS, inspect=check_failure)
-        if args.controls:
+        if args.controls and not args.privilege:
             # Withhold the completion trigger from the observer. Even a
             # successful masked park must not satisfy this deadline.
             args.timeout = 2

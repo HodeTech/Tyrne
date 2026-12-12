@@ -1,15 +1,16 @@
 //! Sole controller. Reserve all pages before walking. Never hold the
 //! allocator across a descriptor change, TLBI or peer synchronization.
 use super::{
-    bootstrap_table, flags, members, note, require, require_primary, round, stop_check, Driver,
-    Isolated, Mmu, MmuError, Permit, PhysFrame, Role, Space, AFTER, BEFORE, COPY, CPU, DATA,
-    DETACH, GAP, GATE, GENERATION, INSPECT, LEAVE, PAGE, PAGE_SIZE, ROOT, SECOND, STORE, VA,
-    WRITABLE, WRITE,
+    bootstrap_table, empty_root, flags, installed, members, note, require, require_primary, round,
+    stop_check, Driver, Isolated, Mmu, MmuError, Permit, PhysFrame, Role, Space, VirtAddr, AFTER,
+    BEFORE, COPY, CPU, DATA, DETACH, GAP, GATE, GENERATION, INSPECT, LEAVE, PAGE, PAGE_SIZE, ROOT,
+    SECOND, STORE, VA, WRITABLE, WRITE,
 };
 use crate::{primary::Access, BspPmm, PMM};
 use core::sync::atomic::Ordering::{Acquire, Release};
 use tyrne_hal::{phys_to_kernel_va, FrameProvider};
 use tyrne_kernel::mm::address_space::isolated::Registration;
+use tyrne_kernel::mm::AddressSpaceError;
 
 type Store = Isolated<Driver>;
 const FIRST: u64 = 0x1133_5577;
@@ -64,6 +65,10 @@ struct Tree {
 
 impl Tree {
     fn create(here: &Access, store: &mut Store, generation: u32, initial: u64) -> Self {
+        // The initial DETACH, or the DETACH in retirement before a PA is
+        // reissued, left every member on the empty root. Construction runs
+        // closed, so nobody can install this allocation before it is complete.
+        require(installed(empty_root()));
         let pages: [PhysFrame; 7] = allocate(here, |pmm| {
             [
                 None,
@@ -81,13 +86,19 @@ impl Tree {
         // A tagged identity is usable only after manager registration
         // and binding to an authorized command. All seven remain owned.
         let space = Space { root, generation };
-        let id = store.register(space).unwrap_or_else(|_| crate::run::fail());
+        let id = store
+            .register(&Driver::new(), root, || space)
+            .unwrap_or_else(|_| crate::run::fail());
         let tree = Self { id, space, pages };
         let mut tables = Tables([Some(l1), Some(l2), Some(l3)]);
-        tree.map(store, &mut tables, first, initial, true);
+        tree.describe(first, initial, true);
+        let driver = tree.authorize(store, Role::Build, None);
+        store
+            .map(id, &driver, &mut tables, VA, first, flags())
+            .unwrap_or_else(|_| crate::run::fail());
         require(tables.0.iter().all(Option::is_none));
         tree.describe(second, OTHER, false);
-        let driver = tree.authorize(store, Role::Map(SECOND));
+        let driver = tree.authorize(store, Role::Map(SECOND), None);
         store
             .map(id, &driver, &mut tables, SECOND, second, flags())
             .unwrap_or_else(|_| crate::run::fail());
@@ -104,16 +115,17 @@ impl Tree {
         WRITABLE.store(u32::from(write), Release);
     }
 
-    fn authorize(&self, store: &Store, role: Role) -> Driver {
+    fn authorize(&self, store: &Store, role: Role, leaves: Option<[PhysFrame; 2]>) -> Driver {
         stop_check();
         let space = store
-            .resolve(self.id)
+            .resolve(&Driver::new(), self.id)
             .unwrap_or_else(|_| crate::run::fail());
         let permit = Permit {
             epoch: GATE.epoch(),
             id: 0,
             generation: self.space.generation,
             role,
+            leaves,
         };
         require(permit.writer() && permit.matches(space) && self.space.root == space.root);
         Driver {
@@ -130,17 +142,38 @@ impl Tree {
         write: bool,
     ) {
         self.describe(page, value, write);
-        let driver = self.authorize(store, Role::Map(VA));
+        let driver = self.authorize(store, Role::Map(VA), None);
         store
             .map(self.id, &driver, tables, VA, page, flags())
             .unwrap_or_else(|_| crate::run::fail());
     }
 
     fn remove(&self, store: &mut Store) {
-        let driver = self.authorize(store, Role::Unmap);
         let expected = self.pages[4];
+        let driver = self.authorize(store, Role::Unmap, Some([expected, self.pages[5]]));
         require(PAGE.load(Acquire) == expected.as_usize());
         require(store.unmap(self.id, &driver, VA) == Ok(expected));
+    }
+
+    fn check_live_rejections(&self, store: &mut Store) {
+        require(installed(self.space.root.as_usize()));
+        let cold = VirtAddr(1 << 39);
+        let driver = self.authorize(store, Role::Map(cold), None);
+        require(
+            store.map(
+                self.id,
+                &driver,
+                &mut Tables([None; 3]),
+                cold,
+                self.pages[4],
+                flags(),
+            ) == Err(AddressSpaceError::MmuMapError(MmuError::ProtectedTable)),
+        );
+        let driver = self.authorize(store, Role::Unmap, Some([self.pages[6], self.pages[5]]));
+        require(
+            store.unmap(self.id, &driver, VA)
+                == Err(AddressSpaceError::MmuUnmapError(MmuError::ProtectedTable)),
+        );
     }
 
     fn recycle_leaf(&mut self, here: &Access) {
@@ -159,14 +192,18 @@ impl Tree {
 
     fn retire(self, here: &Access, store: &mut Store, index: usize) {
         self.describe(self.pages[index], 0, false);
-        let driver = self.authorize(store, Role::Pair);
+        let driver = self.authorize(store, Role::Pair, Some([self.pages[index], self.pages[5]]));
         let results = store.unmap_pair(self.id, &driver, [VA, SECOND]);
         require(results == [Ok(self.pages[index]), Ok(self.pages[5])]);
         round(here, DETACH);
-        self.authorize(store, Role::Sweep).invalidate_tlb_all();
+        self.authorize(store, Role::Sweep, None)
+            .invalidate_tlb_all();
         stop_check();
-        store.retire(self.id).unwrap_or_else(|_| crate::run::fail());
-        require(store.resolve(self.id).is_err());
+        let mmu = Driver::new();
+        store
+            .retire(&mmu, self.id)
+            .unwrap_or_else(|_| crate::run::fail());
+        require(store.resolve(&mmu, self.id).is_err());
         GENERATION.store(0, Release);
         ROOT.store(0, Release);
         allocate(here, |pmm| {
@@ -195,6 +232,7 @@ pub(super) fn exercise() {
         round(&here, LEAVE);
     }
     round(&here, INSPECT);
+    first.check_live_rejections(store);
     round(&here, WRITE);
     if members() > 1 {
         // No intervening command may hide a premature copy report.
@@ -219,8 +257,13 @@ pub(super) fn exercise() {
     let stale = first.id;
     first.retire(&here, store, 6);
     let fresh = Tree::create(&here, store, 3, FRESH);
-    require(old.root == fresh.space.root && stale != fresh.id && store.resolve(stale).is_err());
+    require(
+        old.root == fresh.space.root
+            && stale != fresh.id
+            && store.resolve(&Driver::new(), stale).is_err(),
+    );
     require(Driver::new().translate(&old, VA) == Err(MmuError::ProtectedTable));
+    require(Driver::new().translate(&old, VirtAddr(1 << 48)) == Err(MmuError::ProtectedTable));
     require(store.unmap(stale, &Driver::new(), VA).is_err());
     super::RETIRED.init(old);
     round(&here, INSPECT);

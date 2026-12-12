@@ -14,7 +14,7 @@ class WitnessTests(unittest.TestCase):
         base = observer.OFFSET
         self.sym = {"__bss_start": base + 256, "__boot_pt_start": base + 4096, "__text_start": base, "__text_end": base + 256, "__boot_pt_l0_hh": base + 4096,
                     "__secondary_stacks": base + 8192, "__stack_top": base + 122880,
-                    "tyrne_peer_park": base + 128, "tyrne_reject_wait": base + 144}
+                    "tyrne_record_pc": base + 8, "tyrne_peer_park": base + 128, "tyrne_reject_wait": base + 144}
         self.cpus = {0: {}, 1: {"PSTATE": 0x3c5, "PC": base + 132, "SP": base + 16384}}
         self.rows = []
         for index, lo, hi in [(0, 57344, 122880), (1, 8192, 24576)]:
@@ -60,7 +60,9 @@ class WitnessTests(unittest.TestCase):
         self.check()
 
     def test_missing_reordered_or_malformed_data(self):
-        for log in [self.log.replace("online=3", "online=1"), self.log.replace("bank=", "bank=0"),
+        for log in [self.log.replace("sctlr=0x1005", "sctlr=0x1205"),
+                    self.log.replace("online=3", "online=1"), self.log.replace("bank=", "bank=0"),
+                    self.log.replace(f"pc={observer.OFFSET + 8}", f"pc={observer.OFFSET + 12}"),
                     self.log.replace(str(observer.OFFSET + 768), str(observer.OFFSET + 256)),
                     self.log.replace(self.rows[0], ""), self.log + "\n" + self.rows[1],
                     self.log.replace("target=2", "target=1"), self.log.replace("aff=1", "aff=256"),

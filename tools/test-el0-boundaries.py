@@ -12,6 +12,8 @@ import struct
 import subprocess
 import tempfile
 
+from qemu_source import extract_archive, head_archive
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("bindings", ROOT / "tools/test-core-bindings.py")
 bindings = importlib.util.module_from_spec(SPEC)
@@ -20,6 +22,7 @@ guest, replace, require = bindings.guest, bindings.replace, bindings.require
 BASE = 0x800000
 PAGE = 4096
 BRK = 0xd4200000
+EL1_DIAGNOSTIC = "tyrne: unhandled-class exception; ESR_EL1 = 0x0000000056000000; class id = 0"
 
 
 def image(console):
@@ -120,7 +123,7 @@ def arrange(tree):
 
 
 def verify(log, trace, count, console, symbols, cpus, pcs):
-    require(count == 1 and log.count(guest.DISPATCH) == log.count(guest.COMPLETE) == 1,
+    require(log.count(guest.DISPATCH) == log.count(guest.COMPLETE) == 1,
             "missing normal completion")
     require(log.count("received IPC (label=0xaaaa)") == log.count("received reply (label=0xbbbb)") == 1,
             "changed cooperative delivery")
@@ -130,27 +133,66 @@ def verify(log, trace, count, console, symbols, cpus, pcs):
     require(log.index(guest.DISPATCH) < log.index(before) < log.index(guest.COMPLETE) and
             not any(word in log + trace for word in ("panic", "Abort", "Undefined", "fault", guest.HELLO)),
             "unexpected diagnostic or marker order")
-    require([line for line in trace.splitlines() if line.startswith("Taking exception")] == [guest.SVC] * len(pcs)
+    calls = 0 if count == 1 else 3 * count + 1
+    events = [line for line in trace.splitlines() if line.startswith("Taking exception")]
+    require(events == [guest.HVC] * calls + [guest.SVC] * len(pcs)
+            and trace.count("...handled as PSCI call") == calls
             and trace.count(guest.SVC + "\n...from EL0 to EL1") == len(pcs), "unexpected exception or SVC origin")
     require([int(addr, 16) for addr in re.findall(r"\.\.\.with ELR (0x[0-9a-f]+)", trace)] == pcs,
             "missing, reordered or misattributed SVC")
     require(trace.count("Exception return from AArch64 EL1 to AArch64 EL0 PC ") == len(pcs),
             "unexpected resume after task exit")
-    guest.check_row(next(line for line in log.splitlines() if line.startswith("tyrne: core ")),
-                    0, 1, symbols, cpus[0])
+    check_admission(log, count, symbols, cpus)
+
+
+def check_admission(log, count, symbols, cpus):
+    rows = [line for line in log.splitlines() if line.startswith("tyrne: core ")]
+    require(len(rows) == count, "missing or repeated admission")
+    banks = {guest.check_row(row, i, count, symbols, cpus[i]) for i, row in enumerate(rows)}
+    require(len(banks) == count, "aliased admission banks")
+
+
+def arrange_el1(tree):
+    main = tree / "bsp-qemu-virt/src/main.rs"
+    anchor = '        console.write_bytes(b"tyrne: starting cooperative scheduler\\n");'
+    replace(main, anchor, """        // SAFETY: This private fixture enters the installed EL1 vector
+        // with a valid kernel SP and no pending cooperative dispatch.
+        // The A64 SVC has no Rust equivalent.
+        unsafe { tyrne_private_el1_svc(); }
+""" + anchor)
+    anchor = "#[panic_handler]"
+    replace(main, anchor, """#[unsafe(naked)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tyrne_private_el1_svc() {
+    core::arch::naked_asm!("mov x8, #4", "svc #0", "ret");
+}
+
+""" + anchor)
+
+
+def verify_el1(log, trace, count, console, symbols, cpus, case):
+    check_admission(log, count, symbols, cpus)
+    require(log.splitlines().count(EL1_DIAGNOSTIC) == 1 and log.count("!! tyrne panic !!") == 1
+            and not any(marker in log for marker in (guest.DISPATCH, guest.HELLO, guest.EXIT, guest.COMPLETE)),
+            "EL1 SVC failed to stop before dispatch")
+    require([line for line in trace.splitlines() if line.startswith("Taking exception")] == [guest.SVC]
+            and "Exception return" not in trace, "EL1 SVC returned or took another exception")
+    lines = trace.splitlines()
+    require("...from EL1 to EL1" in lines and "...with ESR 0x15/0x56000000" in lines
+            and f"...with ELR {symbols['tyrne_private_el1_svc'] + 8:#x}" in lines
+            and f"...to EL1 PC {symbols['tyrne_vectors'] + 0x200:#x} PSTATE 0x3c5" in lines
+            and cpus[0]["PSTATE"] & 0x3CF == 0x3C5, "wrong EL1 origin, vector or terminal mask")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, required=True)
     args = parser.parse_args()
+    archive = head_archive(ROOT)
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    source = subprocess.check_output(["git", "write-tree"], cwd=ROOT, text=True).strip()
-    print("Source tree", source, flush=True)
     with tempfile.TemporaryDirectory(prefix="tyrne-boundary-") as tmp:
         tree = Path(tmp)
-        archive = subprocess.check_output(["git", "archive", source], cwd=ROOT)
-        subprocess.run(["tar", "-xf", "-"], input=archive, cwd=tree, check=True)
+        extract_archive(archive, tree)
         arrange(tree)
         target = tree / "target"
         env = dict(os.environ, CARGO_TARGET_DIR=str(target))
@@ -167,10 +209,26 @@ def main():
                 elf = args.artifacts / f"{name}.elf"
                 shutil.copyfile(target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt", elf)
                 print(name, "EL0 SHA256", hashlib.sha256(data).hexdigest(), flush=True)
-                guest.run(argparse.Namespace(elf=elf, smp=1, debug_console=console, el2=False,
-                                             unimp=True, timeout=60, failure=pcs), verify)
-                print("PASS", name, "FaultAddress" if console else "disabled decode",
-                      "stale endpoint, zero payloads, no output", flush=True)
+                for count in (1, 3):
+                    guest.run(argparse.Namespace(elf=elf, smp=count, debug_console=console, el2=False,
+                                                 unimp=True, timeout=60, failure=pcs), verify)
+                    print("PASS", name, count, "FaultAddress" if console else "disabled decode",
+                          "stale endpoint, zero payloads, no output", flush=True)
+    with tempfile.TemporaryDirectory(prefix="tyrne-boundary-el1-") as tmp:
+        tree = Path(tmp)
+        extract_archive(archive, tree)
+        arrange_el1(tree)
+        target = tree / "target"
+        env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+        for profile in ("debug", "release"):
+            flags = ["--release"] if profile == "release" else []
+            subprocess.run(["tools/build-userland.sh", *flags], cwd=tree, env=env, check=True)
+            subprocess.run(["cargo", "kernel-build", *flags], cwd=tree, env=env, check=True)
+            elf = args.artifacts / f"{profile}-el1-svc.elf"
+            shutil.copyfile(target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt", elf)
+            guest.run(argparse.Namespace(elf=elf, smp=1, debug_console=False, el2=False,
+                                         unimp=True, timeout=15, failure=None), verify_el1)
+            print("PASS", elf.name, "current-EL SVC stops before cooperative dispatch", flush=True)
 
 
 if __name__ == "__main__":

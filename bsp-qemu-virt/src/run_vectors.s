@@ -52,7 +52,9 @@ tyrne_run_failure:
     // C1 verified this physical affinity before installing run vectors.
     // Only this CPU publishes its own terminal diagnostic.
     mrs x2, mpidr_el1
-    and x2, x2, #0xff
+    ubfx x3, x2, #32, #8
+    cbnz x3, tyrne_rejected
+    and x2, x2, #0xffffff
     cmp x2, #3
     b.hi tyrne_rejected
     adrp x3, TYRNE_CAUSE
@@ -72,6 +74,9 @@ tyrne_run_failure:
     add x0, x0, :lo12:TYRNE_FAILED
     mov w1, #1
     stlr w1, [x0]
+    // The write may precede masked setup. Wake every post-Ready waiter.
+    dsb sy
+    sev
     .if {remote}
     // A zero count means setup was never released. Once released, C1
     // has verified all one-hot targets and the high Device mapping.
@@ -88,7 +93,9 @@ tyrne_notify_stop:
     cmp w0, #4
     b.hi tyrne_run_stop
     mrs x2, mpidr_el1
-    and w2, w2, #0xff
+    ubfx x3, x2, #32, #8
+    cbnz x3, tyrne_rejected
+    and w2, w2, #0xffffff
     cmp w2, w0
     b.hs tyrne_run_stop
     mov w1, #1
@@ -104,19 +111,19 @@ tyrne_notify_stop:
     str w1, [x3, #0xf00]
     dsb sy
     .endif
-    .if {preempt}
 .global tyrne_run_stop
 tyrne_run_stop:
     msr daifset, #0xf
-    .endif
     mov x1, #2
     msr cntv_ctl_el0, x1
     isb
     .if {preempt}
-    // Only the admitted, non-migrating owner writes this word. Stop
+    // Only a verified, non-migrating C1 slot owner writes this word. Stop
     // remains possible even if a fault interrupted a Rust borrow.
     mrs x2, mpidr_el1
-    and x2, x2, #0xff
+    ubfx x3, x2, #32, #8
+    cbnz x3, tyrne_rejected
+    and x2, x2, #0xffffff
     cmp x2, #3
     b.hi tyrne_rejected
     adrp x3, TYRNE_STOPPED

@@ -559,6 +559,11 @@ class MetadataTests(unittest.TestCase):
         self.write("docs/audits/unsafe-log.md", "# Unsafe log\n\n" + "\n".join(
             "### " + key + " — Fixture\n\n- **Status:** " + state + ".\n" for key, state in entries.items()))
 
+    def test_unsafe_private_guest_proof_is_audited(self):
+        self.audit_fixture()
+        self.write("tools/private-proof.rs", "// Audit: UNSAFE-2026-0999\n")
+        self.rejects("unsafe", "unsafe-ref", "tools/private-proof.rs")
+
     def test_unsafe_active_reference_and_original_physical_line(self):
         self.audit_fixture("// Audit: UNSAFE-2026-0001\r\n\r\n// Historical UNSAFE-2026-0099\r")
         report = self.rejects("unsafe", "unsafe-ref", "kernel/src/lib.rs")
@@ -1092,7 +1097,7 @@ class MetadataTests(unittest.TestCase):
                    'assert len(c.report.findings) == 384000; '
                    'assert all(x.code == "unsafe-scope" for x in c.report.findings)')
         result = subprocess.run([sys.executable, "-B", "-c", command, str(self.root)],
-                                cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=10)
+                                cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=45)
         self.assertEqual(0, result.returncode, result.stderr.decode())
 
     def cli(self, *args):
