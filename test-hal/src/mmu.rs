@@ -66,6 +66,18 @@ pub struct FakeAddressSpace {
 }
 
 impl FakeAddressSpace {
+    /// Create an empty simulated address space with an aligned root identity.
+    ///
+    /// The fake never dereferences this root. Tests may use an opaque frame
+    /// number with no physical backing.
+    #[must_use]
+    pub fn new(root: PhysFrame) -> Self {
+        Self {
+            root,
+            mappings: HashMap::new(),
+        }
+    }
+
     /// Return the number of live mappings in this address space.
     #[must_use]
     pub fn mapping_count(&self) -> usize {
@@ -217,10 +229,7 @@ impl Mmu for FakeMmu {
         // it is a host-only test double and warrants no audit-log entry
         // (test-harness `unsafe` is exempt from individual log entries when
         // confined to test doubles — see unsafe-policy §3 / X3-003).
-        FakeAddressSpace {
-            root,
-            mappings: HashMap::new(),
-        }
+        FakeAddressSpace::new(root)
     }
 
     fn address_space_root(&self, as_: &Self::AddressSpace) -> PhysFrame {
@@ -757,7 +766,7 @@ impl Drop for FakeUserMem {
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockMappedMmu, FakeMmu, OutOfFramesMmu, VecFrameProvider};
+    use super::{BlockMappedMmu, FakeAddressSpace, FakeMmu, OutOfFramesMmu, VecFrameProvider};
     use tyrne_hal::{MapperFlush, MappingFlags, Mmu, MmuError, PhysAddr, PhysFrame, VirtAddr};
 
     fn frame(addr: usize) -> PhysFrame {
@@ -913,8 +922,7 @@ mod tests {
     #[test]
     fn mapper_flush_flush_invokes_invalidate_tlb_address() {
         let mmu = FakeMmu::new();
-        // SAFETY: the fake records the aligned root without dereferencing it.
-        let as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
+        let as_ = FakeAddressSpace::new(frame(0x1000));
         let token = MapperFlush::new(VirtAddr(0x12_3000), mmu.address_space_root(&as_));
         token.flush(&mmu, &as_).unwrap();
         assert_eq!(
@@ -932,10 +940,8 @@ mod tests {
     #[test]
     fn mapper_flush_rejects_a_different_root_and_preserves_token() {
         let mmu = FakeMmu::new();
-        // SAFETY: the fake records aligned roots without dereferencing them.
-        let mut target = unsafe { mmu.create_address_space(frame(0x1000)) };
-        // SAFETY: the fake records aligned roots without dereferencing them.
-        let other = unsafe { mmu.create_address_space(frame(0x2000)) };
+        let mut target = FakeAddressSpace::new(frame(0x1000));
+        let other = FakeAddressSpace::new(frame(0x2000));
         let va = VirtAddr(0x4000);
         let token = mmu
             .map(
