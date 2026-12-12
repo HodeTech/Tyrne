@@ -252,6 +252,16 @@ impl From<IpcError> for SchedError {
 
 // ─── Scheduler ───────────────────────────────────────────────────────────────
 
+/// Copied from one validated registration, consumed before the raw
+/// switch. The BSP verifies both generations against its live arenas.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DispatchTarget {
+    /// Selected registration, including its generation.
+    pub task: TaskHandle,
+    /// Address space bound to that registration.
+    pub space: AddressSpaceHandle,
+}
+
 /// Cooperative, single-core scheduler.
 ///
 /// Generic over `C: ContextSwitch + Cpu` — the BSP provides both the
@@ -385,6 +395,17 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     #[allow(clippy::expect_used, reason = "a stale context cannot be dispatched")]
     fn dispatch_index(&self, handle: TaskHandle) -> usize {
         self.live_index(handle).expect("stale scheduler context")
+    }
+
+    #[allow(
+        clippy::expect_used,
+        reason = "dispatch_index verified this registration"
+    )]
+    fn target(&self, idx: usize) -> DispatchTarget {
+        DispatchTarget {
+            task: self.task_handles[idx].expect("missing selected task"),
+            space: self.task_address_space_handles[idx].expect("missing selected address space"),
+        }
     }
 
     fn has_live_caller(&self) -> bool {
@@ -1020,7 +1041,7 @@ unsafe fn start_prelude<C: ContextSwitch + Cpu>(sched: *mut Scheduler<C>) -> usi
 pub unsafe fn start<C: ContextSwitch + Cpu>(
     sched: *mut Scheduler<C>,
     cpu: &C,
-    activate_address_space: impl FnOnce(AddressSpaceHandle),
+    activate_address_space: impl FnOnce(DispatchTarget),
 ) -> ! {
     // SAFETY: caller satisfies the Shared safety contract for `sched`.
     // `start_prelude` materialises a momentary `&mut Scheduler<C>` inside
@@ -1061,7 +1082,7 @@ pub unsafe fn start<C: ContextSwitch + Cpu>(
 pub unsafe fn task_exit_current<C: ContextSwitch + Cpu>(
     sched: *mut Scheduler<C>,
     cpu: &C,
-    activate_address_space: impl FnOnce(AddressSpaceHandle),
+    activate_address_space: impl FnOnce(DispatchTarget),
 ) -> ! {
     // SAFETY: This is the same masked exclusive handoff as start_prelude.
     // Retire in a separate statement before selecting another context.
@@ -1096,39 +1117,19 @@ pub unsafe fn task_exit_current<C: ContextSwitch + Cpu>(
 unsafe fn run_dispatched<C: ContextSwitch + Cpu>(
     sched: *mut Scheduler<C>,
     cpu: &C,
-    activate_address_space: impl FnOnce(AddressSpaceHandle),
+    activate_address_space: impl FnOnce(DispatchTarget),
     next_idx: usize,
 ) -> ! {
     // SAFETY: the read happens after `start_prelude`'s `&mut Scheduler` borrow
     // has dropped and before the activate / context_switch sequence below; no
     // `&mut Scheduler<C>` is alive at this point. Audit: UNSAFE-2026-0014.
-    let next_as: Option<AddressSpaceHandle> =
-        unsafe { (*sched).task_address_space_handles[next_idx] };
+    let target = unsafe { (*sched).target(next_idx) };
 
     let mut throwaway = <C::TaskContext as Default>::default();
     let _boot_mask = cpu.disable_irqs();
-
-    // Activate the dispatched task's AddressSpace inside the masked
-    // scope, matching the discipline `yield_now` / `ipc_recv_and_yield`
-    // already follow per [ADR-0028 §Simulation row 3][adr-0028]. This fire is
-    // unconditional — there is no "previous AS" to compare against (the
-    // caller's stack frame is being abandoned), so the closure receives the
-    // dispatched task's AS handle if one is known. If the slot has no recorded
-    // AS, the closure is dropped without firing.
-    //
-    // Masking here closes the IRQ-window in which an interrupt taken
-    // between `activate` and `cpu.context_switch` would run the handler under
-    // the freshly-installed `TTBR0_EL1` — a forward-defensive correctness gate
-    // for multi-AS userspace (e.g. the T-028 EL0 task: its `TTBR0` holds only
-    // image + stack, so an IRQ handler taken in this window must rely on the
-    // high-half `TTBR1` kernel mapping, which it does).
-    //
-    // [adr-0028]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md#simulation
-    if let Some(target) = next_as {
-        activate_address_space(target);
-    } else {
-        drop(activate_address_space);
-    }
+    // The immutable handoff is consumed before touching the raw slots.
+    // Initial selection and terminal exit always validate the next root.
+    activate_address_space(target);
 
     // SAFETY: `next_idx` is in range (written by `add_task` / `add_user_task`);
     // interrupts are masked by `disable_irqs`; the throwaway current context lives
@@ -1179,11 +1180,11 @@ unsafe fn run_dispatched<C: ContextSwitch + Cpu>(
 pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
     sched: *mut Scheduler<C>,
     cpu: &C,
-    activate_address_space: impl FnOnce(AddressSpaceHandle),
+    activate_address_space: impl FnOnce(DispatchTarget),
 ) -> Result<(), SchedError> {
     debug_assert!(!sched.is_null(), "yield_now requires a scheduler");
     // Pre-switch work — momentary &mut Scheduler, dropped before the switch.
-    let (current_idx, next_idx, next_as) = {
+    let (current_idx, next_idx, target) = {
         // SAFETY: caller contract — `sched` is valid, exclusively-owned for
         // the duration of this inner block, and this `&mut` does not cross
         // the `cpu.context_switch` call below because the block ends first.
@@ -1250,9 +1251,9 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
         s.current = Some(next_handle);
 
         // Validate even when the next task shares the kernel root.
-        let next_as = s.task_address_space_handles[next_idx];
+        let target = s.target(next_idx);
 
-        (current_idx, next_idx, next_as)
+        (current_idx, next_idx, target)
     }; // `s: &mut Scheduler<C>` drops here
 
     // Switch window — no `&mut Scheduler<C>` is live.
@@ -1264,9 +1265,7 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
 
     // Verify registration on every handoff. The BSP avoids a
     // redundant TTBR replacement when the empty root is live.
-    if let Some(target) = next_as {
-        activate_address_space(target);
-    }
+    activate_address_space(target);
 
     // SAFETY: `current_idx != next_idx` by construction (the running task is
     // never in the ready queue, so `next_handle != current_handle` → distinct
@@ -1290,9 +1289,9 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
 ///
 /// # Errors
 ///
-/// Propagates [`IpcError`] as [`SchedError::Ipc`]; returns
-/// [`SchedError::NoCurrentTask`] if the caller-yield path has no current
-/// task (cannot happen after `Scheduler::start`).
+/// Returns [`SchedError::NoCurrentTask`] before sending if the current
+/// registration is absent, stale or retired. Propagates [`IpcError`] as
+/// [`SchedError::Ipc`].
 ///
 /// # Safety
 ///
@@ -1312,7 +1311,7 @@ pub unsafe fn ipc_send_and_yield<C: ContextSwitch + Cpu>(
     ep_cap: CapHandle,
     msg: Message,
     transfer: Option<CapHandle>,
-    activate_address_space: impl FnOnce(AddressSpaceHandle),
+    activate_address_space: impl FnOnce(DispatchTarget),
 ) -> Result<SendOutcome, SchedError> {
     debug_assert!(!sched.is_null(), "ipc_send_and_yield requires a scheduler");
     debug_assert!(
@@ -1393,7 +1392,7 @@ pub unsafe fn ipc_send_and_yield<C: ContextSwitch + Cpu>(
 ///
 /// # Errors
 ///
-/// - [`SchedError::NoCurrentTask`] — no running task when blocking is required.
+/// - [`SchedError::NoCurrentTask`] — absent, stale or retired caller before any receive.
 /// - [`SchedError::Deadlock`] — the ready queue is empty after blocking
 ///   the current task (every task is waiting on IPC and no idle task is
 ///   registered). Both the **scheduler** state and the **endpoint** state
@@ -1434,7 +1433,7 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
     queues: *mut IpcQueues,
     caller_table: *mut CapabilityTable,
     ep_cap: CapHandle,
-    activate_address_space: impl FnOnce(AddressSpaceHandle),
+    activate_address_space: impl FnOnce(DispatchTarget),
 ) -> Result<RecvOutcome, SchedError> {
     debug_assert!(!sched.is_null(), "ipc_recv_and_yield requires a scheduler");
     debug_assert!(
@@ -1538,8 +1537,8 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
             s.task_states[next_idx] = TaskState::Ready;
             s.current = Some(next_handle);
             // Validate even when the next task shares the kernel root.
-            let next_as = s.task_address_space_handles[next_idx];
-            Some((current_idx, next_idx, next_as))
+            let target = s.target(next_idx);
+            Some((current_idx, next_idx, target))
         } else {
             // Restore so Err(Deadlock) leaves the scheduler unchanged.
             // The endpoint-side rollback runs after this block drops its
@@ -1550,7 +1549,7 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
         }
     }; // `s: &mut Scheduler<C>` drops here.
 
-    let Some((current_idx, next_idx, next_as)) = dispatch else {
+    let Some((current_idx, next_idx, target)) = dispatch else {
         // Endpoint-side rollback per ADR-0032: reverse Phase 1's
         // `Idle → RecvWaiting` transition so the caller observes the
         // same endpoint state it had before the bridge was called.
@@ -1591,9 +1590,7 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
 
         // Verify registration on every handoff. The BSP avoids a
         // redundant TTBR replacement when the empty root is live.
-        if let Some(target) = next_as {
-            activate_address_space(target);
-        }
+        activate_address_space(target);
 
         // SAFETY: `current_idx != next_idx` (running task was removed from
         // the ready queue before dequeue); both indices in range. Rejected
@@ -2429,7 +2426,7 @@ mod tests {
         sched.ready.dequeue(); // remove h0 from ready (mirror start_prelude's
                                // dispatch)
 
-        let mut activated: Option<AddressSpaceHandle> = None;
+        let mut activated = None;
         // SAFETY: stack-local sched; FakeCpu's context_switch is a no-op.
         unsafe {
             yield_now(core::ptr::from_mut(&mut sched), &cpu, |h| {
@@ -2440,7 +2437,10 @@ mod tests {
 
         assert_eq!(
             activated,
-            Some(BOOTSTRAP_ADDRESS_SPACE_HANDLE),
+            Some(DispatchTarget {
+                task: h1,
+                space: BOOTSTRAP_ADDRESS_SPACE_HANDLE
+            }),
             "same-AS handoff must validate the target"
         );
     }
@@ -2473,7 +2473,7 @@ mod tests {
         sched.current = Some(h0);
         sched.ready.dequeue(); // remove h0 from ready
 
-        let mut activated: Option<AddressSpaceHandle> = None;
+        let mut activated = None;
         // SAFETY: stack-local sched; FakeCpu's context_switch is a no-op.
         unsafe {
             yield_now(core::ptr::from_mut(&mut sched), &cpu, |h| {
@@ -2484,7 +2484,10 @@ mod tests {
 
         assert_eq!(
             activated,
-            Some(as_b),
+            Some(DispatchTarget {
+                task: h1,
+                space: as_b
+            }),
             "tasks differ in AS — activation closure must fire with the next task's AS handle"
         );
     }

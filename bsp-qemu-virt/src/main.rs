@@ -341,22 +341,25 @@ fn preflight_user(
 
 /// Switch the low half only after verifying the selected task against
 /// both live arenas. Never install the privileged bootstrap identity root.
-fn activate_address_space(handle: tyrne_kernel::mm::AddressSpaceHandle) {
-    let here = primary::require_primary();
-    let Some((_, expected)) = SCHED.borrow(&here).execution(&TASK_ARENA.borrow(&here)) else {
-        cpu::park();
-    };
-    if expected != handle {
-        cpu::park();
-    }
-    let arena = AS_ARENA.borrow(&here);
-    let Some(space) = tyrne_kernel::mm::get_address_space(&arena, handle) else {
-        cpu::park();
-    };
-    if handle == tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE {
-        mmu::activate_empty();
-    } else {
-        tyrne_hal::Mmu::activate(MMU.get(&here), space.inner());
+fn activation(here: &primary::Access) -> impl FnOnce(tyrne_kernel::sched::DispatchTarget) + '_ {
+    move |target| {
+        // The scheduler already validated current before releasing its
+        // exclusive borrow. Only the copied pair reaches the arena checks.
+        if tyrne_kernel::obj::task::get_task(&TASK_ARENA.borrow(here), target.task)
+            .map(Task::address_space_handle)
+            != Some(target.space)
+        {
+            cpu::park();
+        }
+        let arena = AS_ARENA.borrow(here);
+        let Some(space) = tyrne_kernel::mm::get_address_space(&arena, target.space) else {
+            cpu::park();
+        };
+        if target.space == tyrne_kernel::mm::BOOTSTRAP_ADDRESS_SPACE_HANDLE {
+            mmu::activate_empty();
+        } else {
+            tyrne_hal::Mmu::activate(MMU.get(here), space.inner());
+        }
     }
 }
 
@@ -465,7 +468,7 @@ fn idle_entry() -> ! {
         // can only return `Err(NoCurrentTask)`, which is impossible once
         // the scheduler has started. Audit: UNSAFE-2026-0014.
         unsafe {
-            yield_now(SCHED.as_mut_ptr(&here), cpu, activate_address_space)
+            yield_now(SCHED.as_mut_ptr(&here), cpu, activation(&here))
                 .expect("idle: yield_now failed");
         }
     }
@@ -514,7 +517,7 @@ fn task_b() -> ! {
             IPC_QUEUES.as_mut_ptr(&here),
             TABLE_B.as_mut_ptr(&here),
             *EP_CAP_B.get(&here),
-            activate_address_space,
+            activation(&here),
         )
         .expect("task B: ipc_recv failed")
     };
@@ -553,7 +556,7 @@ fn task_b() -> ! {
             *EP_CAP_B.get(&here),
             reply,
             None,
-            activate_address_space,
+            activation(&here),
         )
         .expect("task B: ipc_send reply failed");
 
@@ -562,12 +565,8 @@ fn task_b() -> ! {
         // run (cooperative scheduling; B never blocks again after the send).
         // `yield_now` only errors with `NoCurrentTask`, which cannot happen
         // once the scheduler has started.
-        yield_now(
-            SCHED.as_mut_ptr(&here),
-            CPU.get(&here),
-            activate_address_space,
-        )
-        .expect("task B: yield_now after reply failed");
+        yield_now(SCHED.as_mut_ptr(&here), CPU.get(&here), activation(&here))
+            .expect("task B: yield_now after reply failed");
     }
 
     // Unreachable in the v1 single-round demo — see the task_b doc comment.
@@ -620,7 +619,7 @@ fn task_a() -> ! {
             *EP_CAP_A.get(&here),
             msg,
             None,
-            activate_address_space,
+            activation(&here),
         )
         .expect("task A: ipc_send failed");
     }
@@ -639,7 +638,7 @@ fn task_a() -> ! {
             IPC_QUEUES.as_mut_ptr(&here),
             TABLE_A.as_mut_ptr(&here),
             *EP_CAP_A.get(&here),
-            activate_address_space,
+            activation(&here),
         )
         .expect("task A: ipc_recv (reply) failed")
     };
@@ -1499,7 +1498,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
         // `-> !` becomes a hard build error in every caller's return-type
         // analysis).
         unsafe {
-            start(SCHED.as_mut_ptr(&here), cpu, activate_address_space);
+            start(SCHED.as_mut_ptr(&here), cpu, activation(&here));
         }
     }
 }

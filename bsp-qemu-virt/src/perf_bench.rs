@@ -374,7 +374,7 @@ pub fn run(
         start(
             crate::SCHED.as_mut_ptr(&here),
             cpu,
-            crate::activate_address_space,
+            crate::activation(&here),
         );
     }
 }
@@ -477,12 +477,8 @@ fn driver_yield(cpu: &QemuVirtCpu, here: &crate::primary::Access) {
     // cooperative switch. `yield_now` can only error with `NoCurrentTask`,
     // impossible once the scheduler has started. Audit: UNSAFE-2026-0014.
     unsafe {
-        yield_now(
-            crate::SCHED.as_mut_ptr(here),
-            cpu,
-            crate::activate_address_space,
-        )
-        .expect("perf-bench: yield_now failed");
+        yield_now(crate::SCHED.as_mut_ptr(here), cpu, crate::activation(here))
+            .expect("perf-bench: yield_now failed");
     }
 }
 
@@ -513,7 +509,7 @@ fn driver_send(cpu: &QemuVirtCpu, here: &crate::primary::Access) {
             BENCH_EP_CAP,
             msg,
             None,
-            crate::activate_address_space,
+            crate::activation(here),
         )
         .expect("perf-bench: ipc_send_and_yield failed");
     }
@@ -536,7 +532,7 @@ fn partner_recv(cpu: &QemuVirtCpu, here: &crate::primary::Access) {
             crate::IPC_QUEUES.as_mut_ptr(here),
             crate::TABLE_B.as_mut_ptr(here),
             BENCH_EP_CAP,
-            crate::activate_address_space,
+            crate::activation(here),
         )
         .expect("perf-bench: ipc_recv_and_yield failed");
     }

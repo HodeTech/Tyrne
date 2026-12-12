@@ -278,7 +278,7 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
                 let res = tyrne_kernel::sched::yield_now(
                     crate::SCHED.as_mut_ptr(&here),
                     cpu,
-                    crate::activate_address_space,
+                    crate::activation(&here),
                 );
                 // `yield_now`'s only `Err` is `NoCurrentTask`, which gate #3
                 // precludes here (this arm is reached only with a current task).
@@ -318,7 +318,7 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
                 tyrne_kernel::sched::task_exit_current(
                     crate::SCHED.as_mut_ptr(&here),
                     cpu,
-                    crate::activate_address_space,
+                    crate::activation(&here),
                 );
             }
         }

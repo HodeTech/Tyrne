@@ -25,7 +25,7 @@ Each initialized CPU owns a [pinned bank](../decisions/0051-pinned-core-state.md
 | `current` | Running handle; None before start and in a receive-transition window. |
 | `idle` | Dedicated fallback handle, outside the FIFO. |
 
-The EL1 A/B/idle tasks use the bootstrap low root; EL0 hello has its own user root. The kernel remains in shared privileged TTBR1. This is no longer a shared-address-space-only demo. [ADR-0028](../decisions/0028-address-space-data-structure.md) governs activation; [ADR-0033](../decisions/0033-kernel-high-half-migration.md) governs the split.
+The EL1 A/B/idle tasks retain the bootstrap identity and use the empty low root under [ADR-0051](../decisions/0051-pinned-core-state.md). EL0 hello has its own user root. The kernel remains in shared privileged TTBR1 under [ADR-0033](../decisions/0033-kernel-high-half-migration.md).
 
 ### Lifecycle of a task slot
 
@@ -45,7 +45,7 @@ stateDiagram-v2
 
 `add_user_task` additionally takes the AS handle and caller table pointer, initializes EL0 context/window and binds the kernel stack. It is live through [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.md), [T-024](../analysis/tasks/phase-b/T-024-task-create-from-image.md) and [T-028](../analysis/tasks/phase-b/T-028-el0-userspace-wireup.md), running the image built under [ADR-0039](../decisions/0039-userland-build-pipeline.md). Both profiles check stack geometry before registration. The caller must provide valid stack and context backing and keep the table and backing live for the registration lifetime.
 
-[ADR-0051](../decisions/0051-pinned-core-state.md) requires a matching live Task generation, registered AS, arena root and actual translation regime. The boot and measurement paths reject different live AS handles naming the same physical root before user registration. Every handoff calls the validation hook, including transfers between kernel contexts. A verified empty root needs no repeat write. A mismatch stops before dispatch or user return. The recorded table pointer is an opaque identity. The BSP verifies it against the owning slot and borrows that table for one call. A verified context missing its table or window receives empty authority and `NoCurrentTask` for control calls.
+[ADR-0051](../decisions/0051-pinned-core-state.md) requires a matching live Task generation, registered AS, arena root and actual translation regime. The boot and measurement paths reject different live AS handles naming the same physical root before user registration. Every handoff passes a copied Task/AS pair from the selected registration to the validation hook, including transfers between kernel contexts. A verified empty root needs no repeat write. A mismatch stops before dispatch or user return. The recorded table pointer is an opaque identity. The BSP verifies it against the owning slot and borrows that table for one call. A verified context missing its table or window receives empty authority and `NoCurrentTask` for control calls.
 
 `unblock_receiver_on(ep)` scans the bounded state array and queues the first matching blocked receiver. Depth-one IPC supplies the single-waiter discipline.
 

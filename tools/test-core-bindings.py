@@ -91,7 +91,7 @@ pub static ROLLBACK_VERIFIED: core::sync::atomic::AtomicBool =
         # inside the existing exclusive cooperative switch blocks.
         for anchor in ['.expect("task A: ipc_send failed");', '.expect("task B: yield_now after reply failed");']:
             replace(main, anchor, anchor + '''
-        yield_now(SCHED.as_mut_ptr(&here), CPU.get(&here), activate_address_space)
+        yield_now(SCHED.as_mut_ptr(&here), CPU.get(&here), activation(&here))
             .expect("fixture handoff");''')
 
 
