@@ -556,6 +556,8 @@ mod tests {
         let (mmu, task_as) = empty_mmu_as();
         // SAFETY: this exclusive table has only the console grant. The
         // empty window allows no reads, and its address space stays live.
+        // The safe fallback cannot retain the grant this test exercises.
+        // Audit: UNSAFE-2026-0030.
         let caller = unsafe {
             SyscallCaller::diagnostic_console(&mut table, UserAccessWindow::empty(), &task_as)
         };
