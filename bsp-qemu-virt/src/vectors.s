@@ -76,7 +76,7 @@ tyrne_vectors:
     .balign 0x80
     b       tyrne_unhandled_exception_trampoline    // +0x580 SError
 
-    // ── Lower EL using AArch32 (no userspace, no aarch32 in v1) ──────
+    // ── Lower EL using AArch32 (unsupported in v1) ──────
     .balign 0x80
     b       tyrne_unhandled_exception_trampoline    // +0x600 sync
     .balign 0x80
@@ -280,9 +280,9 @@ tyrne_unhandled_exception_trampoline:
  * ── Unhandled-IRQ trampoline (lower-EL or curr_el_sp0; should not
  *    fire in v1) ────────────────────────────────────────────────────
  *
- * v1 has no userspace and runs with SPSel=1, so an IRQ taken from
- * SP_EL0 mode or from a lower EL is a kernel-state corruption signal.
- * Halt loudly.
+ * V1 supports a cooperative AArch64 EL0 workload. IRQs from lower EL
+ * or current EL using SP_EL0 reach this unhandled slot. Phase C must
+ * define and verify lower-EL IRQ delivery before timer preemption.
  */
 tyrne_unhandled_irq_trampoline:
     sub     sp, sp, #16

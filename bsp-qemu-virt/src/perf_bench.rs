@@ -162,7 +162,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
 
     // Task arena.
     // SAFETY: `.bss`-resident StaticCell; single-core and the scheduler is not
-    // started, so this write-once publish is unaliased. Audit: UNSAFE-2026-0001.
+    // started, so this write-once publish is unaliased. Audit: UNSAFE-2026-0010.
     unsafe {
         (*crate::TASK_ARENA.0.get()).write(TaskArena::default());
     }
@@ -278,7 +278,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
     );
 
     // Publish the IPC state + the two tables + the EL0 task's own (empty) table.
-    // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0001.
+    // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
     unsafe {
         (*crate::EP_ARENA.0.get()).write(ep_arena);
         (*crate::IPC_QUEUES.0.get()).write(IpcQueues::new());
@@ -341,7 +341,7 @@ pub fn run(cpu: &QemuVirtCpu, console: &Pl011Uart, bootstrap_as_handle: AddressS
             crate::TASK_IDLE_STACK.top(),
         );
     }
-    // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0001.
+    // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
     unsafe {
         (*crate::SCHED.0.get()).write(sched);
     }

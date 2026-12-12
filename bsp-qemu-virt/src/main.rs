@@ -1026,14 +1026,14 @@ extern "C" fn kernel_main_high() -> ! {
     let cpu = unsafe { QemuVirtCpu::new() };
 
     // SAFETY: single-core; no concurrent writer exists before `start()`.
-    // Audit: UNSAFE-2026-0001.
+    // Audit: UNSAFE-2026-0010.
     unsafe {
         (*CONSOLE.0.get()).write(console);
         (*CPU.0.get()).write(cpu);
     }
-    // SAFETY: CONSOLE / CPU written just above. Audit: UNSAFE-2026-0001.
+    // SAFETY: CONSOLE / CPU written just above. Audit: UNSAFE-2026-0010.
     let console = unsafe { (*CONSOLE.0.get()).assume_init_ref() };
-    // SAFETY: as above. Audit: UNSAFE-2026-0001.
+    // SAFETY: as above. Audit: UNSAFE-2026-0010.
     let cpu = unsafe { (*CPU.0.get()).assume_init_ref() };
 
     console.write_bytes(b"tyrne: high-half active\n");
@@ -1050,7 +1050,7 @@ extern "C" fn kernel_main_high() -> ! {
     // against the ~ms boot-to-end total; the perf review records the shift.
     let boot_ns = cpu.now_ns();
     // SAFETY: single-core; no concurrent writer exists before `start()`.
-    // Audit: UNSAFE-2026-0001.
+    // Audit: UNSAFE-2026-0010.
     unsafe {
         (*BOOT_NS.0.get()).write(boot_ns);
     }
@@ -1082,14 +1082,14 @@ extern "C" fn kernel_main_high() -> ! {
         .expect("Pmm::new — BSP-static config; reservation list is well-formed by construction");
 
     // SAFETY: single-core; no concurrent writer exists before `start()`.
-    // Audit: UNSAFE-2026-0001.
+    // Audit: UNSAFE-2026-0010.
     unsafe {
         (*PMM.0.get()).write(pmm_value);
     }
 
     // Banner with stats. SAFETY: PMM was just written above; the
     // `&` reference does not outlive the `writeln!` borrow.
-    // Audit: UNSAFE-2026-0001.
+    // Audit: UNSAFE-2026-0010.
     let pmm_stats = unsafe { (*PMM.0.get()).assume_init_ref().stats() };
     {
         let mut w = FmtWriter(console);
@@ -1361,7 +1361,7 @@ extern "C" fn kernel_main_high() -> ! {
             )
         };
         // SAFETY: single-core; no concurrent writer to GIC static yet.
-        // Audit: UNSAFE-2026-0001 (StaticCell pattern) + UNSAFE-2026-0019.
+        // Audit: UNSAFE-2026-0010 (StaticCell pattern) + UNSAFE-2026-0019.
         unsafe { (*GIC.0.get()).write(gic) };
 
         // SAFETY: GIC was just published. `init` performs the boot-time
@@ -1411,7 +1411,7 @@ extern "C" fn kernel_main_high() -> ! {
         // Publish the Task arena before any `create_task` call — subsequent
         // access is via raw pointer per the ADR-0021 discipline, even though
         // the arena sees no post-setup use in the v1 demo.
-        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0001.
+        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
         unsafe {
             (*TASK_ARENA.0.get()).write(TaskArena::default());
         }
@@ -1518,7 +1518,7 @@ extern "C" fn kernel_main_high() -> ! {
         };
 
         // Publish IPC state before the scheduler starts.
-        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0001.
+        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
         unsafe {
             (*EP_ARENA.0.get()).write(ep_arena);
             (*IPC_QUEUES.0.get()).write(IpcQueues::new());
@@ -1609,7 +1609,7 @@ extern "C" fn kernel_main_high() -> ! {
         }
 
         // Publish the scheduler before transferring control.
-        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0001.
+        // SAFETY: single-core; no task is running yet. Audit: UNSAFE-2026-0010.
         unsafe {
             (*SCHED.0.get()).write(sched);
         }
