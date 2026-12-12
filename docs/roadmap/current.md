@@ -27,6 +27,8 @@ The live pointer to selected work, task states and review triggers. Dated banner
 
 ### Last reviews
 
+The [device readiness review](../analysis/reviews/business-reviews/2026-12-13-device-readiness.md) keeps D1 selected. Record the outstanding platform assumptions during the boot review and revisit them at D8.
+
 The [strategic review](../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md) and [ADR-0058](../decisions/0058-hardware-and-service-milestones.md) explain the revised order. The [prior D1 snapshot](current-archive.md#d1-before-the-roadmap-revision) preserves the original selection.
 
 The [Phase C closure review](../analysis/reviews/business-reviews/2026-12-12-phase-c-closure.md) and [independent approval audit](../analysis/reports/2026-12-12-pr51-approval.md) cover the nine completed tasks.

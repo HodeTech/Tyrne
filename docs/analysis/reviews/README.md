@@ -6,6 +6,8 @@ Reviews are **event-triggered**, not calendar-triggered. See each type's README 
 
 ## Review families
 
+The [device readiness review](business-reviews/2026-12-13-device-readiness.md) distinguishes a service platform, a lab prototype and a supervised home pilot.
+
 The [roadmap preparation review](business-reviews/2026-12-13-roadmap-preparation.md) connects the QEMU results to the hardware and service plans.
 
 Start with the [Phase C closure review](business-reviews/2026-12-12-phase-c-closure.md), the [independent task audit](../reports/2026-12-12-pr51-approval.md) and the [verified merge](../reports/2026-12-12-pr51-merged-source.md) for the final disposition of PR 51.

@@ -24,6 +24,7 @@ A business review may point at outcomes from those other reviews as part of "wha
 
 | Date | Scope | File |
 |------|-------|------|
+| 2026-12-13 | From service platform to supervised home pilot | [Device readiness](2026-12-13-device-readiness.md) |
 | 2026-12-13 | Hardware timing and full roadmap preparation | [Strategic review](2026-12-13-roadmap-preparation.md) |
 | 2026-12-12 | Phase C closure after PR 51 | [2026-12-12-phase-c-closure.md](2026-12-12-phase-c-closure.md) |
 | 2026-12-12 | Phase C integration before PR | [2026-12-12-phase-c-integration.md](2026-12-12-phase-c-integration.md) |
