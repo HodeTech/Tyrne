@@ -176,7 +176,8 @@ pub enum SchedError {
     NoCurrentTask,
     /// The ready queue is full.
     ///
-    /// Produced **only** by [`add_task`] at registration time, where the
+    /// Produced at registration by [`Scheduler::add_task`] and
+    /// [`Scheduler::add_user_task`], where the
     /// enqueue runs before dispatch and is not invariant-guaranteed (a BSP
     /// can register more tasks than fit). The bridge entry points
     /// ([`yield_now`] / [`ipc_send_and_yield`] / [`ipc_recv_and_yield`])
@@ -185,6 +186,10 @@ pub enum SchedError {
     /// [`Scheduler::enqueue_ready`], which `panic!`s on the impossible full
     /// case rather than returning a typed error.
     QueueFull,
+    /// The kernel stack top is null or is not 16-byte aligned.
+    InvalidKernelStack,
+    /// The userspace stack top is zero or is not 16-byte aligned.
+    InvalidUserStack,
     /// IPC operation failed.
     Ipc(IpcError),
     /// No dispatch candidate exists after the current task has just
@@ -408,25 +413,25 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
     ///
     /// # Errors
     ///
-    /// [`SchedError::QueueFull`] if the ready queue is already at capacity
-    /// (cannot happen when `TASK_ARENA_CAPACITY` slots exist and only one task
-    /// occupies each slot).
+    /// - [`SchedError::InvalidKernelStack`] for a null or misaligned kernel stack.
+    /// - [`SchedError::InvalidUserStack`] for a zero or misaligned user stack.
+    /// - [`SchedError::QueueFull`] if the ready queue is at capacity.
+    ///
+    /// These errors leave the context and registration untouched.
     ///
     /// # Safety
     ///
-    /// `user_entry` / `user_sp` / `kernel_stack_top` must satisfy
-    /// [`ContextSwitch::init_user_context`]'s contract: `kernel_stack_top` is a
-    /// 16-byte-aligned, lifetime-valid kernel stack top (becomes the task's
-    /// `SP_EL1`); `user_entry` is an EL0-executable userspace VA and `user_sp`
-    /// a valid userspace stack top, both mapped and EL0-reachable in
-    /// `address_space_handle`'s address space before the task is first
-    /// dispatched. **That address space must be ACTIVE at first dispatch** —
-    /// its `TTBR0_EL1` installed and `EPD0` cleared (the scheduler's
-    /// activation hook must have fired for it) — so the EL0 entry fetch and
-    /// user-stack access translate; the `enter_el0` trampoline installs no
+    /// If both stack tops pass their nonzero and 16-byte-alignment checks,
+    /// `user_entry`, `user_sp` and `kernel_stack_top` must satisfy
+    /// [`ContextSwitch::init_user_context`]'s contract. The kernel stack
+    /// must be valid for the task's lifetime. The entry must be executable
+    /// from EL0 and the user stack valid and EL0-accessible in
+    /// `address_space_handle`'s address space before first dispatch. That
+    /// address space must be active at first dispatch, with its `TTBR0_EL1`
+    /// installed and `EPD0` cleared. The entry trampoline installs no
     /// `TTBR0` of its own.
     ///
-    /// `cap_table` must be a valid pointer to a [`CapabilityTable`] that
+    /// If the stack checks pass, `cap_table` must point to a [`CapabilityTable`] that
     /// outlives the task and is not aliased by a live `&mut` across any
     /// context switch (the [ADR-0021][adr-0021] raw-pointer-bridge discipline):
     /// the scheduler only **records** it (a binding for `syscall_entry` to
@@ -453,23 +458,14 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
         cap_table: *mut CapabilityTable,
     ) -> Result<(), SchedError> {
         let idx = handle.slot().index() as usize;
-        // Gate #2 belt-and-braces: `kernel_stack_top` becomes this task's
-        // `SP_EL1` — the stack every EL0→EL1 trap (`+0x400`) lands on. ADR-0037
-        // closes the gate "by construction" (it is the context's restored
-        // `sp`), but a null or misaligned kernel stack would corrupt the first
-        // 272-byte trap frame, so assert the invariant up front in debug builds
-        // (ADR-0037 §Revision notes — gate #2 reconciliation).
-        debug_assert!(
-            !kernel_stack_top.is_null() && (kernel_stack_top as usize).is_multiple_of(16),
-            "add_user_task: kernel_stack_top must be non-null and 16-byte aligned (the task's SP_EL1)",
-        );
-        // `user_sp` becomes `SP_EL0`; a misaligned EL0 stack faults on the first
-        // stack access when `SCTLR_EL1.SA0 = 1`. AAPCS64 requires 16-byte SP
-        // alignment — assert it symmetrically with the kernel stack.
-        debug_assert!(
-            user_sp.is_multiple_of(16),
-            "add_user_task: user_sp must be 16-byte aligned (becomes SP_EL0)",
-        );
+        // SP_EL1 must accept the first trap frame. SP_EL0 must meet
+        // AAPCS64 alignment before the user task can execute.
+        if kernel_stack_top.is_null() || !kernel_stack_top.addr().is_multiple_of(16) {
+            return Err(SchedError::InvalidKernelStack);
+        }
+        if user_sp == 0 || !user_sp.is_multiple_of(16) {
+            return Err(SchedError::InvalidUserStack);
+        }
         // `cap_table` is dereferenced by `syscall_entry` (`&mut *table_ptr`) to
         // resolve the running task's capabilities; a null pointer would be UB on
         // the first syscall. The # Safety contract forbids null — assert it in
@@ -479,7 +475,12 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
             !cap_table.is_null(),
             "add_user_task: cap_table must be non-null (the task's capability table)",
         );
-        // SAFETY: caller guarantees the EL0-entry contract per the # Safety doc.
+        // No error can be returned after the new task is queued.
+        self.ready
+            .enqueue(handle)
+            .map_err(|_| SchedError::QueueFull)?;
+        // SAFETY: the checks establish both stack tops' geometry. The caller
+        // guarantees backing, reachability and lifetime per the # Safety doc.
         // Forwarding to the BSP's init_user_context, which seeds the context's
         // x19/x20/lr/sp so the first cooperative restore lands in the enter_el0
         // `ERET` trampoline. Audit: UNSAFE-2026-0032.
@@ -491,11 +492,6 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
                 VirtAddr(kernel_stack_top as usize),
             );
         }
-        // Enqueue before writing task_states / task_handles so a QueueFull
-        // error leaves no partial registration (mirrors add_task).
-        self.ready
-            .enqueue(handle)
-            .map_err(|_| SchedError::QueueFull)?;
         self.task_states[idx] = TaskState::Ready;
         self.task_handles[idx] = Some(handle);
         self.task_address_space_handles[idx] = Some(address_space_handle);
@@ -1934,6 +1930,69 @@ mod tests {
         assert_eq!(sched.contexts[0].entry_addr, user_entry);
         assert_eq!(sched.contexts[0].user_sp, user_sp);
         assert_eq!(sched.contexts[0].stack_top, ktop as usize);
+    }
+
+    fn assert_invalid_stack_rejected(
+        kernel_stack_top: *mut u8,
+        user_sp: usize,
+        expected: SchedError,
+    ) {
+        let cpu = FakeCpu::new();
+        let mut sched: Scheduler<FakeCpu> = Scheduler::new();
+        let handle = task_handle(0);
+
+        // SAFETY: the rejected stack geometry returns before context
+        // initialization and before any capability binding is inspected.
+        let result = unsafe {
+            sched.add_user_task(
+                &cpu,
+                handle,
+                BOOTSTRAP_ADDRESS_SPACE_HANDLE,
+                0x0080_0000,
+                user_sp,
+                kernel_stack_top,
+                core::ptr::null_mut(),
+            )
+        };
+        assert_eq!(result, Err(expected));
+        assert!(!sched.contexts[0].is_user);
+        assert_eq!(sched.task_states[0], TaskState::Idle);
+        assert!(sched.task_handles[0].is_none());
+        assert!(sched.task_address_space_handles[0].is_none());
+        assert!(sched.task_cap_tables[0].is_none());
+        assert!(sched.task_user_windows[0].is_none());
+        assert_eq!(sched.ready.len(), 0);
+    }
+
+    #[test]
+    fn add_user_task_rejects_null_kernel_stack() {
+        assert_invalid_stack_rejected(
+            core::ptr::null_mut(),
+            0x0080_2000,
+            SchedError::InvalidKernelStack,
+        );
+    }
+
+    #[test]
+    fn add_user_task_rejects_misaligned_kernel_stack() {
+        let mut stack = AlignedStack::<512>::new();
+        assert_invalid_stack_rejected(
+            stack.top().wrapping_sub(1),
+            0x0080_2000,
+            SchedError::InvalidKernelStack,
+        );
+    }
+
+    #[test]
+    fn add_user_task_rejects_zero_user_stack() {
+        let mut stack = AlignedStack::<512>::new();
+        assert_invalid_stack_rejected(stack.top(), 0, SchedError::InvalidUserStack);
+    }
+
+    #[test]
+    fn add_user_task_rejects_misaligned_user_stack() {
+        let mut stack = AlignedStack::<512>::new();
+        assert_invalid_stack_rejected(stack.top(), 0x0080_2001, SchedError::InvalidUserStack);
     }
 
     #[test]
