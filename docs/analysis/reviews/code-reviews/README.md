@@ -65,6 +65,7 @@ The ADR-0040 approval follow-up in this index is explicitly an independent appro
 | 2026-10-13 | T-056 Step 11 bounded parser; both fresh rounds and explicitly attributed replacement R2 fix verification Approve at830de9d; all verified findings closed, full task/CI/hosted delivery pending | [2026-10-13-t056-parser.md](2026-10-13-t056-parser.md) |
 | 2026-12-12 | B.2 Step 1: T-038, T-041, T-042 and T-044; independent review and committed corrections | [2026-12-12-phase-b2-step1.md](2026-12-12-phase-b2-step1.md) |
 | 2026-12-12 | B.2 Step 2: T-039 and T-043, console bounds and user-copy hardening | [2026-12-12-phase-b2-step2.md](2026-12-12-phase-b2-step2.md) |
+| 2026-12-12 | B.2 Step 3: T-040, translation root identity for flush tokens | [2026-12-12-phase-b2-step3.md](2026-12-12-phase-b2-step3.md) |
 
 ## Companion plans
 
