@@ -27,7 +27,7 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 - [ ] Validate full affinity, dense index, configured bounds and unique readiness before shared indexing. Publish the ready state with the selected ordering and reject invalid/duplicate identity and start requests.
 - [ ] Split one-time GIC distributor setup from per-core banked SGI/PPI configuration and CPU-interface setup. Sources remain masked until a valid handler contract exists; all secondaries stop at rendezvous/park.
 - [ ] Actual QEMU 1/2/4-core runs account for every configured core and record identity, stack range, EL and translation state without relying on atomic multi-byte UART output.
-- [ ] PSCI unsupported/error/already-on cases and missing/duplicate rendezvous have tested, bounded failure outcomes; failure prevents scheduler dispatch and preserves the specified park state. Parser-only or argv-only tests are labeled separately.
+- [ ] PSCI unsupported/error/already-on cases and missing/duplicate rendezvous have tested, bounded failure outcomes; failure prevents scheduler dispatch and preserves the specified park state. Distinguish a successful bounded park from launch failure, unrelated early exit or incomplete evidence. Label parser-only and argv-only tests separately.
 - [ ] One-core debug/release and applicable feature/perf gates pass; source and ELF identities accompany the boot evidence. Update boot/HAL architecture and unsafe audits, and complete the C1 milestone review before C2 starts.
 
 ## Out of scope

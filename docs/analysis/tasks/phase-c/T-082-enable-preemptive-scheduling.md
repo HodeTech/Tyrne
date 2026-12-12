@@ -24,11 +24,11 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 ## Acceptance criteria
 
 - [ ] Implement the Accepted C3 selection, ownership and preemption policy, including full task state, thread-ID state, time slices and supported kernel interruption/safe points. No task runs twice or retains shared guards/references across a switch; conflicting interrupted borrows cannot be reentered.
-- [ ] At least two trusted CPU-bound EL0 tasks that never yield make independently observed progress; at least two cores execute concurrently. Distinct register/control/thread-ID sentinels survive repeated preemption, mixed SVC/exit and supported EL1 interruption.
+- [ ] Two trusted CPU-bound EL0 tasks that never yield alternate on the same core on 1/2/4-core runs. On 2/4 cores an independent peer makes overlapping progress. Distinct register/control/thread-ID sentinels survive repeated preemption, mixed SVC/exit and supported EL1 interruption.
 - [ ] Preserve capability authority and IPC queue/wait consistency at every interrupted commit, failed send and matching cancellation. Enforce the stable caller and pre-C5 copy/backing/AS restrictions from T-080, including fallback and perf paths.
 - [ ] Implement the Accepted interim panic/non-SVC fault quiescence before concurrent shared mutation; peers cannot continue unsafe access after the stop boundary. Enforce the lifecycle decision before any slot reuse, repeated loading or capacity change.
 - [ ] Idle atomically rechecks work before WFI and has a verified interrupt/mask wake source. Exercise first dispatch, last exit, ready-versus-idle and wake races, nested mask restoration and worst-case retained SVC/IRQ stack bounds.
-- [ ] Carry T-067's actual authorized B.2 disposition into the expanded execution: before exposing preemptive user-buffer handling, obtain real EL0 SVC rejection evidence for invalid, cross-page and permission cases, with no partial effect; separately attribute host and synthetic-parser controls.
+- [ ] Discharge [T-067](../phase-b2/T-067-adversarial-el0-smoke-image.md) before expanding production EL0 capability authority, buffer handling or image trust. Obtain real EL0 SVC rejection evidence for out-of-window, later-unmapped cross-page and supervisor-only reads with console authority enabled, plus stale IPC handles. Verify typed failures and no partial effect. Record disabled decode, host checks and synthetic parser controls separately.
 - [ ] Record bounded 1/2/4-core debug/release and applicable feature/perf tests with unexpected-fault controls, source/ELF identity and one-core regression. Update architecture/audits and complete C3 review before T-083.
 
 ## Out of scope

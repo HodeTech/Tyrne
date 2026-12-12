@@ -25,7 +25,7 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 
 - [ ] The C1 ADR is Accepted before implementation; implement its complete bootstrap inventory and initialization order, including ordinary, fallback, panic and perf paths, with no unchecked cross-core mutable StaticCell access.
 - [ ] Serialize or prove the full PMM claim/free protocol: unique claims, scan/hint/counters, reserved ranges, zeroing and publication, exhaustion and lifetime before reuse. Host concurrent tests verify no duplicate live frame and metadata consistency, including wrap-around.
-- [ ] Shared bootstrap page tables are immutable or edited exclusively; publication and compiler/hardware ordering are explicit. Core stacks and bootstrap tables cannot be returned by PMM allocation.
+- [ ] Share bootstrap page tables immutably or serialize edits by physical root, including copies of a BSP address-space handle. Check shared child tables across distinct roots. Ensure publication and compiler/hardware ordering are explicit. Core stacks and bootstrap tables cannot be returned by PMM allocation.
 - [ ] Reusable ownership/lock/accessor logic is host-testable and exercised under Miri. Define IRQ-safe acquisition and core-affine mask restoration without breaking Cpu object safety or allowing guards/shared exclusive references to span a task switch.
 - [ ] A one-core regression checks ordinary boot, SVC behavior and applicable debug/release/feature/perf builds against T-077's baseline; no peer dispatch is enabled by this task.
 - [ ] Update safety contracts, architecture references and affected audit entries with the implemented access rules, supported failure paths and remaining C2 work.

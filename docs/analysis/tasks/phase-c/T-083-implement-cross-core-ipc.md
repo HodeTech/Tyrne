@@ -23,9 +23,9 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 
 ## Acceptance criteria
 
-- [ ] File and obtain Acceptance for the C4 ADR before implementation: EL0 scheduling/ABI behavior, waiter identity, linearization, enqueue-before-notify ordering and sleep recheck. Reconcile ADR-0030/0031 and SDK behavior for any observable blocking change; keep migration outside scope unless explicitly changed.
+- [ ] File and obtain Acceptance for the C4 ADR before implementation: EL0 scheduling/ABI behavior, waiter identity, linearization, enqueue-before-notify ordering and sleep recheck. Reconcile ADR-0030/0031 and SDK behavior for any observable blocking change; keep migration outside scope unless explicitly changed. Reassess [ADR-0023](../../../decisions/0023-cross-table-capability-revocation-policy.md) before the first delegation requiring cross-table revocation.
 - [ ] Implement online-target validation and reserved SGIs, preserving the full matching GICv2 acknowledgement token through EOI. Test both directions, repeated same-ID sources, invalid/offline targets and spurious/no-EOI controls.
-- [ ] Real EL0 cross-core request/reply succeeds with busy peers and a WFI-idle receiver core. Capability/endpoint commit precedes runnable publication; no held lock blocks a switch or an IPI completion that needs that lock.
+- [ ] Real EL0 cross-core request/reply succeeds with busy peers and a WFI-idle receiver core. Prove SGI wake independently of periodic timer wakeups. Capability/endpoint commit precedes runnable publication; no held lock blocks a switch or an IPI completion that needs that lock.
 - [ ] Transfer/no-transfer, depth-one QueueFull, full receiver table, stale/wrong-kind/missing rights, retry, identity-bound cancellation and duplicate wake preserve capability ownership, caller isolation and single dispatch.
 - [ ] Deterministic host interleavings cover commit-versus-sleep and notify-versus-recheck; bounded repeated 2/4-core guests detect lost wake, deadlock and duplicated readiness with explicit timeout and rejection controls.
 - [ ] Refine the T-082 stop protocol using panic/fault IPIs without weakening quiescence or waiting on a possibly failed lock; diagnostics remain bounded, per-core attributable and capability-redacted.
