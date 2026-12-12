@@ -317,7 +317,7 @@ pub unsafe fn copy_from_user<M: Mmu>(
 /// writable backing via the kernel direct map (host identity in tests),
 /// disjoint from `src` and free of competing accesses and live borrows.
 ///
-////// [adr-0030]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0030-syscall-abi.md
+/// [adr-0030]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0030-syscall-abi.md
 // SAFETY: the caller guarantees stable, exclusive backing disjoint from
 // src. The page flags and integer addresses cannot prove those facts.
 // Audit: UNSAFE-2026-0030.
