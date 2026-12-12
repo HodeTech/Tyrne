@@ -127,11 +127,11 @@ These are existing audit scopes; this prose-only refresh introduces no new unsaf
 
 ## Trade-offs
 
-Panic-class unexpected exceptions simplify bring-up at kernel-wide availability cost. Ack/mask/EOI avoids scheduler reentrancy but provides no timed scheduling. Fixed frames preserve current GPR contracts while leaving FP/SIMD hardware debt explicit. A default demo that never arms IRQs cannot validate every installed handler; host tests and retained traces have different coverage.
+Panic-class unexpected exceptions simplify bring-up at kernel-wide availability cost. Ack, mask and EOI keep IRQ handling out of the scheduler. Returning SVCs preserve FP/SIMD state with a fixed stack and timing cost. The ordinary demo verifies synchronous entry, return and exit. The timer IRQ needs a workload that arms and delivers it.
 
 ## Open questions
 
-Phase C owns atomic caller binding before C2/C3 and SP_EL1 high-water validation before C3 IRQ-rich work. Phase D owns full trap-state and hardware correctness. Phase E owns TaskFault supervision/lifecycle with untrusted services. A real deadline workload must satisfy existing audit verification notes before claiming timer delivery or idle wake; this refresh does not erase those notes or reopen closed historical tasks.
+Phase C owns atomic caller binding before C2/C3, then asynchronous FP/SIMD protection and IRQ stack high-water checks before C3 preemption. D8 verifies trap behavior on hardware. Phase E owns TaskFault supervision and lifecycle with untrusted services. A real deadline workload must satisfy the timer and idle-wake audit checks.
 
 ## References
 

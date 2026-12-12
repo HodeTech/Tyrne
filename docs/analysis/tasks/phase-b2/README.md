@@ -98,7 +98,7 @@ All work stays on development. The maintainer explicitly authorized combined pub
 | [T-072](T-072-doc-comment-hygiene.md) | Correct stale doc comments across kernel, HAL, and BSP | B.2-5 | In Review | T-042, T-062 |
 | [T-073](T-073-console-write-copy-path-performance-decision.md) | Decide the `console_write` copy-path performance items | B.2-6 | In Review | T-039 |
 | [T-074](T-074-phase-c-readiness-sweep.md) | Run the Phase C readiness sweep | readiness | In Review | T-033, T-034, T-047, T-054 |
-| [T-075](T-075-phase-b2-closure.md) | Close Phase B.2 | closure | In Progress | all non-polish tasks |
+| [T-075](T-075-phase-b2-closure.md) | Close Phase B.2 | closure | In Review | all non-polish tasks |
 | [T-076](T-076-v1-boot-audit-and-irq-comments.md) | Correct v1 boot audit tags and IRQ comments | B.2-5 | In Review | T-069, T-072 |
 
 ## Coverage
