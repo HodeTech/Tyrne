@@ -2,7 +2,7 @@
 
 The cooperative QEMU image handles EL0 SVCs under masks. The separate C3 qualification image installs complete IRQ vectors for timer delivery at EL1h and EL0t. Both paths stop on unsupported exceptions.
 
-> **Last verified against:** 2026-12-12; source ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
+> **Last verified against:** 2026-12-12; source 35bd4e610b34194a928a155ecab2bee84c5cc20f; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 

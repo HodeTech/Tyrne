@@ -47,7 +47,7 @@ C1 [design](../analysis/reviews/code-reviews/2026-12-12-phase-c-start-design.md)
 
 ### Notes
 
-The merged B.2 [unsafe log](../audits/unsafe-log.md) has 34 entries, 33 Active and one Removed.
+The C candidate at `35bd4e6` has 49 [audit entries](../audits/unsafe-log.md), 48 Active and one Removed. B.2 closed with 34 entries.
 <!-- current-state:end -->
 
 > **Evidence migration (2026-10-16).** Raw evidence links now open the [immutable archive catalog](../analysis/reports/2026-10-16-pr49-evidence-catalog.md). Each link title retains its exact archived member path. Original verdicts, measurements, limitations and execution SHA identities remain historical; the archive bundle restores their original source.

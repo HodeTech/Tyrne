@@ -23,7 +23,7 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 
 ## Acceptance criteria
 
-- [x] The five filed purpose-identity ADRs are Accepted and all C1–C5 task/milestone criteria have reviewed dispositions on the final source. Reconcile task/index statuses, dependencies and every readiness row without claiming a planned algorithm was implemented.
+- [x] The five filed purpose-identity ADRs received Acceptance before implementation. The ledger records ADR-0051’s two scoped supersessions. All C1–C5 task/milestone criteria have reviewed dispositions on the final source. Reconcile task/index statuses, dependencies and every readiness row without claiming a planned algorithm was implemented.
 - [x] Run the required host, clippy, build, stable/release, Miri, coverage and applicable feature/perf gates, preserving source/tool/ELF identity and raw evidence under ADR-0044. Explain changes against T-077's opening baseline; ordinary smoke and perf fixtures remain separately attributed.
 - [x] A combined bounded QEMU matrix uses one core for compatibility/control cases and 2/4 cores to demonstrate unique rendezvous, non-yielding preemption, state preservation, core-local timer/EOI, idle wake, capability-gated EL0 remote IPC, stop behavior and cross-core memory completion/reuse. Record unexpected-fault counts, rejection controls and the applicable debug/release/console combinations.
 - [x] Reconcile all source audit tags and unsafe entries in both directions, lock/IRQ/switch contracts and architecture/threat documentation. Resolve or record exposure-bound dispositions for lifecycle, finite generations, revocation, kernel section permissions, loader trust and stack limits.
@@ -58,3 +58,4 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Codex | Integrated `ad9b8f6` with all 14 local groups passing. The [verification packet](../../reports/2026-12-12-phase-c-verification.md) records both archives, the architecture and readiness sweep, and the physical handoff. Moved to In Review. Final review and authorization remain separate gates. |
+| 2026-12-12 | integration_r1_code, integration_r1_security, integration_r1_evidence | Reviewed `4cb5913`, then approved the corrections at `35bd4e6`. The [packet](../../reports/2026-12-12-phase-c-verification.md) now binds the rerun, including the readback witnesses, active audit reconciliation and recorded host retry. |

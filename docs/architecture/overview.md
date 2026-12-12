@@ -4,7 +4,7 @@ Tyrne is a [capability](../glossary.md)-based microkernel. This chapter introduc
 
 > **Status (2026-12-12).** Phase C is in local integration review. The default image retains the cooperative demo. Opt-in images run pinned users on up to four CPUs. See [current focus](../roadmap/current.md).
 
-> **Last verified against:** 2026-12-12; source ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
+> **Last verified against:** 2026-12-12; source 35bd4e610b34194a928a155ecab2bee84c5cc20f; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Choose the execution path
 

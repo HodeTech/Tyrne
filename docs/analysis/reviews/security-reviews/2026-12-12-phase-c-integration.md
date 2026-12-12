@@ -1,6 +1,6 @@
 # Security review 2026-12-12 — Phase C integration
 
-- **Change:** [T-085](../../tasks/phase-c/T-085-verify-phase-c-integration.md) integrates T-077 through T-084 on `ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03`.
+- **Change:** [T-085](../../tasks/phase-c/T-085-verify-phase-c-integration.md) integrates T-077 through T-084 on `35bd4e610b34194a928a155ecab2bee84c5cc20f`.
 - **Reviewer:** Codex implementation checklist for independent review.
 - **Risk class:** Security-sensitive. Scope limited to the in-tree, fixed QEMU workloads.
 - **Unsafe audit cross-reference:** [UNSAFE-2026-0001 through 0049](../../../audits/unsafe-log.md) and [source reconciliation](../../reports/2026-12-12-phase-c-verification.md#stack-audit-and-design-checks).
@@ -19,7 +19,7 @@ The PSCI conduit, GIC, fixed BSP, embedded code and host monitor are trusted. EL
 
 ## 4. Kernel-mode discipline
 
-[IRQ qualification](2026-12-12-phase-c-irq.md) checks complete state and local token consumption. Every eligible return validates its owner and regime. Masked service finishes before scheduling. A stop request is distinct from the final access acknowledgement. Abort precludes success even after a release. The measured stack bounds cover specific compiled paths. Recalculate after compiler, handler, stack layout or nesting changes. Ordinary panic and terminal stop provide no per-task fault isolation.
+[IRQ qualification](2026-12-12-phase-c-irq.md) checks complete state and local token consumption. Every eligible return validates its owner and regime. The private readback controls exercise the common post-release stop route. Neither the rejected comparison nor a terminal observer can resume the client. Masked service finishes before scheduling. A stop request is distinct from the final access acknowledgement. Abort precludes success even after a release. The measured stack bounds cover specific compiled paths. Recalculate after compiler, handler, stack layout or nesting changes. Ordinary panic and terminal stop provide no per-task fault isolation.
 
 ## 5. Cryptography
 
@@ -27,7 +27,7 @@ No cryptographic protocol, randomness or verified-boot claim. Artifact hashes co
 
 ## 6. Secrets and logging
 
-Boot UART includes privileged PC, SP and translation addresses in all ordinary profiles. Only the EL0 console syscall requires opt-in. Retain monitor and trace access on trusted hosts. Do not expose these diagnostics as a service. A missed observation fails verification.
+Private isolated registrations omit Debug. Boot UART includes privileged PC, SP and translation addresses in all ordinary profiles. Only the EL0 console syscall requires opt-in. Retain monitor and trace access on trusted hosts. Do not expose these diagnostics as a service. A missed observation fails verification.
 
 ## 7. Dependencies
 

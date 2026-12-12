@@ -9,7 +9,7 @@
 
 The nine [tasks](../../tasks/phase-c/README.md) now have a common test baseline. T-077 through T-079 admit and observe secondaries. T-080 pins execution state. T-081 and T-082 qualify asynchronous return and exercise rotation. T-083 and T-084 demonstrate directed delivery and safe retirement of the isolated translation inventory. The [commit map and controls](../../reports/2026-12-12-phase-c-verification.md#review-map) distinguish ordinary, qualification and combined workloads.
 
-[T-085 integrated replay](../../reports/2026-12-12-phase-c-verification.md) on `ad9b8f6`, one CPU, debug with console, using `-d int,unimp,guest_errors`. Two SVC exceptions, zero unexpected exceptions and one existing PL011 disabled-UART diagnostic. The UART is reproduced verbatim.
+[T-085 integrated replay](../../reports/2026-12-12-phase-c-verification.md) on `35bd4e6`, one CPU, debug with console, using `-d int,unimp,guest_errors`. Two SVC exceptions, zero unexpected exceptions and one existing PL011 disabled-UART diagnostic. The UART is reproduced verbatim.
 
 ```text
 tyrne: hello from kernel_main
@@ -27,10 +27,13 @@ tyrne: userspace task exited
 tyrne: task B — received IPC (label=0xaaaa); replying
 tyrne: task A — received reply (label=0xbbbb); done
 tyrne: all tasks complete
-tyrne: boot-to-end elapsed = 8208000 ns
+tyrne: boot-to-end elapsed = 9992992 ns
 ```
 
 ### Delivery record
+
+- `4cb5913` · 2026-12-12 · T-085 · Bind integrated verification and the hardware handoff.
+- `35bd4e6` · 2026-12-12 · T-085 · Keep registrations private and verify switch rejection.
 
 - Commits for the five milestones are listed with their original [C1](2026-12-12-phase-c1.md), [C2](2026-12-12-phase-c2.md), [C3](2026-12-12-phase-c3.md), [C4](2026-12-12-phase-c4.md) and [C5](2026-12-12-phase-c5.md) reviews. Preparation and the B.2 prerequisite follow.
 - [ADR-0049](../../../decisions/0049-phase-c-reviewed-delivery.md) — Reviewed delivery of Phase C on development, Accepted. The five technical decisions are indexed in their milestone records.
