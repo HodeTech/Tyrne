@@ -533,6 +533,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
   **Amendment (2026-05-30, T-022 / ADR-0033): scope extension to `kernel_main_high`'s post-migration `TLBI VMALLE1`.** After the regime crossing, `kernel_main_high` issues `TLBI VMALLE1` + `DSB ISH` + `ISB` to drop the now-stale low-identity translations of the `TTBR0` it just nulled. Same `invalidate_tlb_all`-class argument as the original entry (sweep-invalidate of every stage-1 EL1 entry, inner-shareable `DSB`, pipeline-drain `ISB`); register-only, so no `DSB` *before* the `TLBI` is needed. Smoke-verified: `-d int,unimp` shows **zero** Translation/Permission faults after the migration, so no stale low entry survived to mistranslate a high fetch. Covered jointly with UNSAFE-2026-0031.
 
+  **Amendment (2026-12-12, T-040 / ADR-0009): local scope and root-checked token.** The existing `VAE1` and `VMALLE1` mnemonics without the `IS` suffix invalidate on the executing core. The barriers order stores and synchronize completion. They do not turn these instructions into broadcasts. The same distinction applies to activation in UNSAFE-2026-0023. A successful normal token dispatch retains the existing ASID 0 instruction and operand. The kernel wrappers may invoke the existing full invalidate after a mismatched token for an already committed mutation. Both paths rely on one executing core. [Arm Architecture Reference Manual, TLBI encodings](https://documentation-service.arm.com/static/6245c734b059dc5ff9a8bdab).
+
 ### UNSAFE-2026-0025 — `QemuVirtMmu::map` / `unmap` page-table descriptor writes
 
 - **Introduced:** 2026-05-08, [T-016 — MMU activation](../analysis/tasks/phase-b/T-016-mmu-activation.md) Stage 4 (page-table-walk body of `Mmu::map` / `Mmu::unmap`).

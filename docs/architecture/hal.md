@@ -69,7 +69,7 @@ The EL0 path is live: [T-023](../analysis/tasks/phase-b/T-023-el0-entry-context.
 
 `map` accepts a kernel-provided `FrameProvider` for intermediate tables. Thus HAL mapping can request physical frames through a callback; it does not depend on a global heap. The current format is 4 KiB VMSAv8 with lazy intermediate tables; map does not split an existing block mapping. Pure [descriptor encoders](../../hal/src/mmu/vmsav8.rs) implement permission bits and are host-tested.
 
-`map` returns a `MapperFlush`; `unmap` returns a flush token and the removed frame. Callers explicitly flush the VA or document `ignore()` followed by a batched full invalidation. `#[must_use]` and the workspace lint catch accidental unused returns; explicit discarding can bypass that lint, so this is not a linear type proof. Current activation uses ASID 0 and invalidates translations; no per-ASID or generic cache-maintenance/granule-selection API exists. See [memory management](memory-management.md).
+`map` returns a `MapperFlush`. On success, `unmap` returns the token and removed frame. Callers pass the minting MMU and live target to `flush(mmu, target)`. A matching root invalidates the VA on the current core using ASID 0. A mismatch returns the pending token with no invalidation. Bulk callers explicitly defer with `ignore()` and finish with a full invalidation. Current activation shares ASID 0 across roots and invalidates local translations. See [memory management](memory-management.md).
 
 #### `IrqController`
 

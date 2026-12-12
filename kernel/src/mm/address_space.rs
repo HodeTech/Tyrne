@@ -33,7 +33,7 @@ use crate::cap::{
     CapError, CapHandle, CapKind, CapObject, CapRights, CapabilityTable, MAX_DERIVATION_DEPTH,
 };
 use crate::obj::arena::{Arena, SlotId};
-use tyrne_hal::{FrameProvider, MappingFlags, Mmu, MmuError, PhysFrame, VirtAddr};
+use tyrne_hal::{FrameProvider, MapperFlush, MappingFlags, Mmu, MmuError, PhysFrame, VirtAddr};
 
 /// Compile-time bound on the number of live `AddressSpace` kernel
 /// objects. v1's QEMU virt BSP has the bootstrap AS + headroom for
@@ -678,26 +678,27 @@ pub fn cap_create_address_space<M: Mmu>(
     }
 }
 
+fn flush_after_mutation<M: Mmu>(mmu: &M, target: &M::AddressSpace, token: MapperFlush) {
+    if let Err(pending) = token.flush(mmu, target) {
+        // The mapping change already committed. Reporting a mutation error
+        // here could let the caller free a frame still mapped by the MMU.
+        // The single-core v1 regime permits a conservative local full sweep.
+        pending.ignore();
+        mmu.invalidate_tlb_all();
+    }
+}
+
 /// Capability-gated mapping installation.
 ///
 /// Per [ADR-0028 §Simulation row 2][adr-0028]. The wrapper resolves
-/// the cap, gets a `&mut AddressSpace<M>` from the arena, calls
-/// [`Mmu::map`] with the underlying BSP value, and discharges the
-/// returned [`MapperFlush`][tyrne_hal::MapperFlush] token via
-/// `flush(mmu)` which invokes [`Mmu::invalidate_tlb_address`] per
-/// ADR-0027's flush-token discipline.
+/// the cap and calls [`Mmu::map`] on the live target from the arena.
+/// It then discharges the returned [`MapperFlush`] against that target.
+/// If the HAL returns a mismatched token after committing the change,
+/// the wrapper fully invalidates the local TLB before returning success.
 ///
-/// **Will be** the first post-bootstrap runtime exerciser of
-/// [UNSAFE-2026-0025] (the `QemuVirtMmu::map` page-table-walker
-/// descriptor writes) when a real caller arms it. The v1
-/// cooperative IPC demo never invokes `cap_map` (all tasks share
-/// the live bootstrap address-space handle and ride the bootstrap
-/// mappings); host tests + Miri pin the path. UNSAFE-2026-0025's
-/// `Pending QEMU smoke verification` note lifts via Amendment
-/// when the first B5+ userspace task with a per-task `AddressSpace`
-/// arms a real `cap_map` call.
+/// The task loader uses this path to install per-task EL0 mappings.
 ///
-/// # Errors
+////// # Errors
 ///
 /// - [`CapError(_)`] — cap lookup / kind validation.
 /// - [`StaleHandle`] — the cap's [`AddressSpaceHandle`] no longer
@@ -707,7 +708,6 @@ pub fn cap_create_address_space<M: Mmu>(
 ///   `MisalignedAddress`, `InvalidFlags`, ...).
 ///
 /// [adr-0028]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md
-/// [UNSAFE-2026-0025]: https://github.com/HodeTech/Tyrne/blob/main/docs/audits/unsafe-log.md
 /// [`CapError(_)`]: AddressSpaceError::CapError
 /// [`StaleHandle`]: AddressSpaceError::StaleHandle
 /// [`MmuMapError(MmuError)`]: AddressSpaceError::MmuMapError
@@ -735,7 +735,7 @@ pub fn cap_map<M: Mmu>(
     let token = mmu
         .map(address_space.inner_mut(), va, pa, flags, pmm)
         .map_err(AddressSpaceError::MmuMapError)?;
-    token.flush(mmu);
+    flush_after_mutation(mmu, address_space.inner(), token);
     Ok(())
 }
 
@@ -779,7 +779,7 @@ pub fn cap_unmap<M: Mmu>(
     let (token, pa) = mmu
         .unmap(address_space.inner_mut(), va)
         .map_err(AddressSpaceError::MmuUnmapError)?;
-    token.flush(mmu);
+    flush_after_mutation(mmu, address_space.inner(), token);
     Ok(pa)
 }
 
@@ -793,8 +793,8 @@ pub fn cap_unmap<M: Mmu>(
 mod tests {
     use super::{
         cap_create_address_space, cap_map, cap_unmap, create_address_space, destroy_address_space,
-        get_address_space, get_address_space_mut, resolve_address_space_cap, AddressSpace,
-        AddressSpaceArena, AddressSpaceError,
+        flush_after_mutation, get_address_space, get_address_space_mut, resolve_address_space_cap,
+        AddressSpace, AddressSpaceArena, AddressSpaceError,
     };
     use crate::cap::{CapError, CapObject, CapRights, Capability, CapabilityTable};
     use tyrne_hal::{mmu::Mmu, MappingFlags, MmuError, PhysAddr, PhysFrame, VirtAddr};
@@ -1153,26 +1153,67 @@ mod tests {
 
     #[test]
     fn cap_map_installs_mapping_and_flushes_tlb() {
-        let (table, bootstrap_cap, _bootstrap_as, mmu, mut arena) = bootstrap_setup();
+        let (mut table, bootstrap_cap, bootstrap_as, mmu, mut arena) = bootstrap_setup();
         let mut pmm = VecFrameProvider::new(vec![frame(0x6000_0000)]);
-        let va = VirtAddr(0x0001_0000);
-        let pa = frame(0x7000_0000);
-
-        cap_map(
-            &table,
+        let task_cap = cap_create_address_space(
+            &mut table,
             bootstrap_cap,
+            CapRights::empty(),
             &mmu,
             &mut pmm,
             &mut arena,
-            va,
-            pa,
-            MappingFlags::WRITE,
         )
-        .expect("cap_map on bootstrap AS with healthy inputs must succeed");
+        .unwrap();
+        let task_as = super::resolve_address_space_cap(&table, task_cap).unwrap();
+        let va = VirtAddr(0x0001_0000);
+        let boot_frame = frame(0x7000_0000);
+        let task_frame = frame(0x7000_1000);
 
-        // The FakeMmu records flush calls via `tlb_address_invalidations`.
-        // The flush token's `flush(mmu)` invokes `invalidate_tlb_address(va)`.
-        assert_eq!(mmu.tlb_address_invalidations(), vec![va]);
+        for (cap, pa) in [(bootstrap_cap, boot_frame), (task_cap, task_frame)] {
+            cap_map(
+                &table,
+                cap,
+                &mmu,
+                &mut pmm,
+                &mut arena,
+                va,
+                pa,
+                MappingFlags::WRITE,
+            )
+            .unwrap();
+        }
+
+        for (handle, pa) in [(bootstrap_as, boot_frame), (task_as, task_frame)] {
+            let target = get_address_space(&arena, handle).unwrap();
+            assert_eq!(
+                mmu.translate(target.inner(), va),
+                Ok((pa, MappingFlags::WRITE))
+            );
+        }
+        assert_eq!(
+            cap_unmap(&table, task_cap, &mmu, &mut arena, va),
+            Ok(task_frame)
+        );
+        let bootstrap = get_address_space(&arena, bootstrap_as).unwrap();
+        assert_eq!(
+            mmu.translate(bootstrap.inner(), va),
+            Ok((boot_frame, MappingFlags::WRITE))
+        );
+        assert_eq!(mmu.tlb_address_invalidations(), vec![va, va, va]);
+        assert_eq!(mmu.tlb_all_count(), 0);
+    }
+
+    #[test]
+    fn committed_mutation_with_mismatched_token_flushes_local_tlb() {
+        let mmu = FakeMmu::new();
+        let target = fake_inner(&mmu, frame(0x1000));
+        let other = fake_inner(&mmu, frame(0x2000));
+        let token = tyrne_hal::MapperFlush::new(VirtAddr(0x4000), mmu.address_space_root(&other));
+
+        flush_after_mutation(&mmu, &target, token);
+
+        assert!(mmu.tlb_address_invalidations().is_empty());
+        assert_eq!(mmu.tlb_all_count(), 1);
     }
 
     #[test]

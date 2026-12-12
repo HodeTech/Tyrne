@@ -354,92 +354,62 @@ pub trait FrameProvider {
     fn alloc_frame(&mut self) -> Option<PhysFrame>;
 }
 
-/// Typed flush token returned by [`Mmu::map`] and [`Mmu::unmap`].
+/// Pending local TLB invalidation returned by [`Mmu::map`] and [`Mmu::unmap`].
 ///
-/// `MapperFlush` carries the just-mutated [`VirtAddr`] and is decorated
-/// `#[must_use]` so a caller that drops it without explicitly handling it
-/// triggers a `unused_must_use` lint failure (denied workspace-wide). Two
-/// methods discharge the token:
+/// The token carries the changed VA and the root frame of the live target
+/// address space. Use [`Self::flush`] with the minting MMU and that target
+/// before releasing or reusing its root. Root equality identifies a live
+/// translation context within one MMU instance. The check relies on the caller
+/// keeping that instance and context alive.
 ///
-/// - [`MapperFlush::flush`] executes [`Mmu::invalidate_tlb_address`] for
-///   the held address. Use this at single-mutation call sites.
-/// - [`MapperFlush::ignore`] is a documented no-op; use it after a bulk
-///   sequence of mutations that will be followed by a single
-///   [`Mmu::invalidate_tlb_all`].
+/// The kernel uses ASID 0 for all roots in v1. The root check guards the
+/// software association, and the hardware invalidation operates on the
+/// current core in the shared ASID. See [ADR-0009][adr-0009].
 ///
-/// Forgetting both is a compile-time error. Mirrors the
-/// `x86_64::structures::paging::MapperFlush` Rust ecosystem precedent;
-/// see [ADR-0027 §Decision outcome (c)][adr-0027] and
-/// [`docs/architecture/memory-management.md` §"The MapperFlush flush-token
-/// discipline"][mm-doc] for the full rationale.
+/// `#[must_use]` catches accidental unused results. Explicit deferral via
+/// [`Self::ignore`] requires a subsequent full invalidation.
 ///
-/// The token does not bind the minting [`Mmu`] instance **or the address
-/// space it was minted for** — `flush` accepts any `Mmu` impl and the
-/// token carries only a [`VirtAddr`]. v1 has a single `Mmu` instance and a
-/// single address space, so the absence of an instance/AS-identity check
-/// is harmless. This is a future-soundness cliff, not just a style note:
-/// once more than one address space exists, flushing a token minted for
-/// AS-A against AS-B would invalidate the wrong TLB entry, and nothing in
-/// the type system prevents it. The multi-AS step (flagged in ADR-0027)
-/// must add an AS/ASID discriminant to `MapperFlush` (e.g. a
-/// `PhantomData` AS-id or a stored ASID) and make `flush` reject a
-/// mismatch.
-///
-/// [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
-/// [mm-doc]: https://github.com/HodeTech/Tyrne/blob/main/docs/architecture/memory-management.md
-#[must_use = "MapperFlush carries a TLB-invalidation responsibility — \
-              call .flush(mmu) to invalidate the per-address TLB entry, \
-              or .ignore() if a bulk invalidate_tlb_all() will follow"]
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct MapperFlush(VirtAddr);
+/// [adr-0009]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0009-mmu-trait.md
+#[must_use = "flush with the live target or include this mutation in a full invalidation"]
+#[derive(Debug, Eq, PartialEq)]
+pub struct MapperFlush {
+    va: VirtAddr,
+    root: PhysFrame,
+}
 
 impl MapperFlush {
-    /// Mint a flush token for `va`.
+    /// Mint a token after a successful mapping change at `va` in `root`.
     ///
-    /// **Visibility note.** This constructor is `pub` (not `pub(crate)`)
-    /// because BSP `Mmu` implementations (e.g.,
-    /// `bsp-qemu-virt::QemuVirtMmu`) live in separate crates and must
-    /// be able to mint tokens at every `Mmu::map` / `Mmu::unmap`
-    /// return. The discipline that "kernel code never constructs
-    /// tokens directly" is enforced **by convention**, not by
-    /// visibility: kernel code receives tokens from `Mmu` calls and
-    /// discharges them via [`Self::flush`] / [`Self::ignore`];
-    /// constructing a `MapperFlush` directly outside an `Mmu`
-    /// implementation is a code-smell that reviewers should reject.
-    ///
-    /// Soundness analysis: a misbehaving caller could mint extra
-    /// tokens or never mint them, but cannot cause memory unsoundness
-    /// — the token's only "power" is to call
-    /// [`Mmu::invalidate_tlb_address`], which is a TLB hint, not a
-    /// memory-safety operation. The 2026-05-09 PR #23 review-round
-    /// Finding 5 + ADR-0027 §Decision outcome (c)'s "escape hatches
-    /// are deliberate, documented, and rare" paragraph record this
-    /// trade-off.
-    pub const fn new(va: VirtAddr) -> Self {
-        Self(va)
+    /// Public so BSP implementations in other crates can mint tokens.
+    pub const fn new(va: VirtAddr, root: PhysFrame) -> Self {
+        Self { va, root }
     }
 
     /// Return the virtual address this token covers.
     #[must_use]
-    pub const fn virt_addr(self) -> VirtAddr {
-        self.0
+    pub const fn virt_addr(&self) -> VirtAddr {
+        self.va
     }
 
-    /// Discharge the token by invalidating the per-address TLB entry on
-    /// `mmu`.
+    /// Invalidate the recorded VA on the current core if the target matches.
     ///
-    /// Equivalent to `mmu.invalidate_tlb_address(self.virt_addr())`.
-    pub fn flush<M: Mmu + ?Sized>(self, mmu: &M) {
-        mmu.invalidate_tlb_address(self.0);
+    /// # Errors
+    ///
+    /// If the root differs, return the pending token without invalidating
+    /// anything. The caller can retry with the original target or cover the
+    /// mutation with a full invalidation.
+    pub fn flush<M: Mmu + ?Sized>(self, mmu: &M, target: &M::AddressSpace) -> Result<(), Self> {
+        if self.root != mmu.address_space_root(target) {
+            return Err(self);
+        }
+        mmu.invalidate_tlb_address(self.va);
+        Ok(())
     }
 
-    /// Discharge the token without issuing a per-address invalidate.
+    /// Discharge the token without issuing a per-address invalidation.
     ///
-    /// Documented no-op for callers performing a bulk sequence of
-    /// mutations followed by a single [`Mmu::invalidate_tlb_all`].
-    /// The asymmetry between [`Self::flush`] and `ignore` is the
-    /// discipline: forgetting both is a compile error; choosing `ignore`
-    /// records the intent that a sweeping invalidate covers the work.
+    /// The caller must cover the recorded mutation with
+    /// [`Mmu::invalidate_tlb_all`] before relying on updated translations.
     #[inline(always)]
     #[allow(
         clippy::unused_self,
@@ -466,7 +436,7 @@ impl MapperFlush {
 /// the concrete type.
 ///
 /// `map` and `unmap` return a typed [`MapperFlush`] token that the caller
-/// must discharge via `.flush(mmu)` or `.ignore()` — see
+/// must discharge via `.flush(mmu, target)` or `.ignore()` — see
 /// [ADR-0027 §Decision outcome (c)][adr-0027] for the rationale and
 /// [ADR-0009 §Revision notes][adr-0009-rev] for the additive-extension
 /// record.
@@ -499,9 +469,8 @@ pub trait Mmu: Send + Sync {
     /// from `frames`.
     ///
     /// On success, returns a [`MapperFlush`] token that the caller must
-    /// discharge via `.flush(self)` (executes [`Self::invalidate_tlb_address`]
-    /// for `va`) or `.ignore()` (documented no-op for bulk operations
-    /// followed by a single [`Self::invalidate_tlb_all`]).
+    /// discharge via [`MapperFlush::flush`] against this address space or
+    /// [`MapperFlush::ignore`] followed by [`Self::invalidate_tlb_all`].
     ///
     /// # Failure semantics (load-bearing contract for `unsafe`-free callers)
     ///
@@ -574,10 +543,10 @@ pub trait Mmu: Send + Sync {
 
     /// Remove the mapping at `va` and return the physical frame it covered
     /// paired with a [`MapperFlush`] token covering the just-removed
-    /// virtual address.
+    /// virtual address and root.
     ///
-    /// The caller must discharge the token via `.flush(self)` or
-    /// `.ignore()` per the same discipline as [`Self::map`].
+    /// The caller must discharge the token per the same discipline as
+    /// [`Self::map`] before reusing the returned frame.
     ///
     /// # Errors
     ///

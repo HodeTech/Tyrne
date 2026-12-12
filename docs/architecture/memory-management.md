@@ -78,13 +78,13 @@ Read permission is implicit. nG is cleared for GLOBAL and set otherwise; not eve
 
 ### The `MapperFlush` flush-token discipline
 
-`map` returns `Result<MapperFlush, MmuError>`; `unmap` returns the token and removed frame. `flush(mmu)` invalidates the recorded VA; `ignore()` documents deferral for a later bulk invalidation. `#[must_use]` plus the denied unused-result lint catches accidental unused values, but explicit discarding can bypass it. Review still verifies the right MMU/root, invalidation ordering and the correctness of any ignored token.
+`map` returns `Result<MapperFlush, MmuError>`. On success, `unmap` returns the token and removed frame. A token holds the changed VA and the root of the live target. `flush(mmu, target)` compares roots. A match invalidates the VA in the current core's TLB using the shared ASID 0. A mismatch returns the pending token without invalidating anything.
 
-The mapper allocates intermediate tables through a kernel `FrameProvider`, returns typed failures and keeps existing roots/intermediate tables after leaf unmap. It is neither a heap allocator nor complete AS destruction. [T-040](../analysis/tasks/phase-b2/T-040-mapperflush-asid-discriminant.md) separately owns flush-token AS identity.
+The capability wrappers keep the target live and discharge the token before returning. If the HAL returns a token for another root after committing a mutation, the wrapper fully invalidates the local TLB. Returning a map error at that point would allow a caller to recycle a frame that is already mapped. See [ADR-0009](../decisions/0009-mmu-trait.md#revision-notes).
 
-### Why two methods (`flush` and `ignore`) instead of just `flush`?
+A bulk operation can use `ignore()` for each token and perform a single full invalidation before relying on changed mappings or releasing frames. Review still checks the MMU instance, token lifetime, and bulk ordering. Keep tokens within the current lifetime of their root. Phase C Milestone C5 owns cross-core invalidation and completion.
 
-Leaf-by-leaf immediate invalidation is simple; a loader rollback/bulk operation can instead remove several mappings and perform one full invalidation. `ignore()` makes that choice visible, not automatically correct. It does not disable a future invalidation obligation or prove stale translations are inaccessible.
+The mapper allocates intermediate tables through a kernel `FrameProvider`, returns typed failures and keeps existing roots and intermediate tables after leaf unmap.
 
 ### Boot-time MMU activation sequence
 

@@ -239,7 +239,7 @@ impl Mmu for FakeMmu {
             return Err(MmuError::AlreadyMapped);
         }
         as_.mappings.insert(va, (pa, flags));
-        Ok(MapperFlush::new(va))
+        Ok(MapperFlush::new(va, as_.root))
     }
 
     fn unmap(
@@ -254,7 +254,7 @@ impl Mmu for FakeMmu {
         }
         as_.mappings
             .remove(&va)
-            .map(|(pa, _)| (MapperFlush::new(va), pa))
+            .map(|(pa, _)| (MapperFlush::new(va, as_.root), pa))
             .ok_or(MmuError::NotMapped)
     }
 
@@ -816,7 +816,7 @@ mod tests {
                 &mut fp,
             )
             .expect("first map must succeed");
-        flush.flush(&mmu);
+        flush.flush(&mmu, &as_).unwrap();
         assert_eq!(as_.mapping_count(), 1);
 
         let (pa, flags) = as_
@@ -828,7 +828,7 @@ mod tests {
         let (unmap_flush, returned) = mmu
             .unmap(&mut as_, VirtAddr(0x4000))
             .expect("unmap must succeed");
-        unmap_flush.flush(&mmu);
+        unmap_flush.flush(&mmu, &as_).unwrap();
         assert_eq!(returned, frame(0x8000));
         assert_eq!(as_.mapping_count(), 0);
     }
@@ -849,7 +849,8 @@ mod tests {
             &mut fp,
         )
         .expect("first map must succeed")
-        .flush(&mmu);
+        .flush(&mmu, &as_)
+        .unwrap();
 
         let err = mmu
             .map(
@@ -892,15 +893,17 @@ mod tests {
 
     #[test]
     fn mapper_flush_carries_virt_addr() {
-        let token = MapperFlush::new(VirtAddr(0x4000));
+        let token = MapperFlush::new(VirtAddr(0x4000), frame(0x1000));
         assert_eq!(token.virt_addr(), VirtAddr(0x4000));
     }
 
     #[test]
     fn mapper_flush_flush_invokes_invalidate_tlb_address() {
         let mmu = FakeMmu::new();
-        let token = MapperFlush::new(VirtAddr(0x12_3000));
-        token.flush(&mmu);
+        // SAFETY: the fake records the aligned root without dereferencing it.
+        let as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
+        let token = MapperFlush::new(VirtAddr(0x12_3000), mmu.address_space_root(&as_));
+        token.flush(&mmu, &as_).unwrap();
         assert_eq!(
             mmu.tlb_address_invalidations(),
             vec![VirtAddr(0x12_3000)],
@@ -914,9 +917,36 @@ mod tests {
     }
 
     #[test]
+    fn mapper_flush_rejects_a_different_root_and_preserves_token() {
+        let mmu = FakeMmu::new();
+        // SAFETY: the fake records aligned roots without dereferencing them.
+        let mut target = unsafe { mmu.create_address_space(frame(0x1000)) };
+        // SAFETY: the fake records aligned roots without dereferencing them.
+        let other = unsafe { mmu.create_address_space(frame(0x2000)) };
+        let va = VirtAddr(0x4000);
+        let token = mmu
+            .map(
+                &mut target,
+                va,
+                frame(0x8000),
+                MappingFlags::WRITE,
+                &mut VecFrameProvider::new(vec![]),
+            )
+            .unwrap();
+
+        let pending = token.flush(&mmu, &other).expect_err("unrelated root");
+        assert_eq!(pending.virt_addr(), va);
+        assert!(mmu.tlb_address_invalidations().is_empty());
+        assert_eq!(mmu.tlb_all_count(), 0);
+
+        pending.flush(&mmu, &target).unwrap();
+        assert_eq!(mmu.tlb_address_invalidations(), vec![va]);
+    }
+
+    #[test]
     fn mapper_flush_ignore_is_documented_noop() {
         let mmu = FakeMmu::new();
-        let token = MapperFlush::new(VirtAddr(0x4000));
+        let token = MapperFlush::new(VirtAddr(0x4000), frame(0x1000));
         token.ignore();
         assert!(
             mmu.tlb_address_invalidations().is_empty(),
@@ -951,7 +981,7 @@ mod tests {
             VirtAddr(0x4_0000),
             "map's MapperFlush must carry the VA passed to map"
         );
-        flush.flush(&mmu);
+        flush.flush(&mmu, &as_).unwrap();
         assert_eq!(mmu.tlb_address_invalidations(), vec![VirtAddr(0x4_0000)]);
     }
 
@@ -982,7 +1012,7 @@ mod tests {
             VirtAddr(0x5_0000),
             "unmap's MapperFlush must carry the VA passed to unmap"
         );
-        flush.flush(&mmu);
+        flush.flush(&mmu, &as_).unwrap();
         assert_eq!(mmu.tlb_address_invalidations(), vec![VirtAddr(0x5_0000)]);
     }
 
@@ -1095,7 +1125,8 @@ mod tests {
             &mut fp,
         )
         .expect("map must succeed while a frame is available")
-        .flush(mmu.inner());
+        .flush(&mmu, &as_)
+        .unwrap();
         assert_eq!(as_.mapping_count(), 1);
         assert_eq!(fp.remaining(), 0, "one frame must have been consumed");
     }
@@ -1185,7 +1216,8 @@ mod tests {
             &mut fp,
         )
         .expect("unblocked map must succeed")
-        .flush(mmu.inner());
+        .flush(&mmu, &as_)
+        .unwrap();
         let (_flush, returned) = mmu
             .unmap(&mut as_, VirtAddr(0x5000))
             .expect("unblocked unmap must succeed");

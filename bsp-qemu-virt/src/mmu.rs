@@ -190,8 +190,8 @@ impl Mmu for QemuVirtMmu {
     }
 
     fn activate(&self, as_: &Self::AddressSpace) {
-        // Build the TTBR0_EL1 value: ASID (bits 63:48) = 0 (v1 uses a
-        // single global address space) + base address (bits 47:0). The
+        // Build the TTBR0_EL1 value: ASID (bits 63:48) = 0 (shared
+        // by all v1 roots) + base address (bits 47:0). The
         // root frame's base PA is already 4 KiB-aligned by the
         // PhysFrame invariant, so no masking is required.
         let ttbr0 = as_.root.as_usize() as u64;
@@ -207,7 +207,7 @@ impl Mmu for QemuVirtMmu {
         // **clear `TCR_EL1.EPD0`** (re-enable `TTBR0_EL1` translation-table
         // walks) + `ISB` (the TTBR0/TCR writes now staged) + `DSB ISHST`
         // (ensure any prior page-table descriptor stores are globally
-        // observable inner-shareable before the TLBI broadcast — see
+        // observable inner-shareable before the local TLBI — see
         // 2026-05-09 review-round Finding 4 / ADR-0027 §"Why DSB ISH"
         // forward-compat) + `TLBI VMALLE1` + `DSB ISH` (drain invalidate
         // completion) + `ISB` (drain pipeline so the next instruction-fetch
@@ -293,7 +293,7 @@ impl Mmu for QemuVirtMmu {
         unsafe {
             walk_and_install_leaf(as_.root, va, pa, flags, frames, /* unmap */ false)
         }
-        .map(|_| MapperFlush::new(va))
+        .map(|_| MapperFlush::new(va, as_.root))
     }
 
     fn unmap(
@@ -325,7 +325,7 @@ impl Mmu for QemuVirtMmu {
                 /* unmap */ true,
             )
         }?;
-        Ok((MapperFlush::new(va), pa))
+        Ok((MapperFlush::new(va, as_.root), pa))
     }
 
     fn translate(
@@ -393,27 +393,18 @@ impl Mmu for QemuVirtMmu {
     }
 
     fn invalidate_tlb_address(&self, va: VirtAddr) {
-        // ARM ARM §D11.2.4: TLBI VAE1 takes a register operand whose
-        // top 16 bits are the ASID and bottom 48 bits are the VA >>
-        // PAGE_SHIFT (12). v1 uses ASID=0 globally, so the top 16
-        // bits stay 0; the encoded operand is `(va >> 12) & 0x0000_FFFF_FFFF_FFFF`.
+        // The existing VAE1 operand encodes the page number and ASID 0.
+        // Tokens verify the live root before calling this local primitive.
         let arg = ((va.0 as u64) >> 12) & 0x0000_FFFF_FFFF_FFFF;
 
         // SAFETY: TLBI VAE1 invalidates a per-VA TLB entry. The
         // operand encoding is per ARM ARM §D11.2.4. Sequence (per
         // ARM ARM canonical pattern + Linux `arch/arm64/include/asm/
         // tlbflush.h`):
-        //   - DSB ISHST  ensures any preceding page-table descriptor
-        //                store is globally observable inner-shareable
-        //                BEFORE the TLBI broadcast. Without this, on
-        //                SMP a peer core could receive the TLBI, walk
-        //                the still-stale descriptor on a TLB miss,
-        //                and re-cache it. (2026-05-09 review-round
-        //                Finding 4 / ADR-0027 §"Why DSB ISH"
-        //                forward-compat.)
+        //   - DSB ISHST  makes preceding descriptor stores visible before
+        //                the local invalidation.
         //   - TLBI VAE1  per-VA invalidate.
-        //   - DSB ISH    ensures the invalidate completes within the
-        //                inner-shareable domain.
+        //   - DSB ISH    waits for the local invalidation to complete.
         //   - ISB        drains the pipeline so a subsequent
         //                instruction-fetch sees the post-invalidate
         //                state.
@@ -434,12 +425,9 @@ impl Mmu for QemuVirtMmu {
     }
 
     fn invalidate_tlb_all(&self) {
-        // SAFETY: TLBI VMALLE1 invalidates every stage-1 EL1 TLB
-        // entry on the current core (and within the inner-shareable
-        // domain after the DSB ISH). DSB ISHST before TLBI ensures
-        // prior descriptor stores are globally observable BEFORE the
-        // broadcast; DSB ISH + ISB after sequence as above per ARM
-        // ARM canonical pattern. (2026-05-09 review-round Finding 4.)
+        // SAFETY: TLBI VMALLE1 invalidates stage-1 EL1 translations on
+        // the current core. DSB ISHST orders preceding descriptor stores
+        // before it. DSB ISH and ISB complete and synchronize the sequence.
         // Audit: UNSAFE-2026-0024.
         unsafe {
             asm!(
