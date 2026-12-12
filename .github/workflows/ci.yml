@@ -130,8 +130,8 @@ jobs:
         run: cargo +"$NIGHTLY_PIN" host-test
       - name: Host debug-console suite
         run: |
-          cargo +"$NIGHTLY_PIN" clippy --all-targets --features tyrne-kernel/debug-console -- -D warnings
-          cargo +"$NIGHTLY_PIN" host-test --features tyrne-kernel/debug-console
+          cargo +"$NIGHTLY_PIN" clippy --all-targets --features tyrne-kernel/debug-console,tyrne-kernel/perf-bench -- -D warnings
+          cargo +"$NIGHTLY_PIN" host-test --features tyrne-kernel/debug-console,tyrne-kernel/perf-bench
       - name: Required EL0 boundary host checks
         run: tools/check-el0-boundary-tests.sh
       - name: Userspace SDK host tests
@@ -227,6 +227,10 @@ jobs:
         run: cargo +"$NIGHTLY_PIN" kernel-build-release
       - name: Release kernel clippy
         run: cargo +"$NIGHTLY_PIN" clippy --release --target aarch64-unknown-none -p tyrne-bsp-qemu-virt -- -D warnings
+      - name: Build and lint release console measurement variant
+        run: |
+          cargo +"$NIGHTLY_PIN" build --release --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console
+          cargo +"$NIGHTLY_PIN" clippy --release --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console -- -D warnings
       # The release build overwrote hello.bin; restore the matching debug image
       # immediately before the non-release perf-bench build and lint.
       - name: Restore debug userland image for perf-bench
@@ -235,6 +239,10 @@ jobs:
         run: cargo +"$NIGHTLY_PIN" build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench
       - name: Lint debug perf-bench variant
         run: cargo +"$NIGHTLY_PIN" clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench -- -D warnings
+      - name: Build and lint debug console measurement variant
+        run: |
+          cargo +"$NIGHTLY_PIN" build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console
+          cargo +"$NIGHTLY_PIN" clippy --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console -- -D warnings
 
   # ─── Actual guest smoke: single-core debug and release ─────────────────
   qemu-smoke:

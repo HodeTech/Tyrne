@@ -23,7 +23,7 @@ debug-console = ["tyrne-kernel/debug-console"]
 # cooperative IPC demo + the first EL0 task, the kernel runs the context-switch
 # and IPC micro-benches (src/perf_bench.rs), prints the per-op ns, and parks.
 # With the feature off the kernel binary is byte-identical to before T-029.
-perf-bench = []
+perf-bench = ["tyrne-kernel/perf-bench"]
 
 # Inherits the workspace `[lints]` table, which sets the deny-heavy posture
 # the BSP's `unsafe`-audit discipline relies on — notably

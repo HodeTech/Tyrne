@@ -19,6 +19,7 @@ use crate::mmu::{QemuVirtAddressSpace, QemuVirtMmu};
 
 const WARM_UP: u32 = 128;
 const SAMPLES: u64 = 2_048;
+const WINDOW_LEN: usize = 2 * PAGE_SIZE;
 
 // The same production dispatcher submits its copied slices to this sink.
 // The sink absorbs them without measuring PL011 or host serial throughput.
@@ -72,7 +73,7 @@ unsafe fn measured_copy(
 /// # Safety
 ///
 /// `space` must own the image and stack named by `loaded`, with
-/// initialized ordinary USER backing in PMM frames. The first two pages
+/// initialized ordinary USER backing in PMM frames. Its two adjacent pages
 /// remain readable, disjoint from live kernel buffers and stable until
 /// the measurement ends. Run before the first task starts.
 // SAFETY: the caller resolves the freshly loaded image's own address space
@@ -98,18 +99,20 @@ pub(super) unsafe fn run(
             CapObject::DebugConsole,
         ))
         .expect("perf user copy: fresh table has a console slot");
-    let window = UserAccessWindow::new(
-        loaded.entry_va,
-        loaded.stack_top_va.0.saturating_sub(loaded.entry_va.0),
+    assert_eq!(
+        loaded.entry_va.checked_add(WINDOW_LEN),
+        Some(loaded.stack_top_va),
+        "perf user copy: expected adjacent image and stack pages",
     );
+    let window = UserAccessWindow::new(loaded.entry_va, WINDOW_LEN);
     let mut endpoints = EndpointArena::default();
     let mut queues = IpcQueues::new();
     let sink = MeasurementSink;
     // SAFETY: the table is dedicated to this workload. The trusted boot
     // caller supplies the image/stack window and live backing for every
-    // authorized read. Keeping the measurement local avoids publishing a
-    // console grant to the ordinary rejected-SVC task. Audit: UNSAFE-2026-0030.
-    let caller = unsafe { SyscallCaller::bound(&mut table, window, space) };
+    // authorized read. The diagnostic has no running-task identity and
+    // keeps its console grant private. Audit: UNSAFE-2026-0030.
+    let caller = unsafe { SyscallCaller::diagnostic_console(&mut table, window, space) };
     let mut context = SyscallContext {
         ep_arena: &mut endpoints,
         queues: &mut queues,

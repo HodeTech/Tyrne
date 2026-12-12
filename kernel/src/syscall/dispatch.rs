@@ -104,6 +104,32 @@ impl<'a, Space> SyscallCaller<'a, Space> {
         }
     }
 
+    /// Bind a private EL1 console measurement with no running-task identity.
+    ///
+    /// # Safety
+    ///
+    /// The caller must supply a local table holding only the diagnostic
+    /// console grant. Each readable ordinary USER leaf in the window must
+    /// satisfy the backing, disjointness and stability requirements of
+    /// [`Self::bound`] during the measurement.
+    #[cfg(all(feature = "perf-bench", feature = "debug-console"))]
+    #[must_use]
+    // SAFETY: the diagnostic caller supplies the same backing proof as a
+    // real task. Its local table and absent task identity confine effects.
+    // Audit: UNSAFE-2026-0030.
+    pub const unsafe fn diagnostic_console(
+        table: &'a mut CapabilityTable,
+        window: UserAccessWindow,
+        space: &'a Space,
+    ) -> Self {
+        Self {
+            table,
+            window,
+            space,
+            is_current: false,
+        }
+    }
+
     /// Use an empty table and window when the task context is incomplete.
     #[must_use]
     pub const fn fail_closed(table: &'a mut FailClosedTable, bootstrap: &'a Space) -> Self {
@@ -519,6 +545,34 @@ mod tests {
     }
 
     // ── control-plane routing ────────────────────────────────────────────────
+
+    #[cfg(all(feature = "perf-bench", feature = "debug-console"))]
+    #[test]
+    fn diagnostic_console_cannot_yield_or_exit_a_task() {
+        let mut ep_arena = EndpointArena::default();
+        let mut queues = IpcQueues::new();
+        let (mut table, _) = table_with_console_cap();
+        let console = FakeConsole::new();
+        let (mmu, task_as) = empty_mmu_as();
+        // SAFETY: this exclusive table has only the console grant. The
+        // empty window allows no reads, and its address space stays live.
+        let caller = unsafe {
+            SyscallCaller::diagnostic_console(&mut table, UserAccessWindow::empty(), &task_as)
+        };
+        let mut ctx = SyscallContext {
+            ep_arena: &mut ep_arena,
+            queues: &mut queues,
+            caller,
+            console: &console,
+            mmu: &mmu,
+        };
+        for number in [SyscallNumber::TaskYield, SyscallNumber::TaskExit] {
+            assert_eq!(
+                dispatch(&mut ctx, call(number, [0; 6])),
+                SyscallEffect::Resume(SyscallReturn::error(SyscallError::NoCurrentTask))
+            );
+        }
+    }
 
     #[test]
     fn task_yield_routes_to_reschedule() {
