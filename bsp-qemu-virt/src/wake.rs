@@ -38,6 +38,21 @@ impl Signal {
     }
 }
 
+// Only a committed operation can request notification. The callback runs
+// after the shared guard drops and the original IRQ mask is restored.
+pub(crate) fn try_commit<T, R>(
+    lock: &tyrne_kernel::sync::IrqLock<T>,
+    cpu: &impl tyrne_hal::Cpu,
+    commit: impl FnOnce(&mut T) -> (R, Option<tyrne_kernel::ipc::pinned::Owner>),
+    notify: impl FnOnce(tyrne_kernel::ipc::pinned::Owner),
+) -> Result<R, tyrne_kernel::sync::Busy> {
+    let (result, destination) = lock.try_with(cpu, commit)?;
+    if let Some(target) = destination {
+        notify(target);
+    }
+    Ok(result)
+}
+
 pub(crate) struct Version(AtomicU64);
 
 impl Version {

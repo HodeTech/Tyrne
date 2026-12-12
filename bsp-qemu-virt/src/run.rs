@@ -187,6 +187,8 @@ fn wake_peers() {
     unsafe { asm!("dsb sy", "sev", options(nostack)) };
 }
 
+// SAFETY: A guard failure may invalidate SP. Only a naked branch reaches
+// the high EL1 failure tail without a stack access. Audit: UNSAFE-2026-0042.
 #[unsafe(naked)]
 pub(crate) extern "C" fn fail() -> ! {
     // SAFETY: EL1 in the high regime. A suspect guard must never cause
@@ -195,6 +197,8 @@ pub(crate) extern "C" fn fail() -> ! {
     naked_asm!("mov w4, #1", "b tyrne_run_failure")
 }
 
+// SAFETY: The post-release panic path cannot push a new frame onto a
+// suspect stack. Use a naked EL1 tail transfer. Audit: UNSAFE-2026-0042.
 #[unsafe(naked)]
 pub(crate) extern "C" fn panic_stop() -> ! {
     // SAFETY: High EL1 after release. No access to a possibly damaged
@@ -213,6 +217,9 @@ pub(crate) fn require(ok: bool) {
 ///
 /// A unique, validated peer calls this once with its Entering slot, a
 /// valid private SP, high mapping and DAIF masked. It never returns.
+// SAFETY: The admitted stub owns the aligned Entering slot until the
+// release store. Only a naked entry can wait without touching the old
+// stack after publication. Audit: UNSAFE-2026-0041.
 #[unsafe(naked)]
 pub(crate) unsafe extern "C" fn publish(slot: *mut u32) -> ! {
     // SAFETY: The slot remains live and exclusive. Release Ready without
@@ -291,6 +298,9 @@ fn protect(id: usize) {
 ///
 /// Consume the freshly initialized exception slot of this CPU exactly
 /// once. No references or work on the bootstrap stack may remain live.
+// SAFETY: The unique setup caller supplies the initialized private frame
+// in x0. A Rust prologue would use the outgoing SP before the switch.
+// The linked entry is unique to this run image. Audit: UNSAFE-2026-0042.
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn tyrne_run_enter(frame: *mut Frame) -> ! {
@@ -306,6 +316,9 @@ unsafe extern "C" fn tyrne_run_enter(frame: *mut Frame) -> ! {
 /// vectors installed and DAIF masked. Setup must have been released.
 /// Enter once on each CPU before any application work.
 /// Audit: UNSAFE-2026-0041.
+// SAFETY: Only the primary release path or its admitted peer tail enters
+// once with masked private hardware state. A safe function cannot enforce
+// that hardware handoff or consume the boot stack. Audit: UNSAFE-2026-0041.
 unsafe extern "C" fn setup() -> ! {
     let here = Local::admitted();
     let id = here.id();
@@ -337,6 +350,9 @@ unsafe extern "C" fn setup() -> ! {
 /// The naked entry calls once at EL1 with DAIF masked, using the admitted
 /// CPU's run stack. Its initialized exception slot must be above SP.
 /// Audit: UNSAFE-2026-0042.
+// SAFETY: Only the linked entry calls this symbol after installing the
+// owner's SP beneath its complete frame. A safe caller cannot guarantee
+// this precise stack position or one-shot entry. Audit: UNSAFE-2026-0042.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn tyrne_run_ready() {
     let here = Local::admitted();

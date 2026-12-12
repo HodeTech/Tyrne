@@ -140,6 +140,9 @@ fn stack(id: usize) -> (usize, usize) {
 /// Only the high stub may call this after claiming the matching word and
 /// installing its private stack. The permanent GIC aliases must be live.
 /// Audit: UNSAFE-2026-0036.
+// SAFETY: Only the high secondary stub branches here after acquiring a
+// private slot and installing its mapped stack. Rust cannot establish
+// the initial stack or the linked entry ABI. Audit: UNSAFE-2026-0036.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn tyrne_peer_main(id: usize) -> ! {
     if !(1..MAX).contains(&id)
@@ -201,6 +204,9 @@ impl Board {
     /// Use only the validated EL1 HVC conduit with the fixed PSCI query
     /// set or a present, requested peer and matching physical entry/token.
     /// Audit: UNSAFE-2026-0037.
+    // SAFETY: The masked coordinator supplies only validated PSCI operations
+    // and owned peer entries. No safe instruction can perform the firmware
+    // transfer or enforce its argument contract. Audit: UNSAFE-2026-0037.
     unsafe fn hvc(function: u64, arg: u64, entry: u64, token: u64) -> u64 {
         let result;
         // SAFETY: The coordinator has masked DAIF and installed the park

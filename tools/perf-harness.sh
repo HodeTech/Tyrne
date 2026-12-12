@@ -56,8 +56,10 @@ export LC_ALL=C
 SNAPSHOT_DIR=""
 SNAPSHOT_ELF=""
 OBSERVER_PID=""
+CANCEL_STATUS=0
 # shellcheck disable=SC2317,SC2329  # 0.9/0.11: invoked indirectly by EXIT, INT and TERM traps
 cleanup_in_flight() {
+    trap '' INT TERM
     if [[ -n "$OBSERVER_PID" ]]; then
         kill -TERM "$OBSERVER_PID" 2>/dev/null || true
         wait "$OBSERVER_PID" 2>/dev/null || true
@@ -251,9 +253,15 @@ while [[ "$i" -le "$ITERATIONS" ]]; do
     # The watchdog normally ends the parked guest with TERM. Keep a
     # process failure from contributing a sample even after valid UART.
     status=0
+    # Defer cancellation between fork and recording $! so EXIT can reap it.
+    trap 'CANCEL_STATUS=130' INT
+    trap 'CANCEL_STATUS=143' TERM
     python3 "$SCRIPT_DIR/qemu_deadline.py" "$TIMEOUT_S" "$SNAPSHOT_DIR/uart" \
         "$RUN_QEMU" $PROFILE_FLAG --smp 1 "$SNAPSHOT_ELF" &
     OBSERVER_PID=$!
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if (( CANCEL_STATUS )); then exit "$CANCEL_STATUS"; fi
     wait "$OBSERVER_PID" || status=$?
     OBSERVER_PID=""
     read -r SAMPLE GREETINGS LATE_GREETINGS CPUS < <(awk '

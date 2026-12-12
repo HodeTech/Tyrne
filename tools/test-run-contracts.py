@@ -77,7 +77,8 @@ def main():
                                           unimp=True, timeout=20, failure="normal")
                 def verify(log, trace, count, console, symbols, cpus, _unused):
                     check(log, trace, count, console, symbols, cpus, case)
-                guest.run(args, verify, observed=remote["observed"], inspect=remote["inspect"])
+                guest.run(args, verify, observed=remote["observed"], inspect=remote["inspect"],
+                          artifact_prefix=elf.with_suffix(""))
                 print("PASS", case, profile, flush=True)
 
 

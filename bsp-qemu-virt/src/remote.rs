@@ -164,14 +164,24 @@ pub(super) fn prepare(here: &Access, count: usize) {
 // Retry contention, never an operation. Only the winning callback can
 // take the caller and it never waits, switches or sends an interrupt.
 fn transaction<R>(here: &Local, f: impl FnOnce(&mut Domain) -> R) -> R {
+    routed_transaction(here, |domain| (f(domain), None))
+}
+
+fn routed_transaction<R>(here: &Local, f: impl FnOnce(&mut Domain) -> (R, Option<Owner>)) -> R {
     let cpu = CPU.get(here);
     let mut within = super::super::budget(cpu.frequency_hz());
     let mut op = Some(f);
     while within() {
         check_stop();
-        if let Ok(result) = DOMAIN.try_with(cpu, |storage| {
+        let commit = |storage: &mut Option<Domain>| {
             let domain = storage.as_mut().unwrap_or_else(|| fail());
             op.take().unwrap_or_else(|| fail())(domain)
+        };
+        if let Ok(result) = crate::wake::try_commit(&DOMAIN, cpu, commit, |target| {
+            mark(here.id(), 1);
+            if target.cpu != here.id() {
+                GIC.get(here).send(here, target.cpu, Signal::Work);
+            }
         }) {
             return result;
         }
@@ -199,7 +209,7 @@ pub(super) fn invoke(
         Ok(false) => return dispatch_pinned(private, owner, caller, console, &mmu, args).0,
         Ok(true) => {}
     }
-    let (effect, destination) = transaction(here, |domain| {
+    routed_transaction(here, |domain| {
         let (effect, target) = dispatch_pinned(&mut domain.ipc, owner, caller, console, &mmu, args);
         if let Some(receiver) = target {
             let r = domain
@@ -210,14 +220,7 @@ pub(super) fn invoke(
             VERSIONS[r].publish().unwrap_or_else(|| fail());
         }
         (effect, target)
-    });
-    if let Some(target) = destination {
-        mark(here.id(), 1);
-        if target.cpu != here.id() {
-            GIC.get(here).send(here, target.cpu, Signal::Work);
-        }
-    }
-    effect
+    })
 }
 
 pub(super) fn yielding(here: &Local, local: &Bank, state: &mut Running, slot: usize) -> Transition {

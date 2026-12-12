@@ -698,6 +698,9 @@ unsafe extern "C" fn tyrne_svc_entry(raw: *mut Frame) {
 /// The idle vector calls this with IRQs masked on the admitted owner's
 /// run stack, with no live frame borrow. Only assembly can establish
 /// the stack handoff and consume the returned frame. Audit: UNSAFE-2026-0044.
+// SAFETY: The unique masked idle tail has ended its previous borrow and
+// owns the run stack until restore. Rust cannot transfer a reference
+// across that assembly frame replacement. Audit: UNSAFE-2026-0044.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn tyrne_idle_check() -> *mut Frame {
     let here = Local::admitted();

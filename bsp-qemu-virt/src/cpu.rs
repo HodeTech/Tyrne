@@ -571,6 +571,13 @@ unsafe extern "C" fn enter_el0() -> ! {
 impl ContextSwitch for QemuVirtCpu {
     type TaskContext = Aarch64TaskContext;
 
+    /// # Safety
+    ///
+    /// Uphold the HAL switch contract with masked IRQs, distinct live slots
+    /// and an initialized restore context until transfer completes.
+    // SAFETY: The scheduler ends borrows before passing its pinned slots.
+    // Only the raw HAL boundary can change stacks without carrying references
+    // into another turn. Audit: UNSAFE-2026-0008.
     unsafe fn context_switch(
         &self,
         current: *mut Self::TaskContext,

@@ -139,7 +139,7 @@ The [integration checks](../analysis/reports/2026-12-12-phase-c-verification.md)
 
 ## Optional timer qualification
 
-Setup, IPC contention and C5 waits stop at the first applicable limit of elapsed ticks, consecutive stalled samples or 20 million iterations. A peer may fail after Ready. Only the initiator records a cause. Observers acquire the failure word and stop.
+Setup, IPC contention and C5 waits stop at the first applicable limit of elapsed ticks, consecutive stalled samples or 20 million iterations. A peer may fail after Ready. An observer of an existing failure stops without reporting an initiating cause. Independent faults may have different initiators. Only competing setup expirations arbitrate for one report.
 
 The [run gate](../../bsp-qemu-virt/src/run_gate.rs) starts only after complete ordinary admission. CPU 0 publishes the sealed input, completes a release store and wakes Ready peers. Peers install high fault vectors before Ready and CPU 0 before the setup release. Each CPU protects its controls and switches to its private stack under masks before publishing setup-ready. All setup reports must precede CPU 0's final acquire of the common failure word. Both bounded polls and a timer deadline protect the second gate. All participants recheck failure before first entry. The IRQ and preemption images share this gate. Before setup release, sticky failure wakes Ready peers and sends them to the masked stop path. On setup timeout, the first owner to claim failure reports the expiry. After 16 unsuccessful weak exchanges, the gate publishes failure and stops without assigning a timeout owner. Observers of an existing abort acknowledge stop without recording an initiating cause.
 

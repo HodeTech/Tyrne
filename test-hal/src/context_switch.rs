@@ -154,6 +154,9 @@ impl ContextSwitch for FakeContextSwitch {
     /// it only marks `current.switched` and increments a counter. It
     /// requires a live, aligned, writable current slot. The incoming
     /// pointer is never read by the fake.
+    // SAFETY: The HAL caller grants a live exclusive save slot for this
+    // simulated write. The raw signature must match real transfers even
+    // though the fake returns synchronously. Audit: UNSAFE-2026-0008.
     unsafe fn context_switch(
         &self,
         current: *mut Self::TaskContext,

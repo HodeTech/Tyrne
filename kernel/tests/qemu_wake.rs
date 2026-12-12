@@ -139,8 +139,10 @@ fn notification_follows_unlocked_publication() {
     let mut saved = Some(version.sample());
     let work = IrqNumber(Signal::Work as u32);
     gic.enable(work);
-    let target = domain
-        .try_with(&cpu, |locked| {
+    wake::try_commit(
+        &domain,
+        &cpu,
+        |locked| {
             assert!(!cpu.irqs_enabled());
             let (outcome, target) = locked
                 .send(send, &mut tx, Message::default(), None)
@@ -149,12 +151,17 @@ fn notification_follows_unlocked_publication() {
             version.publish().unwrap();
             assert!(domain.try_with(&peer, |_| ()).is_err());
             assert_eq!(gic.pending_count(), 0);
-            target
-        })
-        .unwrap();
-    assert!(cpu.irqs_enabled());
-    assert_eq!(Signal::Work.directed(0, target.cpu, 2), Some(0x20001));
-    gic.inject(work);
+            ((), Some(target))
+        },
+        |target| {
+            assert!(cpu.irqs_enabled());
+            assert!(domain.try_with(&peer, |_| ()).is_ok());
+            assert_ne!(saved, Some(version.sample()));
+            assert_eq!(Signal::Work.directed(0, target.cpu, 2), Some(0x20001));
+            gic.inject(work);
+        },
+    )
+    .unwrap();
     let ack = gic.acknowledge().unwrap();
     assert_eq!(ack.line(), work);
     gic.end_of_interrupt(ack);

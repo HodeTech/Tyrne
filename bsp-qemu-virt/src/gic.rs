@@ -163,6 +163,9 @@ impl QemuVirtGic {
     /// is what catches the fault visibly.
     ///
     /// Audit: UNSAFE-2026-0019.
+    // SAFETY: Only CPU 0 initializes the mapped distributor with masked IRQs
+    // before starting peers. A safe constructor cannot enforce that global
+    // exclusion or the vector installation order. Audit: UNSAFE-2026-0019.
     pub unsafe fn init_distributor(&self) {
         crate::primary::require_primary();
         // Step 1: Disable distributor while reconfiguring.
@@ -258,6 +261,9 @@ impl QemuVirtGic {
     /// Call once on this CPU at EL1 with DAIF masked after distributor
     /// setup. The board must provide banked `GICv2` registers and virtual
     /// timer access. Audit: UNSAFE-2026-0019.
+    // SAFETY: The masked owner initializes only its bank once after global
+    // setup. Rust borrows cannot establish the executing hardware interface
+    // or order its timer writes. Audit: UNSAFE-2026-0019, UNSAFE-2026-0021.
     pub unsafe fn init_local(&self) -> Option<u32> {
         // SAFETY: Register writes within the banked 0..32 range cannot
         // affect other interfaces. Disable PPIs and the local timer before

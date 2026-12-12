@@ -40,6 +40,9 @@ impl<'a> IrqAck<'a> {
     /// The non-zero-sized owner must uniquely designate one pinned
     /// interface for the entire borrow. Raw identity is never logged.
     /// Callers must not invent a pending hardware operation. Audit: UNSAFE-2026-0040.
+    // SAFETY: The pinned controller supplies one live acknowledgement per
+    // active line. A safe public constructor could fabricate an interrupt
+    // completion without device access. Audit: UNSAFE-2026-0040.
     pub unsafe fn from_controller<C: IrqController + 'static>(
         owner: &'a C,
         line: IrqNumber,

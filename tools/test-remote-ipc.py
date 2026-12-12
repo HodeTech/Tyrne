@@ -67,7 +67,7 @@ def private(tree):
         require(owns_ticket(&table, CapHandle::from_raw(2, 0), owner));
         TYRNE_PROOF[0].store(1, Release);
     }"""),
-        ("    let (effect, destination) = transaction", "    before_send(here);"),
+        ("    routed_transaction(here, |domain| {", "    before_send(here);"),
         ("        let (effect, target) = dispatch_pinned", "        inside(here);"),
         ("    for slot in 0..SLOTS {", "    witness(here, tick);\n    if tick && TYRNE_REMOTE[here.id()][6].load(Relaxed) != 0 { contend(here); }"),
         ("            mark(here.id(), 3);", "            resume(here, tick);"),

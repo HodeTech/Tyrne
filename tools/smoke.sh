@@ -102,8 +102,10 @@ fi
 
 SNAPSHOT=""
 OBSERVER_PID=""
+CANCEL_STATUS=0
 # shellcheck disable=SC2317,SC2329  # Invoked by the EXIT trap.
 cleanup() {
+    trap '' INT TERM
     if [[ -n "$OBSERVER_PID" ]]; then
         kill -TERM "$OBSERVER_PID" 2>/dev/null || true
         wait "$OBSERVER_PID" 2>/dev/null || true
@@ -133,8 +135,14 @@ DEADLINE="$(dirname "$0")/qemu_deadline.py"
 
 # Bash runs signal traps promptly while waiting for an asynchronous job.
 observe() {
+    # Defer cancellation between fork and recording $! so EXIT can reap it.
+    trap 'CANCEL_STATUS=130' INT
+    trap 'CANCEL_STATUS=143' TERM
     python3 "$DEADLINE" "$@" &
     OBSERVER_PID=$!
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if (( CANCEL_STATUS )); then exit "$CANCEL_STATUS"; fi
     local status=0
     wait "$OBSERVER_PID" || status=$?
     OBSERVER_PID=""

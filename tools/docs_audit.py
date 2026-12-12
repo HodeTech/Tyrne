@@ -18,10 +18,17 @@ RAW_STRING = re.compile(r"(?:br|cr|r)(\#*)\"")
 SLASH_SUFFIX = re.compile(r"[ \t\r\n`]*/[ \t\r\n`]*([0-9][\w-]*)(?![\w-])")
 SHORT_ID = re.compile(r"[0-9]{4}(?![\w-])")
 SOURCE_SPACE = re.compile(r"\s*")
+# Fixed Phase C assembly entry inventory. Each declaration needs its own
+# justification even when other entries in the file share its audit tag.
 ENTRY_CONTRACTS = {
-    "bsp-qemu-virt/src/run.rs": ("tyrne_timer_entry", "UNSAFE-2026-0042"),
-    "bsp-qemu-virt/src/preempt.rs": ("tyrne_svc_entry", "UNSAFE-2026-0044"),
-    "tools/el0-boundary-proof.rs": ("tyrne_private_el1_svc", "UNSAFE-2026-0029"),
+    "bsp-qemu-virt/src/run.rs": (
+        ("tyrne_timer_entry", "0042"), ("publish", "0041"), ("tyrne_run_enter", "0042"),
+        ("setup", "0041"), ("tyrne_run_ready", "0042"),
+    ),
+    "bsp-qemu-virt/src/preempt.rs": (("tyrne_svc_entry", "0044"), ("tyrne_idle_check", "0044")),
+    "bsp-qemu-virt/src/qualification.rs": (("tyrne_irq_report", "0042"), ("tyrne_irq_finish", "0042")),
+    "bsp-qemu-virt/src/startup.rs": (("tyrne_peer_main", "0036"),),
+    "tools/el0-boundary-proof.rs": (("tyrne_private_el1_svc", "0029"),),
 }
 
 
@@ -659,8 +666,8 @@ def check_unsafe(corpus):
         for begin, end, _ in strings:
             visible[begin:end] = re.sub(r"[^\r\n]", " ", text[begin:end])
         code = "".join(visible)
-        if path in ENTRY_CONTRACTS:
-            name, identity = ENTRY_CONTRACTS[path]
+        for name, suffix in ENTRY_CONTRACTS.get(path, ()):
+            identity = "UNSAFE-2026-" + suffix
             check_entry_contract(corpus, path, text, code, newlines, name, identity)
             if path == "tools/el0-boundary-proof.rs":
                 check_entry_contract(corpus, path, text, code, newlines, name, identity, declaration=False)

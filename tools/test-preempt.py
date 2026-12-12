@@ -302,7 +302,9 @@ def inject_readback(directory, armed):
     # The private image changes only the expected value after a real
     # register readback. The common rejection path must stop the run.
     mmu = directory / "mmu.rs"
-    replace(mmu, "fn switch_failure() -> ! {", """#[unsafe(no_mangle)]
+    replace(mmu, "fn switch_failure() -> ! {", """// SAFETY: Only the private image exports these atomic readback probe words.
+// A stopped observer needs a stable symbol. Audit: UNSAFE-2026-0044.
+#[unsafe(no_mangle)]
 pub(crate) static TYRNE_READBACK: core::sync::atomic::AtomicU32 =
     core::sync::atomic::AtomicU32::new(""" + str(int(armed)) + """);
 
@@ -353,6 +355,8 @@ def private(tree, case):
         let (program, actor) = (if cpu == 0 { PULSE } else { LIVE_PEER }, false);""")
         anchor = "    mode::interrupt(&here, frame, timer);"
         replace(run, anchor, anchor + """
+    // SAFETY: Only the private image exports these atomic per-owner counters words.
+    // A stopped observer needs a stable symbol. Audit: UNSAFE-2026-0042.
     #[unsafe(no_mangle)]
     static TYRNE_IRQ_RETURNS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
     let completed = &TYRNE_IRQ_RETURNS[here.id()];
@@ -383,6 +387,8 @@ def private(tree, case):
 """ + anchor)
     if case in ("sleep", "panic", "spurious"):
         replace(mode, "const SLOTS: usize = 3;", """const SLOTS: usize = 3;
+// SAFETY: Only the private image exports these atomic local probe words.
+// A stopped observer needs a stable symbol. Audit: UNSAFE-2026-0044.
 #[unsafe(no_mangle)]
 pub(crate) static TYRNE_PROBE: AtomicU32 = AtomicU32::new(0);""")
     if case == "readback":

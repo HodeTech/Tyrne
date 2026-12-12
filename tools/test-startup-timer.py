@@ -50,6 +50,8 @@ def inject_timer(src):
     with (src / "qualification.rs").open("a") as mode:
         mode.write("""
 
+// SAFETY: Only the private image exports these atomic timer witness words.
+// A stopped observer needs a stable symbol. Audit: UNSAFE-2026-0021.
 #[unsafe(no_mangle)]
 static TYRNE_TIMER_PROOF: AtomicU32 = AtomicU32::new(0);
 
@@ -246,6 +248,8 @@ impl PerCore<crate::cpu::QemuVirtCpu> {
             // SAFETY: The validated EL1 owner""")
                 with (src / "run.rs").open("a") as file:
                     file.write("""
+// SAFETY: Only the private image exports these atomic update witness words.
+// A stopped observer needs a stable symbol. Audit: UNSAFE-2026-0021.
 #[unsafe(no_mangle)]
 pub(crate) static TEST_UPDATE: AtomicU32 = AtomicU32::new(0);
 """)

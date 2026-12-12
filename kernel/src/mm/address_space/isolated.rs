@@ -1,6 +1,7 @@
 //! Private management domain for ADR-0054. No handle to this table or
-//! arena is published to a task. Retirement removes software authority
-//! only. The owner must separately discharge all access and MMU duties.
+//! arena is published to a task. Retirement requires driver detach and
+//! synchronized sweep before removing software authority. Only the inventory
+//! owner may release physical backing after all accesses have drained.
 use super::{
     cap_map, cap_unmap, create_address_space, destroy_address_space, get_address_space,
     get_address_space_mut, resolve_address_space_cap, AddressSpace, AddressSpaceArena,

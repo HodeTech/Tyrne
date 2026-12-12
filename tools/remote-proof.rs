@@ -1,7 +1,11 @@
 // Included only in disposable test-remote-ipc.py exports. One immutable
 // mode byte per ELF. The witness words are disjoint from application state.
+// SAFETY: Only this disposable image exports the immutable mode marker.
+// The stopped observer requires a unique linked name. Audit: UNSAFE-2026-0045.
 #[unsafe(no_mangle)]
 static TYRNE_PRIVATE: [u8; 16] = *b"TYRNE_IPC_PROOF\0";
+// SAFETY: Only this disposable image exports the disjoint atomic witnesses.
+// The stopped observer requires a unique linked name. Audit: UNSAFE-2026-0045.
 #[unsafe(no_mangle)]
 static TYRNE_PROOF: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
 

@@ -1727,6 +1727,11 @@ mod tests {
     impl ContextSwitch for FakeCpu {
         type TaskContext = FakeCtx;
 
+        /// # Safety
+        ///
+        /// Supply disjoint live HAL slots and exclusive access to the save slot.
+        // SAFETY: The test scheduler owns both pinned slots and ends borrows
+        // before transfer. The fake must exercise the raw HAL signature.
         unsafe fn context_switch(
             &self,
             current: *mut Self::TaskContext,
@@ -2395,7 +2400,7 @@ mod tests {
             assert_eq!(cpu.irqs_enabled(), enabled);
             let mut activated = false;
             // SAFETY: exclusive stack-local scheduler. The fake verifies
-            // the switch mask and records the switch without dereferencing.
+            // the switch mask and writes only the exclusive save slot.
             unsafe {
                 yield_now(core::ptr::from_mut(&mut sched), &cpu, |_| {
                     assert!(!cpu.irqs_enabled(), "unmasked during activation");
@@ -3017,6 +3022,11 @@ mod tests {
 
     impl ContextSwitch for ResetQueuesCpu {
         type TaskContext = FakeCtx;
+        /// # Safety
+        ///
+        /// Supply disjoint live HAL slots and exclusive access to the save slot.
+        // SAFETY: The test scheduler owns both pinned slots and ends borrows
+        // before transfer. The fake must exercise the raw HAL signature.
         unsafe fn context_switch(
             &self,
             current: *mut Self::TaskContext,

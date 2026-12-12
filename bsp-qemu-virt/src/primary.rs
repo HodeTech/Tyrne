@@ -91,6 +91,9 @@ impl<T: 'static> PerCore<RefCell<T>> {
     /// The primary switch bridge must end borrows before any switch and
     /// keep this pinned slot initialized for all future resumptions. No
     /// raw access during a conflicting borrow. Audit: UNSAFE-2026-0013.
+    // SAFETY: The primary switch bridge owns the initialized local slot. A
+    // borrow guard cannot survive suspension, so later raw accesses require
+    // renewed exclusion. Audit: UNSAFE-2026-0013.
     pub(crate) unsafe fn as_mut_ptr(&'static self, here: &Access) -> *mut T {
         // SAFETY: the pinned primary slot outlives every caller. Verify
         // dynamic exclusion now and release the temporary RefMut before
@@ -185,6 +188,9 @@ impl<T: 'static> Owned<T> {
     /// this pointer. End all conflicting borrows before dereferencing and
     /// end each exclusive reference before switching. Never move the value.
     /// A borrow guard cannot span the raw handoff. Audit: UNSAFE-2026-0013.
+    // SAFETY: The primary owns this pinned cell and excludes conflicting
+    // accesses on each use. A retained reference would span a switch or
+    // conflict with a later table borrow. Audit: UNSAFE-2026-0013.
     pub(crate) unsafe fn as_mut_ptr(&'static self, here: &Access) -> *mut T {
         // SAFETY: A checked RefMut cannot span the ADR-0021 handoff.
         // The slot is initialized and unborrowed here. Only the caller can

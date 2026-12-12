@@ -69,6 +69,9 @@ pub trait ContextSwitch: Send + Sync {
     ///   callee-saved registers `d8`–`d15` (lower 64 bits of `v8`–`v15`)
     ///   whenever FP is enabled (`CPACR_EL1.FPEN ≠ 0`), not only the
     ///   general-purpose `x19`–`x28` / `x29` / `x30` / `sp`.
+    // SAFETY: The caller owns disjoint stable save and restore slots for the
+    // transfer. References could remain live across an intervening switch,
+    // so each implementation takes raw slots. Audit: UNSAFE-2026-0008.
     unsafe fn context_switch(
         &self,
         current: *mut Self::TaskContext,

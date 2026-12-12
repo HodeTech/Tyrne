@@ -926,6 +926,9 @@ pub unsafe extern "C" fn kernel_entry(reset_el: u64) -> ! {
 /// fails; all capacities are statically bounded and the demo uses far fewer
 /// objects than the limits, so in practice none of these branches are
 /// reachable.
+// SAFETY: The migration stub alone enters this unique target with high
+// aliases and SP installed. Rust cannot establish the absolute branch
+// target across the translation switch. Audit: UNSAFE-2026-0017.
 #[unsafe(no_mangle)]
 #[inline(never)]
 #[allow(

@@ -118,6 +118,9 @@ pub(super) fn interrupt(here: &Local, frame: &mut Frame, timer: bool) {
 ///
 /// A masked peer supplies only its own aligned, live report word and
 /// completed count. It must never access application state again.
+// SAFETY: The retiring peer owns the aligned report word. Only the
+// unique naked tail avoids stack or shared access after its release
+// store. Audit: UNSAFE-2026-0042.
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn tyrne_irq_report(slot: *mut u32, ticks: u32) -> ! {
@@ -132,6 +135,9 @@ unsafe extern "C" fn tyrne_irq_report(slot: *mut u32, ticks: u32) -> ! {
 /// Enter only via the terminal ERET with the admitted CPU's run stack and
 /// all masks set, after it has completed its final qualification sample.
 /// Audit: UNSAFE-2026-0042.
+// SAFETY: Only the terminal frame selects this symbol on a masked private
+// stack after the final sample. A safe call cannot verify the ERET state
+// or rule out further IRQ work. Audit: UNSAFE-2026-0042.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn tyrne_irq_finish() -> ! {
     let here = Local::admitted();
