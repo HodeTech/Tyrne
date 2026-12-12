@@ -458,9 +458,9 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
         //     `write_bytes` cannot overflow any intermediate
         //     arithmetic.
         // (5) v1 is single-core + cooperative; no peer reader can
-        //     observe the partially-written frame. SMP extension
-        //     keeps this invariant via the set_bit atomicity that
-        //     precedes the write.
+        //     observe the partially-written frame. Bitmap updates are
+        //     non-atomic. SMP will need cross-core synchronization
+        //     to reserve a frame exclusively before zero-filling it.
         //
         // **Why safer alternatives were rejected.**
         // - `core::slice::from_raw_parts_mut(pa_ptr, PAGE_SIZE)` +
