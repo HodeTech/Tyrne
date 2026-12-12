@@ -822,39 +822,29 @@ pub unsafe fn register_idle<C: ContextSwitch + Cpu>(
     s.idle = Some(handle);
 }
 
-/// Pre-switch dequeue + state-mutation half of [`start`].
+/// Select the next task for [`start`] or [`task_exit_current`].
 ///
-/// Extracted from `start`'s inner block so the dequeue/state half can be
-/// covered by a host test — the post-prelude context switch is ABI
-/// assembly that no host harness can run, but everything else can be
-/// asserted on directly. After the call, the scheduler reflects:
+/// This Rust half can run in a host test. A caller uses the returned
+/// context index in [`run_dispatched`] for its architecture-specific switch.
+/// After the call, the scheduler reflects:
 ///
-/// - the head of `(*sched).ready` has been dequeued,
+/// - the head of `(*sched).ready` has been dequeued if one was present,
 /// - `(*sched).task_states[<returned index>]` is `TaskState::Ready`,
-/// - `(*sched).current` is `Some(<dequeued handle>)`.
-///
-/// The returned `usize` is the slot index of the dispatched task; `start`
-/// passes it straight to `cpu.context_switch` to address the saved
-/// context array. Refs: T-011.
+/// - `(*sched).current` holds the selected ready or idle handle.
 ///
 /// # Panics
 ///
-/// Panics if the ready queue is empty **and** [`Scheduler::idle`] is `None` —
-/// i.e. the BSP called `start` without registering any task (via `add_task`)
-/// or any idle (via [`register_idle`]). Per ADR-0026, the dispatch chain is
-/// `s.ready.dequeue().or(s.idle)`; the panic fires only when both halves
-/// resolve to `None`. Registering only an idle task is sufficient to avoid
-/// the panic, and is the post-T-014 "minimum viable boot" shape for any
-/// future BSP that wants to come up without an application task.
+/// Panics if the ready queue is empty and [`Scheduler::idle`] is `None`.
+/// A BSP can start with only a registered idle task, which also provides
+/// a fallback if the last runnable task exits.
 ///
 /// # Safety
 ///
 /// `sched` must satisfy the Shared safety contract above (Pointer
 /// validity, exclusive ownership, no aliased `&mut Scheduler<C>`). The
 /// `&mut Scheduler<C>` materialised inside this function lives only for
-/// the body and is dropped before return, so `start` (and any future
-/// callers) can take a fresh momentary `&mut` afterwards without
-/// violating the non-aliasing rule.
+/// the body and is dropped before return, so callers can take a fresh
+/// momentary borrow for dispatch.
 unsafe fn start_prelude<C: ContextSwitch + Cpu>(sched: *mut Scheduler<C>) -> usize {
     debug_assert!(!sched.is_null(), "dispatch requires a scheduler");
     // SAFETY: caller satisfies the Shared safety contract; the `&mut` is
@@ -864,15 +854,10 @@ unsafe fn start_prelude<C: ContextSwitch + Cpu>(sched: *mut Scheduler<C>) -> usi
     // Audit: UNSAFE-2026-0014.
     let s = unsafe { &mut *sched };
 
-    // Per ADR-0026: dispatch the head of the ready queue, or fall back to
-    // the idle slot when ready is empty. Panicking on "neither half has a
-    // task" preserves ADR-0022's "boot-time programming error → panic"
-    // semantics — the only way to reach this branch is for the BSP to call
-    // `start` without registering any task and without registering idle.
+    // ADR-0026 selects the head of the ready queue and falls back to idle.
     #[allow(
         clippy::panic,
-        reason = "empty ready queue and no idle task is a kernel programming error \
-                  (BSP failed to register any task at boot)"
+        reason = "initial dispatch and exit dispatch both require a ready or idle task"
     )]
     let next_handle = match s.ready.dequeue() {
         Some(h) => h,

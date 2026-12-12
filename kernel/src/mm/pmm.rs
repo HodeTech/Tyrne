@@ -243,10 +243,9 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
             return Err(PmmError::TooManyReservedRanges);
         }
 
-        // Validation 4: every reserved range fits inside
-        // `[extent.start, extent.end)` AND each range's bounds are
-        // page-aligned and ordered (otherwise the per-range bit-set loop below
-        // would compute non-integer frame indices).
+        // Validation 4: every reserved range is ordered and fits inside
+        // `[extent.start, extent.end)`. Page alignment ensures exact frame
+        // indices in the bit-set loop below.
         for range in reserved {
             if !range.is_aligned() {
                 return Err(PmmError::MisalignedAddress);
@@ -290,7 +289,7 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
             // Mark every covered frame as Reserved.
             //
             // Saturating sub keeps `clippy::arithmetic_side_effects`
-            // happy; validation (ii) above guarantees
+            // happy; validation 4 above guarantees
             // `range.start >= extent.start` so the saturation never
             // truncates in well-formed input.
             let start_idx = range
@@ -460,7 +459,7 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
         //
         // **Invariants upheld.**
         // (1) `pa_ptr` is page-aligned by construction (extent.start
-        //     is page-aligned per Pmm::new validation (i); idx *
+        //     is page-aligned per Pmm::new validation 1; idx *
         //     PAGE_SIZE preserves alignment).
         // (2) Pmm::new's safety contract establishes exclusive management
         //     of mapped RAM and excludes live regions. Pmm::free_frame
@@ -641,7 +640,7 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
     ///
     /// Each cursor jump lands strictly past the *end* of some reserved
     /// range, and the reserved ranges are pairwise non-overlapping
-    /// (`Pmm::new` validation (iv)), so the cursor advances through at
+    /// (`Pmm::new` validation 5), so the cursor advances through at
     /// most `R` distinct reserved intervals before either finding a
     /// residue or exhausting the window. Cost is therefore
     /// `O(populated_reserved²)` worst-case (each step scans the ≤ `R`
