@@ -144,6 +144,10 @@ tyrne_sync_trampoline:
     // Require EL0t and the v1 SVC #0 encoding (ADR-0030, ADR-0055).
     tst     x1,  #0x1f
     b.ne    1f
+    // All four cooperative masks must have survived EL0 entry.
+    and     x2,  x1, #0x3c0
+    cmp     x2,  #0x3c0
+    b.ne    1f
     mrs     x0,  esr_el1
     tst     x0,  #0xffff
     b.ne    1f

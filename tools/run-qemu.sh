@@ -112,7 +112,7 @@ if [[ -n "$INT_LOG" ]]; then
 fi
 
 exec qemu-system-aarch64 \
-    -accel tcg -M virt,gic-version=2,virtualization=off,secure=off \
+    -accel tcg -M virt,gic-version=2,virtualization=off,secure=off -no-reboot \
     -cpu cortex-a72 \
     -m 128M \
     -smp "$SMP" \

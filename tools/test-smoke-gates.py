@@ -35,6 +35,11 @@ def main():
         artifacts = args.artifact_dir.resolve() if args.artifact_dir else scratch / "results"
         if artifacts.exists():
             parser.error(f"artifact directory already exists: {artifacts}")
+        if args.real:
+            from qemu_source import extract_archive, head_archive
+            tree = scratch / "tree"
+            tree.mkdir()
+            extract_archive(head_archive(REPO), tree)
         artifacts.mkdir(parents=True, exist_ok=False)
         results = {
             "source_sha": subprocess.check_output(
@@ -109,7 +114,7 @@ def main():
 
             def synthetic(name, profile, debug_console, lines, expected=1, diagnostic=""):
                 fixture.write_text("\n".join(lines) + "\n")
-                smoke(name, profile, dict(fixture_env, SMOKE_PARK="yes" if expected == 0 else "no"), elf, "synthetic trace fixture",
+                smoke(name, profile, dict(fixture_env, SMOKE_PARK="yes"), elf, "synthetic trace fixture",
                       expected, diagnostic, debug_console=debug_console)
 
             for profile in ("debug", "release"):
@@ -143,10 +148,6 @@ def main():
                       elf, "synthetic process exit", 1, f"FAIL: premature QEMU exit ({status})")
 
             if args.real:
-                from qemu_source import extract_archive, head_archive
-                tree = scratch / "tree"
-                tree.mkdir()
-                extract_archive(head_archive(REPO), tree)
                 private_env = dict(env, CARGO_TARGET_DIR=str(scratch / "target"),
                                    CARGO_TERM_COLOR="never", TMPDIR=str(scratch))
                 source = tree / "bsp-qemu-virt/src/main.rs"

@@ -295,7 +295,7 @@ static BOOTSTRAP_AS_TABLE: Owned<CapabilityTable> = Owned::new();
 /// hand-coded `mov w0, #42; ret` placeholder.
 ///
 /// **Build dependency:** produced by `tools/build-userland.sh` (which the
-/// BSP `build.rs` requires to have run — it `panic!`s if this `.bin` is
+/// BSP `build.rs` requires to have run — it rejects the build if the profile image is
 /// absent) before `cargo kernel-build`. `tools/smoke.sh` and the CI
 /// kernel-build job both run that script first.
 ///
@@ -304,7 +304,7 @@ static BOOTSTRAP_AS_TABLE: Owned<CapabilityTable> = Owned::new();
 /// [adr-0029]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0029-initial-userspace-image-format.md
 /// [adr-0039]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0039-userland-build-pipeline.md
 #[cfg(not(any(feature = "irq-check", feature = "preempt")))]
-static USERSPACE_IMAGE: &[u8] = include_bytes!("../../userland/hello/hello.bin");
+static USERSPACE_IMAGE: &[u8] = include_bytes!(env!("TYRNE_HELLO_IMAGE"));
 
 /// Base VA the loader places the image at — userspace VA range per
 /// [ADR-0027 §Decision outcome (a)][adr-0027]'s `TTBR0_EL1` range.

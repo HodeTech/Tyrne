@@ -5,7 +5,7 @@
 //! See `docs/decisions/0012-boot-flow-qemu-virt.md` for the memory layout the
 //! linker script encodes.
 //!
-//! Also asserts the userland image (`userland/hello/hello.bin`) that
+//! Also asserts the userland image (`userland/hello/hello.<profile>.bin`) that
 //! `main.rs` embeds via `include_bytes!` exists, and re-runs when it changes —
 //! it is produced by `tools/build-userland.sh` (ADR-0039), which must run
 //! before `cargo kernel-build`.
@@ -59,23 +59,17 @@ fn main() {
     // (cargo build -> rust-objcopy) — NOT by this build script (no nested
     // cargo). Fail loudly with the remedy if it is absent, rather than letting
     // `include_bytes!` emit an opaque "file not found".
-    let hello_bin = format!("{manifest_dir}/../userland/hello/hello.bin");
-    println!("cargo:rerun-if-changed={hello_bin}");
-    assert!(
-        std::path::Path::new(&hello_bin).exists(),
-        "userland image not built: {hello_bin} is missing.\n       \
-         Run `tools/build-userland.sh` before `cargo kernel-build` \
-         (ADR-0039); `tools/smoke.sh` and CI do this automatically."
-    );
-    let marker = format!("{manifest_dir}/../userland/hello/hello.profile.bin");
-    println!("cargo:rerun-if-changed={marker}");
     let profile = std::env::var("PROFILE").expect("Cargo must supply PROFILE");
     let flag = if profile == "release" {
         " --release"
     } else {
         ""
     };
-    if std::fs::read_to_string(marker).as_deref().ok() != Some(profile.as_str()) {
-        println!("cargo::error=missing or mismatched userland profile, run tools/build-userland.sh{flag}");
+    let image = format!("{manifest_dir}/../userland/hello/hello.{profile}.bin");
+    println!("cargo:rerun-if-changed={image}");
+    if !std::fs::metadata(&image).is_ok_and(|meta| meta.is_file() && meta.len() > 0) {
+        println!("cargo::error=missing or empty {profile} userland image, run tools/build-userland.sh{flag}");
+        return;
     }
+    println!("cargo:rustc-env=TYRNE_HELLO_IMAGE={image}");
 }

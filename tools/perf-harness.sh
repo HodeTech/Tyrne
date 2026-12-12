@@ -79,6 +79,7 @@ cleanup_in_flight() {
     fi
     if [[ -n "$SNAPSHOT_DIR" ]]; then
         if [[ -n "$SNAPSHOT_ELF" ]]; then rm -f "$SNAPSHOT_ELF"; fi
+        rm -f "$SNAPSHOT_DIR/deadline" "$SNAPSHOT_DIR/uart"
         rmdir "$SNAPSHOT_DIR"
         SNAPSHOT_DIR=""
     fi
@@ -249,12 +250,14 @@ run_with_timeout() {
     shift
     local cmd_pid watchdog_pid status
 
+    rm -f "$SNAPSHOT_DIR/deadline"
     "$@" &
     cmd_pid=$!
     CURRENT_CMD_PID="$cmd_pid"  # exposed to the EXIT/INT/TERM trap above
 
     (
-        sleep "$timeout_s"
+        sleep "$timeout_s" || exit 1
+        : > "$SNAPSHOT_DIR/deadline"
         kill -TERM "$cmd_pid" 2>/dev/null || true
         sleep 1
         kill -KILL "$cmd_pid" 2>/dev/null || true
@@ -282,6 +285,7 @@ run_with_timeout() {
     # Clear globals — the trap is now a no-op until the next iteration sets them.
     CURRENT_CMD_PID=""
     CURRENT_WATCHDOG_PID=""
+    [[ -f "$SNAPSHOT_DIR/deadline" ]] || return 1
     return "$status"
 }
 
@@ -327,7 +331,8 @@ while [[ "$i" -le "$ITERATIONS" ]]; do
     # The watchdog normally ends the parked guest with TERM. Keep a
     # process failure from contributing a sample even after valid UART.
     status=0
-    OUTPUT=$(run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG --smp 1 "$SNAPSHOT_ELF" 2>&1) || status=$?
+    run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG --smp 1 "$SNAPSHOT_ELF" >"$SNAPSHOT_DIR/uart" 2>&1 || status=$?
+    OUTPUT=$(<"$SNAPSHOT_DIR/uart")
     read -r SAMPLE GREETINGS LATE_GREETINGS CPUS < <(awk '
         { sub(/\r$/, "") }
         /panic|[Aa]bort|[Ff]ault|Undefined Instruction/ { bad = 1 }

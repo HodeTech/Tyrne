@@ -191,7 +191,7 @@ def main():
                     retained = args.artifacts / f"{case}-{profile}.elf"
                     shutil.copy2(elf, retained)
                     elf = retained
-                image = tree / "userland/hello/hello.bin"
+                image = tree / f"userland/hello/hello.{profile}.bin"
                 print(case, profile, "EL0", hashlib.sha256(image.read_bytes()).hexdigest())
                 guest.run(argparse.Namespace(elf=elf, smp=1, debug_console=False, el2=False,
                                              unimp=True, timeout=10, failure=case), verify, (MISMATCH, CONFLICT), inspect=inspect)

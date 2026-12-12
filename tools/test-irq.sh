@@ -14,7 +14,7 @@ normal_target=${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}
 normal_images() {
     local path
     for path in "$normal_target"/aarch64-unknown-none/{debug,release}/tyrne-bsp-qemu-virt \
-        userland/hello/hello.bin userland/hello/hello.profile.bin; do
+        userland/hello/hello{,.debug,.release}.bin; do
         if [[ -f $path ]]; then shasum -a 256 "$path"; else printf 'Absent %s\n' "$path"; fi
     done
 }

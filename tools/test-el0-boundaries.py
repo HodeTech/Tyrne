@@ -72,7 +72,7 @@ def arrange(tree):
     main = tree / "bsp-qemu-virt/src/main.rs"
     # Preserve the loader, caller, software walker, SVC dispatch and UART.
     # Change only the embedded fixture and its private setup before sealing.
-    replace(main, 'include_bytes!("../../userland/hello/hello.bin")', 'include_bytes!("boundary.bin")')
+    replace(main, 'include_bytes!(env!("TYRNE_HELLO_IMAGE"))', 'include_bytes!("boundary.bin")')
     anchor = "        // Program the controller now."
     replace(main, anchor, """        {
             use tyrne_hal::{MappingFlags, Mmu};
@@ -184,6 +184,18 @@ def verify_el1(log, trace, count, console, symbols, cpus, case):
             and cpus[0]["PSTATE"] & 0x3CF == 0x3C5, "wrong EL1 origin, vector or terminal mask")
 
 
+def verify_mask(log, trace, count, console, symbols, cpus, case):
+    check_admission(log, count, symbols, cpus)
+    require(log.count(guest.DISPATCH) == 1 and log.splitlines().count(EL1_DIAGNOSTIC) == 1
+            and log.count("!! tyrne panic !!") == 1
+            and not any(m in log for m in (guest.HELLO, guest.EXIT, guest.COMPLETE)),
+            "unexpected result on missing cooperative mask")
+    require([line for line in trace.splitlines() if line.startswith("Taking exception")] == [guest.SVC]
+            and guest.SVC + "\n...from EL0 to EL1" in trace
+            and f"...to EL1 PC {symbols['tyrne_vectors'] + 0x400:#x} PSTATE 0x3c5" in trace
+            and "Exception return" not in trace.split(guest.SVC)[-1], "wrong mask rejection path")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, required=True)
@@ -214,6 +226,21 @@ def main():
                                                  unimp=True, timeout=60, failure=pcs), verify)
                     print("PASS", name, count, "FaultAddress" if console else "disabled decode",
                           "stale endpoint, zero payloads, no output", flush=True)
+    with tempfile.TemporaryDirectory(prefix="tyrne-boundary-mask-") as tmp:
+        tree = Path(tmp)
+        extract_archive(archive, tree)
+        replace(tree / "bsp-qemu-virt/src/cpu.rs", '"mov x8, #0x3c0"', '"mov x8, #0x340"')
+        target = tree / "target"
+        env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+        for profile in ("debug", "release"):
+            flags = ["--release"] if profile == "release" else []
+            subprocess.run(["tools/build-userland.sh", *flags], cwd=tree, env=env, check=True)
+            subprocess.run(["cargo", "kernel-build", *flags], cwd=tree, env=env, check=True)
+            elf = args.artifacts / f"{profile}-missing-mask.elf"
+            shutil.copyfile(target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt", elf)
+            guest.run(argparse.Namespace(elf=elf, smp=1, debug_console=False, el2=False,
+                                         unimp=True, timeout=15, failure=None), verify_mask)
+            print("PASS", elf.name, "missing EL0 interrupt mask stops before dispatch", flush=True)
     with tempfile.TemporaryDirectory(prefix="tyrne-boundary-el1-") as tmp:
         tree = Path(tmp)
         extract_archive(archive, tree)

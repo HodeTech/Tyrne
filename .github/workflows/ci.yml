@@ -196,7 +196,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-cargo-aarch64-${{ env.NIGHTLY_PIN }}-
       - name: build userland image (ADR-0039)
-        # Produces userland/hello/hello.bin (rust-objcopy of the userland crate)
+        # Produces userland/hello/hello.debug.bin (rust-objcopy of the userland crate)
         # which the BSP embeds via include_bytes!; MUST run before kernel-build,
         # whose build.rs panics if the .bin is absent.
         run: tools/build-userland.sh
@@ -204,6 +204,8 @@ jobs:
         run: cargo +"$NIGHTLY_PIN" kernel-build
       - name: cargo kernel-clippy
         run: cargo +"$NIGHTLY_PIN" kernel-clippy
+      - name: Verify independent debug and release userland payloads
+        run: python3 tools/test-userland-profiles.py
       - name: Check BSP documentation and dedicated run configurations
         run: |
           RUSTDOCFLAGS="-D warnings" cargo +"$NIGHTLY_PIN" doc --target aarch64-unknown-none --no-deps -p tyrne-bsp-qemu-virt
@@ -246,10 +248,7 @@ jobs:
         run: |
           cargo +"$NIGHTLY_PIN" build --release --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console
           cargo +"$NIGHTLY_PIN" clippy --release --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench,debug-console -- -D warnings
-      # The release build overwrote hello.bin; restore the matching debug image
-      # immediately before the non-release perf-bench build and lint.
-      - name: Restore debug userland image for perf-bench
-        run: tools/build-userland.sh
+      # This build must select the debug image even after release conversion.
       - name: Build debug perf-bench variant
         run: cargo +"$NIGHTLY_PIN" build --target aarch64-unknown-none -p tyrne-bsp-qemu-virt --features perf-bench
       - name: Lint debug perf-bench variant
@@ -292,7 +291,7 @@ jobs:
           sudo apt-get install -y qemu-system-arm
           qemu-system-aarch64 --version | tee "$SMOKE_EVIDENCE/qemu-version.txt"
           qemu-system-aarch64 -trace help > "$SMOKE_EVIDENCE/qemu-trace-events.txt"
-          for event in gic_cpu_read gic_cpu_write gic_set_irq; do
+          for event in gic_cpu_read gic_cpu_write gic_set_irq gic_dist_write; do
             grep -Fx "$event" "$SMOKE_EVIDENCE/qemu-trace-events.txt"
           done
       - name: Install pinned nightly + aarch64 target

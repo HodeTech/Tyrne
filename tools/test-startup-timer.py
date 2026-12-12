@@ -109,13 +109,13 @@ def verify_boot(log, trace, count, _console, symbols, cpus, case):
     require(not any(marker in log for marker in (guest.DISPATCH, guest.EXIT, guest.COMPLETE,
                                                 guest.HELLO, irq.DONE, "panic", "tyrne: irq cpu="))
             and "Exception return" not in trace, "boot failure admitted work")
-    if case == "setup":
+    if case in ("setup", "ready"):
         require(lines.count(guest.FAILED) == 0 and len(records) == count
                 and state["boot"] == [2, 0, 0, 3, 0, 0, 1],
                 "masked setup did not follow C1 admission")
         for cpu, row in enumerate(records):
             guest.check_row(row, cpu, count, symbols, cpus[cpu], parked=False)
-        require(state["setup"] == [2] and state["causes"] == [0, 1, 0, 0]
+        require(state["setup"] == [2 if case == "setup" else 0] and state["causes"] == [0, 1, 0, 0]
                 and state["stopped"] == [1, 1, 0, 0], "setup fault failed to stop both waiters")
         completed, calls = 2, 7
     else:
@@ -162,8 +162,19 @@ def exercise(archive, args, case, profile, count):
                 target
             };
             protocol::pinned_target(id, target)""")
-        elif case == "setup":
-            replace(src / "run.rs", "    protect(id);", "    require(id != 1);\n    protect(id);")
+        elif case in ("setup", "ready"):
+            if case == "ready":
+                # CPU 1 initiates a failure after Ready. Keep the primary
+                # before release until this publication is visible.
+                ready = '"mov w1, #3", "stlr w1, [x0]",'
+                replace(src / "run.rs", ready, ready + ' "mov w4, #1", "b tyrne_run_failure",')
+                anchor = "fn release(count: u32) -> ! {"
+                replace(src / "run.rs", anchor, anchor + """
+    let mut within = budget(CPU.get(&crate::primary::require_primary()).frequency_hz());
+    while TYRNE_FAILED.load(Acquire) == 0 { require(within()); }
+""")
+            else:
+                replace(src / "run.rs", "    protect(id);", "    require(id != 1);\n    protect(id);")
         else:
             inject_timer(src)
         elf = build(tree, profile, args.release)
@@ -174,7 +185,7 @@ def exercise(archive, args, case, profile, count):
             guest.run(options, irq.verify, (irq.DONE,), extra_trace=irq.GIC_EVENTS, inspect=inspect_timer)
         else:
             observed = None
-            if case == "setup":
+            if case in ("setup", "ready"):
                 def observed(request, symbols, args):
                     return (words(request, symbols, "TYRNE_STOPPED", args.smp) == [1, 1]
                             and preempt.terminal_cpus(request, symbols, args.smp))
@@ -193,6 +204,7 @@ def main():
         exercise(archive, args, "claim", profile, 2)
     for count in (2, 4):
         exercise(archive, args, "permutation", "remote-ipc", count)
+    exercise(archive, args, "ready", "preempt", 2)
     exercise(archive, args, "setup", "preempt", 2)
     exercise(archive, args, "timer", "irq-check", 2)
 

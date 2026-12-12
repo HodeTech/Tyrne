@@ -63,7 +63,12 @@ esac
 echo "tyrne: boot-to-end elapsed = $((count * 1000000)) ns"
 if [[ "$PERF_SAMPLES" == failed ]]; then exit 1; fi
 if [[ "$PERF_GREETING" == late ]]; then echo 'hello from userspace'; fi
+if [[ "$PERF_SAMPLES" == early ]]; then exit 0; fi
+exec /bin/sleep 10
 ''',
+            # Shorten only the fixture's watchdog sleep. A valid child
+            # remains alive until TERM as it does on the real machine.
+            "bin/sleep": '#!/usr/bin/env bash\nif [[ "$1" == 5 ]]; then exec /bin/sleep 0.15; fi\nexec /bin/sleep "$@"\n',
             "bin/qemu-system-aarch64": "#!/usr/bin/env bash\necho 'QEMU fixture version'\n",
             "bin/rustc": "#!/usr/bin/env bash\necho 'rustc fixture compiler'\n",
             "bin/rustup": "#!/usr/bin/env bash\necho \"nightly-fixture-aarch64-host (overridden by '$PERF_PRIVATE_PATH/rust-toolchain.toml')\"\n",
@@ -180,7 +185,7 @@ esac
         self.assertFalse(list((self.root / "docs/analysis/reports").iterdir()))
 
     def test_invalid_samples_never_count(self):
-        for sample in ("extra", "duplicate", "panic", "malformed", "zero_time", "failed"):
+        for sample in ("extra", "duplicate", "panic", "malformed", "zero_time", "failed", "early"):
             with self.subTest(sample=sample):
                 self.env["PERF_SAMPLES"] = sample
                 run = self.run_harness(1)

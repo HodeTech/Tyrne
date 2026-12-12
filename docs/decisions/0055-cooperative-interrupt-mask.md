@@ -22,7 +22,7 @@ This ADR supersedes [ADR-0050](0050-qemu-secondary-start.md#entry-ownership-and-
 
 ## Decision outcome
 
-Choose option 1 for QEMU virt. Keep DAIF masked on the primary from entry through first dispatch, EL0 entry and the idle loop. Keep admitted cooperative peers masked in WFE. Keep the independent performance image masked too. Clear and verify SCTLR_EL1.UMA before user execution. Only lower-EL AArch64 SVC enters the cooperative syscall path. Current-EL synchronous exceptions take the terminal path. The retired EL1 stimulus in [ADR-0030](0030-syscall-abi.md) remains historical evidence.
+Choose option 1 for QEMU virt. Keep DAIF masked on the primary from entry through first dispatch, EL0 entry and the idle loop. Keep admitted cooperative peers masked in WFE. Keep the independent performance image masked too. Clear and verify SCTLR_EL1.UMA before user execution. Only lower-EL AArch64 EL0t `SVC #0` with all four masks set enters the cooperative syscall path. Current-EL synchronous exceptions take the terminal path. The retired EL1 stimulus in [ADR-0030](0030-syscall-abi.md) remains historical evidence.
 
 Mask before scheduler state changes. A returning bridge restores its own saved state on the same CPU, including early rejection. A fresh or terminal handoff never restores an abandoned frame. Idle is still the [fallback](0026-idle-dispatch-fallback.md). It waits with WFI and retries scheduling if the wait returns. No interrupt delivery or bounded wake is promised. A workload requiring asynchronous wake must use the separate C3 execute protocol. None of the qualification, preemptive, IPC or memory images may unmask solely because admission completed.
 
@@ -39,7 +39,8 @@ Mask before scheduler state changes. A returning bridge restores its own saved s
 ### Verification mapping
 
 - 0 — [admission tests](../../test-hal/tests/qemu_start.rs) and [SMP observer](../../tools/check-smp.py).
-- 1–2 — [EL0 controls](../../tools/test-el0-boundaries.py) and [audit](../audits/unsafe-log.md) UNSAFE-2026-0020, 0023 and 0032.
+- 1 — [Primary UMA clear and readback](../../bsp-qemu-virt/src/mmu_bootstrap.rs), [peer admission](../../bsp-qemu-virt/src/start_protocol.rs) and [EL0 entry](../../bsp-qemu-virt/src/cpu.rs). The [linked trampoline check](../../tools/check-svc-fp-state.py) verifies the saved DAIF test before dispatch. A disposable missing-I guest must take the terminal route. [Performance setup](../../bsp-qemu-virt/src/perf_bench.rs) shares first dispatch and the trampoline. The one-core comparison exercises that image. This is a source and linked-code argument plus guest observations at trap entry, without claiming continuous mask sampling.
+- 2 — [EL0 controls](../../tools/test-el0-boundaries.py) and [audit](../audits/unsafe-log.md) UNSAFE-2026-0020, 0023 and 0032.
 - 3–4 — [scheduler tests](../../kernel/src/sched/mod.rs) for mask restoration, the activation callback, switch observation and idle selection, plus UNSAFE-2026-0014. The tests establish fallback selection, without a wake guarantee.
 
 ### Dependency chain

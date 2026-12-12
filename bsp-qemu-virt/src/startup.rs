@@ -323,7 +323,7 @@ pub(crate) fn launch(count: u32, hz: u64, target: u32, console: &crate::Pl011Uar
         abort(console);
     }
     // SAFETY: Restore the stable high primary vector saved above, after
-    // admission and before unmask. No safe intrinsic. Audit: UNSAFE-2026-0037.
+    // admission with DAIF still masked. No safe intrinsic. Audit: UNSAFE-2026-0037.
     unsafe {
         asm!("msr vbar_el1, {}", "isb", in(reg) saved, options(nostack));
     }

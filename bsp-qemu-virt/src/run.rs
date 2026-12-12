@@ -25,9 +25,8 @@ use core::{
 pub(crate) use mode::{boot, RunRoot, MIXED};
 use tyrne_hal::IrqController;
 
-#[cfg(feature = "memory-check")]
-pub(crate) fn memory_stop() -> ! {
-    // SAFETY: Under masks on an admitted run stack, after acquiring
+pub(crate) fn observed_stop() -> ! {
+    // SAFETY: Under masks on an admitted CPU in high EL1, after acquiring
     // abort. The assembly tail ends all access without claiming the
     // original fault or using the stack. Rust has no equivalent branch.
     // Audit: UNSAFE-2026-0044 and UNSAFE-2026-0047.
@@ -228,7 +227,9 @@ fn release(count: u32) -> ! {
     unsafe {
         asm!("msr vbar_el1,{}", "isb", in(reg) core::ptr::addr_of!(tyrne_run_vectors),options(nostack));
     }
-    require(TYRNE_FAILED.load(Acquire) == 0);
+    if TYRNE_FAILED.load(Acquire) != 0 {
+        observed_stop();
+    }
     TYRNE_SETUP.store(count, Release);
     wake_peers();
     // SAFETY: The primary has installed run vectors and authorized
@@ -248,7 +249,10 @@ pub(crate) fn count() -> u64 {
 pub(crate) fn budget(hz: u64) -> impl FnMut() -> bool {
     let mut budget =
         crate::start_protocol::WaitBudget::new(count(), hz, crate::start_protocol::STALL_POLLS);
-    move || budget.within(count())
+    // The run protocol also bounds total work even if the counter
+    // advances very slowly. Whichever of the three limits comes first wins.
+    let mut polls = 0..20_000_000;
+    move || polls.next().is_some() && budget.within(count())
 }
 
 fn protect(id: usize) {
@@ -360,7 +364,7 @@ unsafe extern "C" fn tyrne_run_ready() {
         Decision::Observed => {
             #[cfg(feature = "preempt")]
             mode::check_stop();
-            fail()
+            observed_stop()
         }
         Decision::Execute => {}
     }
@@ -380,7 +384,9 @@ unsafe extern "C" fn tyrne_run_ready() {
     #[cfg(feature = "preempt")]
     mode::check_stop();
     #[cfg(feature = "irq-check")]
-    require(TYRNE_FAILED.load(Acquire) == 0);
+    if TYRNE_FAILED.load(Acquire) != 0 {
+        observed_stop();
+    }
 }
 
 fn arm(hz: u64) {
@@ -459,7 +465,9 @@ unsafe extern "C" fn tyrne_timer_entry(raw: *mut Frame) {
         mode::check_stop();
     }
     #[cfg(feature = "irq-check")]
-    require(TYRNE_FAILED.load(Acquire) == 0);
+    if TYRNE_FAILED.load(Acquire) != 0 {
+        observed_stop();
+    }
     guard(&here);
     // SAFETY: Assembly wrote all 832 bytes on the exclusive stack.
     // End this borrow before the restore tail. A safe frontend cannot

@@ -1007,19 +1007,9 @@ unsafe fn start_prelude<C: ContextSwitch + Cpu>(sched: *mut Scheduler<C>) -> usi
 /// its own saved mask on return, always on the same CPU under ADR-0050.
 /// The C2 QEMU boot keeps DAIF masked throughout admission.
 ///
-/// **`IrqState(0)` convention (DAIF polarity).** The synthesised
-/// `IrqState(0)` token means **IRQs ENABLED**. This is the canonical
-/// project convention — the BSP `QemuVirtCpu` stores the raw DAIF mask in
-/// `IrqState.0` (a *set* DAIF bit means *masked*, so all-zero means
-/// unmasked / enabled), and `tyrne_test_hal::FakeCpu` was reconciled to the
-/// same polarity (master-review MR-017 / X4c-002). Both `Cpu` implementors
-/// therefore agree on `IrqState(0)`, so the synthesised token is no longer
-/// ambiguous: a freshly-dispatched task that calls
-/// `cpu.restore_irq_state(IrqState(0))` ends up with IRQs enabled under the
-/// BSP and under the host test fake alike. (Synthesising other `IrqState`
-/// literals remains out-of-contract: the value is otherwise opaque per
-/// [`Cpu`]'s trait doc; only `0`-means-enabled is a guaranteed cross-impl
-/// invariant.)
+/// The HAL defines `IrqState(0)` as enabled. This bridge never synthesizes
+/// that token for fresh tasks. Cooperative QEMU tasks and idle keep the
+/// inherited masks because these vectors have no returning IRQ handler.
 ///
 /// # Panics
 ///

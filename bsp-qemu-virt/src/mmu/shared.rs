@@ -8,7 +8,7 @@ use super::{
 use crate::{
     primary::{require_primary, Local, Owned, Primary},
     rendezvous::{self, Gate, ABORTED, RELEASED},
-    run::{budget, count, fail, memory_stop, require, TYRNE_SETUP},
+    run::{budget, count, fail, observed_stop, require, TYRNE_SETUP},
     CPU,
 };
 use core::{
@@ -73,7 +73,7 @@ fn members() -> usize {
 
 fn stop_check() {
     if TYRNE_HANDOFF.load(Acquire) == ABORTED {
-        memory_stop();
+        observed_stop();
     }
 }
 
@@ -145,7 +145,7 @@ impl Permit {
             && GATE.closed(self.epoch, members())
             && match TYRNE_HANDOFF.load(Acquire) {
                 0 => true,
-                ABORTED => memory_stop(),
+                ABORTED => observed_stop(),
                 _ => false,
             }
     }
@@ -461,7 +461,7 @@ pub(crate) fn execute(here: &Local) {
         TYRNE_COST[0].store(count().wrapping_sub(start), Release);
         match rendezvous::release(&TYRNE_HANDOFF, budget(hz)) {
             RELEASED => {}
-            ABORTED => memory_stop(),
+            ABORTED => observed_stop(),
             _ => fail(),
         }
     } else {

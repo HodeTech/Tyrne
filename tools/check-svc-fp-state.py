@@ -40,7 +40,8 @@ def check_trampoline(disassembly: str) -> None:
         *(f"stp {pair}" for pair in gpr_pairs),
         "mrs x0, sp_el0", "stp x30, x0, [sp, #0xf0]",
         "mrs x0, elr_el1", "mrs x1, spsr_el1", "stp x0, x1, [sp, #0x100]",
-        "tst x1, #0x1f", "reject", "mrs x0, esr_el1", "tst x0, #0xffff", "reject",
+        "tst x1, #0x1f", "reject", "and x2, x1, #0x3c0", "cmp x2, #0x3c0", "reject",
+        "mrs x0, esr_el1", "tst x0, #0xffff", "reject",
         "lsr x0, x0, #26", "and x0, x0, #0x3f", "cmp x0, #0x15",
     ]
     returning = [

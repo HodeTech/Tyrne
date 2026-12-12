@@ -149,10 +149,16 @@ unsafe extern "C" fn tyrne_irq_finish() -> ! {
     require(ticks == 2 * SAMPLES);
     let mut within = budget(CPU.get(&here).frequency_hz());
     while !DONE[1..n].iter().all(|v| v.load(Acquire) == SAMPLES) {
-        require(within() && TYRNE_FAILED.load(Acquire) == 0);
+        if TYRNE_FAILED.load(Acquire) != 0 {
+            super::observed_stop()
+        }
+        require(within());
         core::hint::spin_loop();
     }
-    require(within() && TYRNE_FAILED.load(Acquire) == 0);
+    if TYRNE_FAILED.load(Acquire) != 0 {
+        super::observed_stop()
+    }
+    require(within());
     for i in 0..TYRNE_SETUP.load(Acquire) {
         // All three values are single digits. Use a fixed diagnostic
         // after verification, without bringing formatting into this stack.

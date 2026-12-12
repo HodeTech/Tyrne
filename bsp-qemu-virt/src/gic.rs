@@ -443,8 +443,10 @@ impl QemuVirtGic {
         let value = signal
             .directed(here.id(), target, count)
             .unwrap_or_else(|| crate::run::fail());
-        // SAFETY: Only after Execute with C1-verified matching interface
-        // bits, pinned source, enabled Group 0 and immutable membership.
+        // SAFETY: C1-verified matching interface bits, pinned source,
+        // enabled Group 0 and immutable membership. Production sends follow
+        // Execute. The private setup control uses the same configured
+        // banks under masks before Execute to verify early work rejection.
         // Order the publication before SGIR and complete the Device write.
         // An atomic fence cannot order MMIO. Audit: UNSAFE-2026-0045.
         unsafe {

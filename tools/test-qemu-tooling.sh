@@ -18,7 +18,7 @@ if [[ "${QEMU_TEST_GREETING:-0}" == 1 ]]; then
     printf '%s\n' 'hello from userspace'
 fi
 printf '%s\n' 'tyrne: userspace task exited' 'tyrne: all tasks complete'
-if [[ " $* " == *" -smp 1 "* && " $* " == *" -no-reboot "* && " $* " != *" -qmp "* ]]; then exec sleep 4; fi
+if [[ " $* " == *" -smp 1 "* && " $* " == *" -monitor none "* && " $* " != *" -qmp "* ]]; then exec sleep 4; fi
 STUB
 chmod +x "$PROBE_DIR/bin/qemu-system-aarch64"
 export PATH="$PROBE_DIR/bin:$PATH"
@@ -72,10 +72,9 @@ check_smp() {
         printf 'FAIL: expected -smp %s, got %s\n' "$expected" "$actual" >&2
         exit 1
     }
-    if [[ "$expected" != 1 ]]; then
-        grep -Fxq 'virt,gic-version=2,virtualization=off,secure=off' "$QEMU_TEST_ARGS"
-        grep -Fxq 'tcg' "$QEMU_TEST_ARGS"
-    fi
+    grep -Fxq -- -no-reboot "$QEMU_TEST_ARGS"
+    grep -Fxq 'virt,gic-version=2,virtualization=off,secure=off' "$QEMU_TEST_ARGS"
+    grep -Fxq 'tcg' "$QEMU_TEST_ARGS"
     # The explicit path contains spaces and must remain one argv element.
     [[ "$(tail -n 1 "$QEMU_TEST_ARGS")" == "$ELF" ]]
 }

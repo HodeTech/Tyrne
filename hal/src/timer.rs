@@ -6,16 +6,19 @@
 
 /// Monotonic time source and one-shot deadline support.
 ///
-/// Covers the single-core primitives the kernel needs to read current time
-/// and to schedule a wake-up as an interrupt. Per-core timers, periodic
-/// APIs, and alternate clock sources are out of scope in v1 and will
-/// arrive through their own ADRs.
+/// Each handle exposes one clock and one deadline. A BSP with banked
+/// timer state supplies a pinned handle per CPU. Periodic scheduling
+/// and timer migration remain outside this interface.
 ///
 /// # Contract
 ///
 /// - **Object-safe.** The kernel uses `&dyn Timer`.
 /// - **`Send + Sync`.** Compiler-enforced; the same `Timer` may be
-///   referenced from any online core.
+///   referenced from any online core for clock reads. On a banked BSP,
+///   only the initialized owner may arm or cancel its deadline. Callers
+///   must stay on that CPU. An implementation must reject a wrong-owner
+///   update before touching the timer or interrupt controller. QEMU virt
+///   stops the caller on this invariant violation (ADR-0050, ADR-0052).
 /// - **No allocation.** Implementations must not touch the heap.
 /// - **Nanoseconds as the unit.** All four methods exchange `u64`
 ///   nanoseconds; mixing units at the HAL boundary is a bug.
@@ -39,12 +42,12 @@ pub trait Timer: Send + Sync {
     ///
     /// When [`Timer::now_ns`] reaches or exceeds `deadline_ns`, an IRQ
     /// fires on the timer's interrupt line. Arming replaces any
-    /// previously-armed deadline.
+    /// previously-armed deadline. Use the owning CPU on banked hardware.
     fn arm_deadline(&self, deadline_ns: u64);
 
     /// Clear any pending deadline.
     ///
-    /// A no-op when no deadline is armed.
+    /// A no-op when no deadline is armed. Use the owning CPU on banked hardware.
     fn cancel_deadline(&self);
 
     /// Return the timer's resolution in nanoseconds.

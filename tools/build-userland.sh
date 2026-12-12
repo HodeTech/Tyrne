@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the Tyrne userland program(s) and strip to raw flat binaries (ADR-0039).
 #
-# Produces userland/hello/hello.bin (git-ignored via the repo's `*.bin` rule)
+# Produces userland/hello/hello.{debug,release}.bin (git-ignored via the repo's `*.bin` rule)
 # by compiling the `tyrne-userland-hello` crate for aarch64-unknown-none and
 # stripping it with `rust-objcopy -O binary` from the pinned `llvm-tools-preview`
 # component (NO Cargo dependency — keeps the K3-8 cargo-vet flag unfired).
@@ -51,15 +51,19 @@ if [[ -z "$OBJCOPY" || ! -x "$OBJCOPY" ]]; then
 fi
 
 ELF="${TARGET_DIR}/aarch64-unknown-none/${PROFILE}/hello"
-BIN="userland/hello/hello.bin"
+BIN="userland/hello/hello.$PROFILE.bin"
 if [[ ! -f "$ELF" ]]; then
     echo "error: expected userland ELF not found at $ELF" >&2
     exit 1
 fi
 
-# A failed conversion must leave no valid profile marker.
-MARKER="userland/hello/hello.profile.bin"
-rm -f "$MARKER"
-"$OBJCOPY" -O binary "$ELF" "$BIN"
-printf '%s' "$PROFILE" > "$MARKER"
+# Publish complete files by same-directory rename. The BSP selects only
+# the profile-specific path. Keep the historical raw image for inspection.
+tmp=$(mktemp -d userland/hello/.image.XXXXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+"$OBJCOPY" -O binary "$ELF" "$tmp/image.bin"
+test -s "$tmp/image.bin"
+cp "$tmp/image.bin" "$tmp/hello.bin"
+mv -f "$tmp/image.bin" "$BIN"
+mv -f "$tmp/hello.bin" userland/hello/hello.bin
 echo "build-userland: wrote $BIN ($(wc -c < "$BIN" | tr -d ' ') bytes)" >&2
