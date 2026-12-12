@@ -1,7 +1,7 @@
 //! # tyrne-user
 //!
 //! Safe userspace wrappers over the Tyrne EL0 syscall ABI. This crate is what a
-//! userspace program (e.g. [`tyrne-userland-hello`]) links against to invoke
+//! userspace program (e.g. [`tyrne-userland-hello`](https://github.com/HodeTech/Tyrne/tree/main/userland/hello)) links against to invoke
 //! syscalls without writing its own `unsafe` inline assembly.
 //!
 //! Each wrapper packs the [ADR-0030][adr-0030] register convention (`x8` =
@@ -44,8 +44,14 @@ const SYS_CONSOLE_WRITE: u64 = 5;
 
 /// Packed capability handle in the running task's own table.
 #[repr(transparent)]
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[derive(Copy, Clone, Eq, PartialEq)]
 pub struct CapWord(u64);
+
+impl core::fmt::Debug for CapWord {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("CapWord(..)")
+    }
+}
 
 impl CapWord {
     /// Wrap an ABI capability word. The kernel validates it on use.
@@ -62,7 +68,7 @@ impl CapWord {
     }
 }
 
-/// The capability word the first userspace task ([`tyrne-userland-hello`]) names
+/// The capability word the first userspace task ([`tyrne-userland-hello`](https://github.com/HodeTech/Tyrne/tree/main/userland/hello)) names
 /// for its debug console — the **T-027 ↔ T-028 interface** (per
 /// [ADR-0039][adr-0039]). It is the packed handle of the **root** capability of
 /// a freshly created table: index `0`, generation `0`, so the ABI packing
@@ -287,6 +293,8 @@ pub fn task_exit(_code: u64) -> ! {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::{CapWord, CapabilityErrorKind, IpcErrorKind, SyscallError, SyscallErrorKind};
 
     #[test]
@@ -298,6 +306,14 @@ mod tests {
         );
         assert_eq!(super::HELLO_CONSOLE_CAP.raw(), 0);
         assert_eq!(CapWord::from_raw(u64::MAX).raw(), u64::MAX);
+    }
+
+    #[test]
+    fn cap_word_debug_redacts_the_handle() {
+        assert_eq!(
+            std::format!("{:?}", CapWord::from_raw(0x1234)),
+            "CapWord(..)"
+        );
     }
 
     #[test]
