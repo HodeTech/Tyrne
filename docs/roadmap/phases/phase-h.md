@@ -25,7 +25,7 @@ Accept [the target decision](#adr-h3-riscv-target) with a documented, available 
 
 ### Phase H closure
 
-Compare all three physical records, reusable tests, differences, per-tier CI and manual release obligations. Document which common interfaces held and which needed decisions. Do not inherit a hardware capability, assurance claim or benchmark from another port.
+Compare all three physical records, reusable tests, differences, per-tier CI and manual release obligations. Document which common interfaces held and which needed decisions. Do not inherit a hardware capability, assurance claim or benchmark from another port. To claim a home pilot on a new board, repeat the [combined E workload](phase-e.md#phase-e-closure), the applicable [G checks](phase-g.md#deployment-prerequisites) and [F qualification](phase-f.md#execution-order) there. H closure alone establishes the port contract.
 
 ## ADR ledger for Phase H
 

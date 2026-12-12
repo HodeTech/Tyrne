@@ -23,6 +23,7 @@ Select after [T-087](../phase-d/T-087-scaffold-pi4-bsp.md) and D1 review, or rec
 
 - [ ] Record the selection path and compare a fixed manifest with alternatives. Define the client, service, bootstrap owner, images, addresses, initial grants, capacity and expected reply.
 - [ ] Inventory exact ABI, loader, lifetime, binding and caller assumptions against the integrated C source. Classify each change and require its decision before implementation.
+- [ ] Estimate the [full composition](../../../roadmap/phases/phase-e.md#size-the-whole-workload-early) alongside the small demonstration. Include bootstrap and peak restart costs. Name the owner of each missing runtime operation or budget decision.
 - [ ] Specify readiness, unavailable or denied requests, queue limits, exhaustion and terminal behavior. Simulate the transitions and map each row to concrete T-091 checks and applicable audit obligations.
 - [ ] Define a reproducible guest observation, time and memory budgets, release coverage and later board replay. Keep the ordinary QEMU image independent.
 - [ ] File the decision, preserve the ledger identity, complete independent review and obtain Acceptance in a separate commit.
@@ -55,3 +56,4 @@ The ordinary D1 prerequisite is conditional so a documented platform blocker can
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-13 | Codex | Opened as Draft during roadmap preparation. No implementation or acceptance is implied. |
+| 2026-12-13 | Codex | Refined the evidence handoff after the device readiness review. Draft scope only. |

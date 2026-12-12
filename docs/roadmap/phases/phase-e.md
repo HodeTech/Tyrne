@@ -12,6 +12,12 @@
 
 **Pass.** A client obtains a real reply from an isolated service. Exercise early request, unavailable service, denied access and exhausted capacity with defined outcomes and no leaked authority. Show bounded completion or a declared stop, with real guest observations and release coverage. Report the task, capability, frame and queue budget. A fixed workload grants no dynamic loading or restart rights.
 
+### Size the whole workload early
+
+E0 records two budgets. Measure the small demonstration and estimate the full E workload, including startup, a failed launch and peak restart overlap. Count separate address spaces, tasks, capability slots per table, endpoints, notifications, stacks, frames and queues. Reserve space for bootstrap and recovery. The [worked example](../../analysis/reviews/business-reviews/2026-12-13-device-readiness.md#a-plausible-service-layout-already-consumes-the-illustrative-budget) shows how a plausible composition fills today's address-space arena. Revisit the estimate at E3, E closure and before adding the real F workload. Never silently merge isolation domains to fit.
+
+Trace the userspace operations needed for each role to actual runtime support or a decision owner. E0 needs usable request and reply bindings. By E3, demonstrate how a service waits, wakes on time, times out a missing peer and reports health without busy polling. Decide the interface before its first use. Distinguish elapsed time for local deadlines from the time basis a connected peer may require.
+
 ### Operator experience
 
 Start with a finite scripted request and an observable reply. By E3, provide a read-only diagnostic view over a reviewed local channel. The following labels express user needs. They do not reserve syscalls or promise a shell.
@@ -76,7 +82,17 @@ Prove loopback and a host TCP handshake on `virt`. In an isolated lab, verify ph
 
 ### Phase E closure
 
-Run the combined services on both targets with the same workload and a recorded resource budget. Repeat storage and network activity across a supervised failure. Require the [result record](../execution.md#record-a-result), applicable reviews and a reproducible operator guide. Then start F lab work and G preparation. Home installation still requires F5.
+**What entering F means.** An operator can power on a Pi 4 and observe a small, continuously running service workload without a development host. This qualifies the platform for disconnected prototype work. The actual sensor, hub, identity, update mechanism and installation are still unqualified.
+
+Use the existing E integration review for the following end-to-end exercise. Run the same scenario on `virt` and the physical board using the matching target builds. Keep the ordinary demo as a separate regression. Use a synthetic source and an isolated peer. The host may run QEMU, observe the board and act as a peer. It cannot start services, drive the sampling schedule or perform recovery for the guest.
+
+1. **Start from power-off.** Boot the combined release image without a debugger, debug console, interactive setup or host-driven progress. Load the declared configuration, start the dependencies and emit a local ready or degraded state within a declared budget. Boot once with no link. Show which work can still proceed.
+2. **Do useful work repeatedly.** A userspace client wakes on a schedule, processes numbered synthetic readings, uses E5 configuration, reports health through E2 and sends results through E6. Confirm each stage from outside the measured path. Check that work stops consuming CPU while waiting and that other clients continue during a delayed reply.
+3. **Exercise failure on the combined image.** Interrupt the link, delay the peer, saturate logging and restart a supervised service in separate controlled cases. Repeat storage and network operations across recovery. Bound queued work, expire stale requests, account for drops and recover without a device reset where E3 promises service recovery.
+4. **Restart the device.** Confirm the expected configuration after a cold restart and the documented response to missing or inconsistent state. E5 may remain read-only. Identify which later state needs a writable store or explicit reprovisioning and who owns it. Never infer durable settings from a successful file read.
+5. **Reconcile the budget.** Compare steady state, peak recovery and repeated cycles with the E0 estimate. Record time to first useful result, missed deadlines, memory and slot high-water marks, CPU use at idle and under load, storage use, rejected work and recovery time. Explain every gap. A workload that depends on the attached test driver, exhausts its budget or cannot resume leaves E open.
+
+Require the [result record](../execution.md#record-a-result), applicable reviews and a reproducible operator guide. Reopen the affected milestone if the full composition fails even when its isolated tests pass. Carry the exact image, limits and unresolved device assumptions into [F planning](phase-f.md#execution-order) and [G preparation](phase-g.md#deployment-prerequisites).
 
 ## ADR ledger for Phase E
 

@@ -18,7 +18,7 @@ Show a readable local status view with visible touch feedback. Check edge target
 
 Accept [the power decision](#adr-i3-power-management). Define allowed sleep states, wake sources, timer behavior, device quiescence, battery measurement and any frequency or scheduler changes. Revisit capability and buffer lifetimes over suspend.
 
-Record idle and active consumption with a named method. Exercise repeated screen blank, sleep, timer and touch wake, low battery indication and unavailable battery data. Verify time continuity, service state, input responsiveness and bounded resource use after each cycle. Document recovery from a failed resume.
+Record idle and active consumption with a named method. Exercise repeated screen blank, sleep, timer and touch wake, low battery indication and unavailable battery data. Verify time continuity, service state, input responsiveness and bounded resource use after each cycle. After wake, mark expired readings as stale or unavailable until the source refreshes them. Test a delayed first reading and verify what the user sees. Document recovery from a failed resume.
 
 ## Milestone I4 — First prototype boot
 

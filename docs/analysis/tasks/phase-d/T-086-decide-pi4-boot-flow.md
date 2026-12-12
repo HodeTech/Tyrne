@@ -28,7 +28,7 @@ The QEMU startup conduit, register state, board layout and secondary holding pro
 - [ ] Establish the bounded early memory and device window independently of D5 translation or D6 general parsing. Identify any minimum boot-data checks required before access.
 - [ ] Specify the boot image format, load and entry addresses, required `config.txt` settings, alignment and handling of the incoming device tree. Map the memory visible at reset and reserved ranges. Define the initial stack bounds, initial stack pointer, alignment and linker symbol names.
 - [ ] Describe the expected exception level, argument registers, interrupt masks, translation and cache state, primary selection and secondary disposition. Specify the privileged setup required before Rust entry. Record how unsupported entry states stop before using shared storage.
-- [ ] Map the handoff to the [BSP boot checklist](../../../standards/bsp-boot-checklist.md), planned link and ELF checks, the first physical observation and the later D8 comparison. List which results require hardware.
+- [ ] Map the handoff to the [BSP boot checklist](../../../standards/bsp-boot-checklist.md), planned link and ELF checks, the first physical observation and the later D8 comparison. List which results require hardware. Start the [D8 handoff inventory](../../../roadmap/phases/phase-d.md#phase-d-closure) with documented assumptions and their validation owners.
 - [ ] File, review and obtain Acceptance for the D1 decision. Link its ledger row and retain the purpose identity before any dependent implementation.
 
 ## Out of scope
@@ -63,3 +63,4 @@ The PR 51 delivery and evidence exceptions do not carry into Phase D.
 |------|----------|------|
 | 2026-12-12 | Codex | Drafted for the C/D handoff. No board selection, ADR acceptance or implementation has occurred. |
 | 2026-12-13 | Codex | Aligned the early boot boundary and handoff with ADR-0058. Status remains Draft. |
+| 2026-12-13 | Codex | Refined the evidence handoff after the device readiness review. Draft scope only. |

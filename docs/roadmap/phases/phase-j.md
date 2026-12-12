@@ -41,7 +41,7 @@ Require J1 and the actual G1 and G1.5 evidence on the selected device. Decide th
 
 ## Phase J closure
 
-Record the chosen use case, enabled milestones, measured gains, resource and privacy costs and remaining limitations. Repeat the ordinary E workload and any affected F scenarios without J on the same kernel build. Require the core exit bar above for full credit. Label any optional experiments that were omitted or retired.
+Record the chosen use case, enabled milestones, measured gains, resource and privacy costs and remaining limitations. Repeat the ordinary E workload and any affected F scenarios with J absent, under peak J load and after stopping it on the same kernel build. Check deadlines, data freshness and recovery against the original budgets. If an optional feature disrupts the base service, leave it disabled until requalified. Require the core exit bar above for full credit. Label any optional experiments that were omitted or retired.
 
 ## ADR ledger for Phase J
 

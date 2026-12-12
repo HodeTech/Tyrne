@@ -25,7 +25,7 @@ The ordinary demo has a fixed hello task. The new scenario must demonstrate actu
 - [ ] Demonstrate initialization, readiness, a request and a checked reply between distinct EL0 address spaces on QEMU in debug and release.
 - [ ] Exercise early, denied, unavailable and exhausted cases in separate runs. Check deadlines, resource bounds, defined outcomes and absence of unintended state changes.
 - [ ] Discharge every simulation row through named tests or audit entries and record the mapping. Repeat the applicable real EL0 and BSP rejection evidence before accepting expanded authority, buffers or trust.
-- [ ] Publish a reproducible view of the result with identifiers, counts, time source, working-set and capacity observations. Preserve inputs for the Pi replay.
+- [ ] Publish a reproducible view of the result with identifiers, counts, time source, working-set and capacity observations. Compare measured use against the E0 demonstration budget. Identify changes to the full composition estimate and preserve inputs for the Pi replay.
 
 ## Out of scope
 
@@ -55,3 +55,4 @@ The first service scenario may stop on a defined terminal condition. It must nev
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-13 | Codex | Opened as Draft during roadmap preparation. No implementation or acceptance is implied. |
+| 2026-12-13 | Codex | Refined the evidence handoff after the device readiness review. Draft scope only. |

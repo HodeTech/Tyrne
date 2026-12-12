@@ -6,6 +6,8 @@ Start with the current selection for the next decision. Use the phase index to s
 
 **2026-12-13 · D1 planning.** [ADR-0058](../decisions/0058-hardware-and-service-milestones.md) brings a small serial boot forward, lets fixed services progress on QEMU and requires recovery before a field trial. The [strategic review](../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md) records the research and earlier assumptions.
 
+**When could a device go home?** [E closure](phases/phase-e.md#phase-e-closure) qualifies a service platform for the lab. [F](phases/phase-f.md) then builds a prototype. Only a reviewed candidate with a working recovery path and operator approval can enter the supervised trial. The [device readiness review](../analysis/reviews/business-reviews/2026-12-13-device-readiness.md) traces what each phase can establish.
+
 **Phase C closed on 2026-12-12.** [PR 51 verification](../analysis/reports/2026-12-12-pr51-merged-source.md) sets the [D8 hardware baseline](phases/phase-d.md#milestone-d8--qemu-parity-on-pi-4). [T-086](../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md) is the first D1 draft.
 
 **Earlier checkpoints.** These entries record the state at delivery. See [current focus](current.md) for live status.

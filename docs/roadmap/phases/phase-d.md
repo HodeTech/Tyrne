@@ -82,6 +82,8 @@ Retain independent observations, negative controls, deadlines and the [result re
 
 ### Phase D closure
 
+**What the port hands to E.** At D1 list the assumed boot media, reset behavior, clock sources, available controller documentation and any firmware constraints. At D8 mark each assumption observed, contradicted or still open. Include whether the hardware can support the proposed wired transport, independent recovery and persistent state. Route unresolved storage and link questions to E4 and E6, update layout to F5 and trust assumptions to G. Resolve any issue that invalidates D's own parity claim before closure. This inventory confers no device or driver support.
+
 Require the full matrix, reconciled deviations, applicable implementation, security and performance reviews, business review and maintainer approval. D8 can finish independently of E. Repeat the early E scenario at the [integration check](phase-e.md#integration-on-pi-4) before device work. Apply [Tier 2](../../decisions/0004-target-platforms.md) build and release obligations to a supported port.
 
 ## ADR ledger for Phase D

@@ -1,16 +1,20 @@
-# Phase F — Smart-home deployment
+# Phase F — Smart-home prototype and supervised home pilot
 
-**Exit bar.** One physical Tyrne device exchanges state and authorized commands with the maintainer's local hub and runs for seven uninterrupted days. Prove update and recovery first. Keep the first use case local, reversible and observable. Cloud services, voice control and a general consumer product remain outside this phase.
+<a id="phase-f--smart-home-deployment"></a>
+
+**At entry**, [Phase E closure](phase-e.md#phase-e-closure) provides a working service platform on a specific Pi 4. Start with a disconnected prototype. Keep it in the lab until the [installation decision](#before-installation).
+
+**At exit**, one wired Pi 4 running Tyrne exchanges state and authorized commands with the maintainer's local hub and runs for seven uninterrupted days. Prove update and recovery first. Keep the first use case local, reversible and observable. Cloud services, voice control and a general consumer product remain outside this phase.
 
 ## Execution order
 
-Enter after [Phase E](phase-e.md). Start with a disconnected bench. Prefer a sensor with a visible status indicator and a reversible command such as a sampling interval change. Decide the actual device, power source, expected event rate, failure behavior and hub during planning. Do the mechanical and software assembly for F4 in the lab. Under [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md), **F5 precedes F4 field use**.
+Choose the actual device, operator, power source, expected event rate, failure behavior and hub during planning. Recalculate the E resource budget with the sensor, protocol, protection and update workloads. Record how to detect a device that stops making progress and how to restore it independently of the failed service. Do the mechanical and software assembly for F4 in the lab. Under [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md), **F5 precedes F4 field use**.
 
 | Checkpoint | Required before proceeding |
 |---|---|
 | Disconnected prototype | F1 and F2 observations, defined safe state, bounded resource use and repeatable recovery by the operator |
 | First hub trial | Offline F3 selection, E6 board link, preliminary G5 review, reviewed G2 primitives, protected channel including G3 when applicable and any relied-on G1 evidence |
-| Installation | Successful F3 lab trial, F5 recovery on the target configuration, reviewed release and restoration instructions, explicit operator go-ahead |
+| Installation | Successful F3 lab trial, F5 recovery on the target configuration, [complete bench rehearsal](#before-installation), reviewed release and restoration instructions, explicit operator go-ahead |
 | Closure | F4 field record and G5 feedback handoff. Final G5 review follows the observation period. |
 
 ## Milestone F1 — GPIO driver on Pi 4
@@ -23,28 +27,51 @@ Accept separate [I2C](#adr-f2-i2c-service) and [SPI](#adr-f2-spi-service) decisi
 
 ## Milestone F3 — Protocol choice (Matter / MQTT / both)
 
-**Offline selection.** Accept [the smart-home protocol](#adr-f3-smart-home-protocol) against actual hub interoperability, available libraries, dependency review, memory and power budgets, commissioning and device removal. Pick the smallest supported protocol set. Record the required [G evidence](phase-g.md#deployment-prerequisites) before connecting.
+**Offline selection.** Accept [the smart-home protocol](#adr-f3-smart-home-protocol) against actual hub interoperability, available libraries, dependency review, memory and power budgets, commissioning and device removal. Pick the smallest supported protocol set. Map the exact network, addressing, discovery, enrollment, time and transport requirements to the E6 implementation and [G evidence](phase-g.md#deployment-prerequisites). Record which configuration and identity data persist, who may change them and how defaults are recovered. If a required facility is missing, return it to its owner before using the integration. The [readiness review](../../analysis/reviews/business-reviews/2026-12-13-device-readiness.md#a-week-of-uptime-can-hide-a-failed-device) explains why a transport check cannot select a protocol.
 
 **Isolated hub trial.** After the prerequisites pass, use a lab peer with the chosen protocol. Show a heartbeat and actual sensor state on a real hub. Observe a permitted command, an unavailable peer, reconnection, duplicate events and stale-state indication. Document identity and authorization checks, expected operator feedback and an independent [security review](../../analysis/reviews/security-reviews/README.md) of the protocol implementation. A successful TCP exchange alone leaves F3 open.
 
 ## Milestone F5 — Secure field update
 
-Use a physical Pi 4 on the bench matching the intended deployment, including firmware, storage, layout, keys appropriate to the test environment and the actual boot chain. No installed F4 system is needed. Accept [the field update decision](#adr-f5-field-update) covering delivery, update authority, protected metadata, trust root, version policy, activation and recovery. Define and test capability checks for initiating an update, writing the inactive slot and requesting activation. Reconcile storage with E4 and E5. D5's RAM layout does not select the persistent slot format.
+Use a physical Pi 4 on the bench matching the intended deployment, including firmware, storage, layout, keys appropriate to the test environment and the actual boot chain. No installed F4 system is needed. Accept [the field update decision](#adr-f5-field-update) covering delivery, update authority, protected metadata, trust root, version policy, activation and recovery. Define and test capability checks for initiating an update, writing the inactive slot and requesting activation. Reconcile storage with E4 and E5. Identify a writable path for update state and verify compatibility of retained configuration with both the new and restored images. D5's RAM layout does not select the persistent slot format.
 
 - Deliver a candidate to a running device without a physical reflash. Authenticate it with reviewed primitives before activation. Verify rejected candidates leave the active image unchanged.
-- Stage in the inactive A/B slot. Confirm a valid new image only after defined health checks and a successful reboot. Demonstrate automatic return to the known-good slot after a failed boot.
+- Stage in the inactive A/B slot. Confirm a valid new image only after reboot and observable application progress. Separate local health from peer availability so an offline hub alone cannot cause repeated rollback. Demonstrate automatic return to the known-good slot after a failed boot.
 - Rehearse interrupted delivery and activation, loss of power during a controlled lab test, and operator restoration. Record booted versions, retained state, attempt limits and time to recovery. Resolve the difference between authorized recovery and unacceptable version rollback.
 - Preserve a repeatable record for the release configuration. Recheck any deployment differences before installation. Keep the trial on the bench if any required trust or recovery assumption is unresolved.
 
 ## Milestone F4 — First smart-home device
 
-Install the qualified Pi 4 device after the preceding checkpoints. Record the configuration, placement, telemetry interval, expected readings, permitted commands, outage behavior, operating budgets and removal path in `docs/guides/first-smart-home-device.md`.
+### Before installation
 
-Run for **seven uninterrupted days** under representative load. Record boot continuity, memory use, drops, latency, disconnects and recovery. Require no crash, unplanned restart or unexplained memory growth. Confirm that real events reach the hub and approved commands produce the expected change. A gap in continuity evidence, changed candidate or restart requires a new measured window. Preserve failed attempts. Rehearse disruptive tests separately on the bench.
+Use a low-consequence, reversible sensor pilot. A room sensor with a visible status indicator and a changeable reporting interval is one example. Exclude safety functions and household automation that depends on the reading. Keep the existing household setup usable with Tyrne unplugged.
+
+Record the proposed image and hardware, placement, power, operator, hub version, settings, expected readings, permitted commands, restore and removal instructions in `docs/guides/first-smart-home-device.md`. Set numeric limits **before testing** for time to useful data, freshness, accuracy, missing or duplicate updates, outage backlog, command response, recovery, CPU, memory and storage growth. Explain the limits using the sampling interval, operator need and measured platform margin.
+
+Rehearse the following on the bench with the intended Pi configuration. Use independent observations at the device and hub. Preserve failed attempts. Rehearse disruptive cases here, outside the field window.
+
+| Operator question | Evidence needed before installation |
+|---|---|
+| Can I set it up from a clean device? | Follow the guide with test identities. Identify the intended device, enroll it, confirm the correct units and reading against a reference, and change one permitted setting. Show what survives a reboot. |
+| Can I trust the displayed value? | Stop the source while the device stays online. The hub shows stale or unavailable within the declared limit. Restart the hub with old data present. Only a fresh reading restores current status. |
+| What happens when the network fails? | Start offline, disconnect mid-stream and restart the peer. Observe bounded buffering or explicit loss, reconnect and distinguish late data from current readings. A repeated command must not repeat an unintended effect. |
+| What happens when a component fails? | Interrupt a service and separately stop its progress without exiting. Detect both, show the degraded state and demonstrate the documented recovery or operator action within budget. Exercise unavailable or full persistent storage. |
+| What happens after power loss or a bad update? | Cold-start after an interrupted state change. Confirm configuration and identity are consistent or explicitly require setup. Repeat F5 on the candidate and verify a fresh hub reading from the restored version. |
+| Can I remove it? | Withdraw access, remove pairing and retained device data according to policy, verify the old association no longer works and demonstrate clean setup again. Restore the previous household setup without Tyrne. |
+
+**Installation decision.** Require the E handoff, F1–F3 results, F5 rehearsal, the [applicable G checks](phase-g.md#deployment-prerequisites), reviewed restoration instructions and the complete bench record on the intended configuration. Qualify the assembled device through a normal reporting and maintenance cycle before leaving the bench. Reconcile lab and site differences, including enrollment. Obtain explicit operator approval. Missing, failed or inconclusive evidence keeps the device in the lab. This decision is separate from a public [release](../../standards/release.md#release-gates).
+
+### Seven-day field window
+
+Run for **seven uninterrupted days** under representative load. Observe boot continuity, actual sample times, hub receipt, command results, latency, disconnects, drops and resource trends. Require no crash, unplanned restart or unexplained memory growth. Confirm real events and authorized commands against the predeclared limits. Keep a way to notice a silent device independently of its own reports.
+
+For example, a fixed one-minute interval gives 10,080 scheduled samples over seven days with the end instant excluded. Reconcile expected samples with unique observations, late and missing values. Count duplicates separately. If the reporting interval changes, calculate each interval separately. A week of heartbeats alone cannot pass.
+
+**Stop and restore** if a required limit is breached, data is presented as current when stale, authority is uncertain or recovery is unavailable. Record the outcome, remove the pilot from use and follow the restoration guide. A gap in continuity evidence, changed candidate, restart or failed run requires a fresh measured window after correction and requalification. Do not average separate runs into one pass.
 
 ### Phase F closure
 
-Review the physical installation, reproducible guide, field record and rollback evidence. Pass observed failures, operator experience and corrected assumptions to G5. Record the limits of the specific device and environment. A successful trial makes no general product claim.
+Review the installation, guide, field results, rollback and removal evidence. Hand the observations and remaining limitations to G5. Report the exact device, software, hub, operator and workload that passed. Another configuration must qualify its differences. Continued unattended operation, general distribution, safety-critical use and support for a fleet remain outside this verdict.
 
 ## ADR ledger for Phase F
 

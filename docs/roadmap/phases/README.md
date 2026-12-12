@@ -1,6 +1,6 @@
 # Phase plan
 
-[Current focus](../current.md) · [How to choose and verify work](../execution.md) · [Task index](../../analysis/tasks/README.md) · [Strategic review](../../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md)
+[Current focus](../current.md) · [How to choose and verify work](../execution.md) · [Task index](../../analysis/tasks/README.md) · [Strategic review](../../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md) · [Device readiness](../../analysis/reviews/business-reviews/2026-12-13-device-readiness.md)
 
 Tyrne aims to run a useful device in a real home. The next two questions are whether a Pi 4 can reliably enter our code and whether small userspace services can work together. The plan keeps these results independently testable.
 
@@ -13,8 +13,8 @@ Tyrne aims to run a useful device in a real home. The next two questions are whe
 | [B.2 · Consolidation](phase-b2.md) | Closed | Six tracks and 47 tasks. [PR 50](../../analysis/reports/2026-12-12-pr50-merged-source.md) |
 | [C · Multicore](phase-c.md) | Closed on QEMU | Fixed workloads exercise preemption, remote IPC and memory completion. [PR 51](../../analysis/reports/2026-12-12-pr51-merged-source.md) |
 | [D · Pi 4](phase-d.md) | D1 planning | An identifiable serial boot first. Physical A6, B6 and C1–C5 parity at D8. |
-| [E · Services](phase-e.md) | Early drafts | Fixed request and reply, diagnostics and recovery on `virt`. Then a combined board run, storage, filesystem and wired network. |
-| [F · Home device](phase-f.md) | Planned | Protected hub interaction, rehearsed update and rollback, seven days on the actual installation. |
+| [E · Services](phase-e.md) | Early drafts | Fixed services on `virt` first. At exit, boot without operator help and repeat a synthetic workload with storage, logging, recovery and wired networking on both targets. |
+| [F · Home pilot](phase-f.md) | Planned | Build a sensor prototype, rehearse recovery and obtain approval before a seven-day supervised trial on one wired Pi 4. |
 | [G · Assurance](phase-g.md) | Planned | Deployment prerequisites first. Measurement, TEE, crypto, TLS, proof pilot and a field-informed assessment for closure. |
 | [H · Ports](phase-h.md) | Planned | Pi 5, CPU-only Jetson and MMU-capable RISC-V each run a common physical service scenario. |
 | [I · Mobile](phase-i.md) | Stretch | A physical display, touch and battery demonstration across sleep and wake. |
@@ -54,8 +54,9 @@ flowchart TD
     Lab --> Hub["F3 · Protected lab trial"]
     Prep --> Hub
     Hub --> Recover["F5 · Update and rollback on target"]
-    Recover --> Field["F4 · Seven days in service"]
-    Field --> F["F · Deployment reviewed"]
+    Recover --> Bench["F4 · Bench rehearsal and operator approval"]
+    Bench --> Field["F4 · Seven days in service"]
+    Field --> F["F · Pilot reviewed"]
     Field --> Model["G5 · Field assessment"]
     Model --> G["G · Assurance reviewed"]
     Other["G1, G1.5 and G2–G4 complete"] --> G

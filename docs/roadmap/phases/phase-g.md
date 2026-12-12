@@ -8,10 +8,14 @@ After [E](phase-e.md), prepare assurance alongside the [F lab work](phase-f.md#e
 
 | Before | Evidence to record |
 |---|---|
-| Connected F3 trial | Preliminary G5 review of the device, operators, data, identities, retention, recovery and dependencies. Approved G2 subset including randomness and key handling. Validate the selected protected channel with its actual peer. Require G3 for TLS or DTLS, plus G1 wherever relied on. |
+| Connected F3 trial | Preliminary G5 review of the proposed device, operators, data, identities, retention, recovery and dependencies. Require the reviewed G2 subset including randomness and key handling. Validate the selected protected channel with an isolated test peer before hub integration. Require G3 for TLS or DTLS and G1 or G1.5 wherever relied on. F3 then confirms interoperability with the actual hub in the lab. |
 | F5 activation | Review update authority, signature verification, version and recovery policy, the actual root of trust and the evidence available at boot. Repeat relied-on G1 checks. No temporary unreviewed verifier. |
 | F4 installation | Repeat applicable checks for the installation, reconcile lab differences and rehearse removal and recovery. An unresolved required primitive or platform guarantee blocks the trial. |
 | G closure | Require all milestones below, including the G4 pilot and the final G5 assessment with field observations. A smaller deployment subset cannot close G. |
+
+Bind each decision to the board, firmware, release image, service configuration, protocol and peer. Revisit the [E lifecycle checks](phase-e.md#milestone-e3--service-manager--supervisor) before widening access. Record setup, authorized changes, loss of access, reset, removal and re-enrollment. Identify which data survive each transition and which diagnostic interfaces remain enabled. Verify the response to missing or incorrect time whenever the chosen design requires trustworthy wall time. A monotonic timer alone cannot establish a calendar date.
+
+On any change, identify the affected evidence and repeat the applicable checks before use. A result from another target cannot supply a missing guarantee. When evidence is incomplete, stay at the last qualified stage.
 
 ## Milestone G1 — Measured boot
 

@@ -9,7 +9,7 @@
 [Run the demo](#quick-start) · [Architecture](#architecture-at-a-glance) · [Roadmap](docs/roadmap/phases/README.md) · [Current work](docs/roadmap/current.md) · [Decisions](docs/decisions/README.md)
 
 Tyrne is an experiment in building a small operating system around **explicit authority**.
-The first deployment goal is a device for a local home hub. A sensor that reports a reading, recovers a failed service and survives an interrupted update is one candidate.
+Our first real-world goal is a [supervised home pilot](docs/roadmap/phases/phase-f.md). Imagine a wired room sensor that reports to a local hub, flags stale readings and recovers from an interrupted update.
 
 Today you can boot the kernel on QEMU, watch two kernel tasks exchange a message and run a separately built userspace program.
 The next hardware experiment is a serial cold boot on Raspberry Pi 4.
@@ -107,7 +107,7 @@ flowchart TB
 |---|---|
 | Will a Pi 4 boot Tyrne? | [D](docs/roadmap/phases/phase-d.md) starts with a parked image, then identifies a cold boot over serial. Full physical parity comes later. |
 | Can small services work together? | [E](docs/roadmap/phases/phase-e.md) starts with a fixed QEMU exchange. Repeat it on Pi 4 before integrating storage and networking. |
-| Can we rely on a home device? | [F](docs/roadmap/phases/phase-f.md) and [G](docs/roadmap/phases/phase-g.md) require protected communication and a recovery rehearsal before a seven-day field run. |
+| When could a sensor go home? | [F](docs/roadmap/phases/phase-f.md) starts in the lab. Protected communication, [G checks](docs/roadmap/phases/phase-g.md#deployment-prerequisites), tested rollback and operator approval precede a seven-day pilot on one Pi 4. |
 
 [See all phases](docs/roadmap/phases/README.md) · [What first boot will show](docs/roadmap/execution.md#read-the-first-boot) · [Why this order](docs/decisions/0058-hardware-and-service-milestones.md)
 

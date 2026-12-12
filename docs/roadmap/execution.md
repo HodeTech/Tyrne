@@ -39,6 +39,18 @@ No HDMI UI, login prompt, shell, network connection or general application loade
 4. **Discriminate.** Repeat from power-off with the same image, then a deliberately distinct known build marker. Confirm the checker rejects a stale or truncated capture. Restore the selected image and reproduce from the written guide. Account for every attempt, including inconclusive ones.
 5. **Triage by last observation.** With no Tyrne line, recheck the capture setup, media selection and handoff separately. A wrong identifier invalidates the run. With a partial sequence, compare the last matched stage to the previous passing image and change one input at a time. Preserve the failed run before reverting. Stop on uncertain wiring, ownership or media identity.
 
+## Decide where the device can run
+
+| Last verified result | Next permitted experiment |
+|---|---|
+| [Combined E workload](phases/phase-e.md#phase-e-closure) | Build and exercise a disconnected sensor prototype. |
+| F1, F2, offline F3 selection and [applicable G prerequisites](phases/phase-g.md#deployment-prerequisites) | Connect to the selected hub in an isolated lab. |
+| Successful F3 and F5 on the target | Complete the [installation rehearsal](phases/phase-f.md#before-installation) and obtain the operator's decision. |
+| Complete rehearsal, applicable G evidence and explicit approval | Begin the [supervised field window](phases/phase-f.md#seven-day-field-window) with a defined way to stop and restore. |
+| Seven days within the agreed limits | Review this configuration for F closure and send the observations to G5. |
+
+Keep the last working setup available. If a required result is missing, failed or inconclusive, stay in the lab. If a running pilot fails, restore the previous setup before requalification. A successful pilot provides evidence for one installation. A supported product would need a separate decision on supported configurations, maintenance, updates, end of support and release obligations.
+
 ## Record a result
 
 Use a row per observation and link it from the task review. Give an independent reviewer enough information to repeat the run. Use the [retention decision](../decisions/0044-review-evidence-retention.md) for raw material. Keep private paths, identifiers and raw serial dumps out of the public summary. PR 51's local exception ended with that PR.
