@@ -39,6 +39,7 @@
 mod console;
 mod context_switch;
 pub mod cpu;
+mod flag_operations;
 mod irq_controller;
 pub mod mmu;
 pub mod timer;

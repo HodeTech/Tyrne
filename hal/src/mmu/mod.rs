@@ -13,8 +13,6 @@
 
 pub mod vmsav8;
 
-use core::ops::{BitAnd, BitOr, BitOrAssign};
-
 /// Page size used by the MMU.
 ///
 /// Fixed at 4 KiB in v1. Huge-page support is deferred to a later ADR.
@@ -299,9 +297,8 @@ impl PhysFrame {
 /// shareability domains, software-available bits) are deferred to a later
 /// ADR.
 ///
-/// `MappingFlags` is a hand-rolled bitfield rather than a `bitflags!` macro
-/// to avoid taking an external dependency at this stage; that tradeoff is
-/// revisited in ADR-0009's open questions.
+/// Its bitwise operations are shared with the kernel rights type through
+/// a local macro. See [ADR-0009 revision notes][adr-0009-rev].
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 pub struct MappingFlags(u32);
 
@@ -318,12 +315,6 @@ impl MappingFlags {
     pub const DEVICE: Self = Self(1 << 3);
     /// The mapping is global (not scoped to the current ASID).
     pub const GLOBAL: Self = Self(1 << 4);
-
-    /// Construct an empty flag set.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self::EMPTY
-    }
 
     /// Construct a flag set from raw bits.
     ///
@@ -344,63 +335,9 @@ impl MappingFlags {
     pub const fn from_raw(bits: u32) -> Self {
         Self(bits)
     }
-
-    /// Return the raw bit pattern.
-    #[must_use]
-    pub const fn raw(self) -> u32 {
-        self.0
-    }
-
-    /// Return `true` if every flag in `other` is set in `self`.
-    #[must_use]
-    pub const fn contains(self, other: Self) -> bool {
-        (self.0 & other.0) == other.0
-    }
-
-    /// Return the bitwise union of two flag sets.
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Return the bitwise intersection of two flag sets.
-    #[must_use]
-    pub const fn intersection(self, other: Self) -> Self {
-        Self(self.0 & other.0)
-    }
-
-    /// Return `self` with every flag in `other` cleared.
-    #[must_use]
-    pub const fn difference(self, other: Self) -> Self {
-        Self(self.0 & !other.0)
-    }
-
-    /// Return `true` if no flags are set.
-    #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
 }
 
-impl BitOr for MappingFlags {
-    type Output = Self;
-    fn bitor(self, rhs: Self) -> Self {
-        self.union(rhs)
-    }
-}
-
-impl BitAnd for MappingFlags {
-    type Output = Self;
-    fn bitand(self, rhs: Self) -> Self {
-        self.intersection(rhs)
-    }
-}
-
-impl BitOrAssign for MappingFlags {
-    fn bitor_assign(&mut self, rhs: Self) {
-        *self = *self | rhs;
-    }
-}
+crate::u32_flag_operations!(MappingFlags);
 
 /// Error returned by [`Mmu`] operations.
 #[non_exhaustive]
