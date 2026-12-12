@@ -21,6 +21,7 @@ The live pointer to selected work, task states and review triggers. Dated banner
 
 ### Next work and review triggers
 
+Review the [sequencing proposal](../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md) before revising the plan.
 Settle the [Pi 4 boot flow](phases/phase-d.md#adr-d1-pi4-boot-flow) before adding the BSP.
 Confirm the board revision, firmware and entry assumptions and plan the first physical observations.
 Review the proposed decision before acceptance. The next milestone review follows the D1 build and configuration example.
