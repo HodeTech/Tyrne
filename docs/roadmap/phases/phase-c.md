@@ -2,7 +2,7 @@
 
 Phase C extends the reviewed single-core kernel to concurrent execution on QEMU `virt`. This plan separates secondary rendezvous, shared-state ownership, asynchronous execution, remote IPC and memory reclamation so each new exposure has a prerequisite and observable verification.
 
-> **Active, integration review (2026-12-12).** [B.2 closed](../../analysis/reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. The [five filed decisions](#adr-ledger-for-phase-c) received Acceptance before implementation. Two later decisions partially supersede ADR-0051. The [integration record](../../analysis/reports/2026-12-12-phase-c-verification.md) covers the local C1–C5 candidate. [T-085](../../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md) retains the PR, merge, first-main and explicit closure gates. See [current focus](../current.md), the [preflight](../../analysis/reviews/business-reviews/2026-12-12-phase-c-preflight.md) and [tasks](../../analysis/tasks/phase-c/README.md).
+> **Closed 2026-12-12.** The maintainer merged [PR 51](https://github.com/HodeTech/Tyrne/pull/51) and authorized completion. [All nine tasks](../../analysis/tasks/phase-c/README.md) are Done. The [merged-source verification](../../analysis/reports/2026-12-12-pr51-merged-source.md) records the exit evidence, limits and handoff to [Phase D](phase-d.md). See [current focus](../current.md).
 
 **Exit bar:** At least two cores execute tasks concurrently under timer-driven preemptive scheduling, with capability-gated cross-core IPC and a verified cross-core mapping-invalidation/lifetime protocol. Four-core rendezvous alone does not satisfy the phase exit.
 
@@ -153,11 +153,11 @@ Define when a mapping change has completed on all affected cores and when backin
 
 ### Phase C closure
 
-Business, security and performance review with the final source-bound smoke evidence and event counts, under the existing review standards. T-085 records what C delivers and what D must validate on hardware. C/D may overlap after B.2; neither phase's completion is inferred from the other's status.
+The [closure review](../../analysis/reviews/business-reviews/2026-12-12-phase-c-closure.md) records the merged smoke trace and the C1–C5 result. The [independent review](../../analysis/reports/2026-12-12-pr51-approval.md) checks each task against its criteria. [T-085](../../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md) closed after the first successful main run on `c9f97e2` and explicit authorization. The fixed QEMU scope does not confer Pi 4 parity. The [D8 contract](phase-d.md#milestone-d8--qemu-parity-on-pi-4) now includes all five milestones.
 
 ## ADR ledger for Phase C
 
-The five milestone decisions retain their original task mapping. The PR 51 review added scoped decisions on [cooperative masks](../../decisions/0055-cooperative-interrupt-mask.md) and [pinned timer ownership](../../decisions/0056-pinned-timer-handles.md).
+The five milestone decisions retain their original task mapping. The PR 51 review added scoped decisions on [cooperative masks](../../decisions/0055-cooperative-interrupt-mask.md), [pinned timer ownership](../../decisions/0056-pinned-timer-handles.md) and [one isolated owner per boot](../../decisions/0057-phase-c-isolated-owner.md).
 
 > **Identity workflow (2026-10-13).** Under Accepted [ADR-0043](../../decisions/0043-documentation-corpus-consistency.md), each row below defines one stable milestone-plus-purpose planning identity. Assign the actual four-digit number only when filing via [write-adr](../../../.agents/skills/write-adr/SKILL.md); preserve the purpose identity as a historical alias in that record and link its ledger row to the filed ADR. Historical numeric aliases/notes below are evidence, not current allocations or reservations. All five records were Accepted before their implementations. The acceptance criteria refer to the corresponding filed record; the planning identity itself has no ADR status or implementation authorization.
 
@@ -196,7 +196,7 @@ Items identified during Phase B closure that survive into Phase C:
 
 ## Phase C readiness index
 
-The last column records reviewed local dispositions on the [integrated source](../../analysis/reports/2026-12-12-phase-c-verification.md). The original observations, sequences and owner links remain traceable. The applicable Accepted decision and the narrower current disposition govern where they differ from a historical suggestion. No row grants closure authority.
+The last column records reviewed dispositions for the [integrated source](../../analysis/reports/2026-12-12-pr51-merged-source.md). The original observations, sequences and owner links remain traceable. The applicable Accepted decision and the narrower current disposition govern where they differ from a historical suggestion. No row grants closure authority.
 
 The C1 boot gate requires safe StaticCell sharing, shared PMM allocation and exclusive same-address-space table mutation before `CPU_ON`. Local interrupt masking controls same-core reentrancy. Shared resources also require a cross-core ownership and synchronization proof.
 

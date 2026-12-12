@@ -2,8 +2,9 @@
 
 - **Phase:** C
 - **Milestone:** C4
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-12-12
+- **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-082](T-082-enable-preemptive-scheduling.md)
 - **Informs:** [T-084](T-084-complete-cross-core-memory-protocol.md)
@@ -61,3 +62,4 @@ The proposal is filed as [ADR-0053](../../../decisions/0053-cross-core-ipc.md). 
 | 2026-12-12 | Codex | ADR-0053 simulation mapping in row order. 1–2 → host `delivery_and_idle_interleavings`, real pending/yield handoff and UNSAFE-2026-0043/0044. 3 → `exact_owner_controls_wait_cancel_and_delivery_through_retry` and pinned dispatcher tests. 4 → directed routing and completion tests, banked GIC traces, timer-disabled positives and withheld-notification negatives for work and stop. 5 → panic inside the domain, post-commit fault, contending peer, failure during normal stop and missing-report controls. Audit rows 1–5 against UNSAFE-2026-0019, 0035, 0040–0044 and planned 0045. Reassess ADR-0034 with the actual C4 grants before exposure. |
 | 2026-12-12 | Independent design reviewers | [Code](../../reviews/code-reviews/2026-12-12-phase-c-wake-design.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-wake-design.md) reviewed ADR-0053 in two rounds. Implementation gates remain open. |
 | 2026-12-12 | Codex and two independent rounds | [Implementation, evidence and corrections](../../reviews/code-reviews/2026-12-12-phase-c-remote.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-remote.md). In Review pending maintainer integration. |
+| 2026-12-12 | Codex, after maintainer authorization | Done after the [independent approval review](../../reports/2026-12-12-pr51-approval.md) and [PR 51 merge and first-main checks](../../reports/2026-12-12-pr51-merged-source.md) at `c9f97e2`. |

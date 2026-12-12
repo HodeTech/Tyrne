@@ -4,7 +4,7 @@ This folder describes **how Tyrne is designed and implemented**. Decisions expla
 
 ## Status
 
-Nine indexed chapters are Accepted. Two planned chapters cover drivers and service composition. [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md) checked all nine existing chapters against the integrated B.2 candidate and updated their freshness markers. Phase B.2 closed on 2026-12-12. [PR 51](https://github.com/HodeTech/Tyrne/pull/51) integrated Phase C on QEMU. See [current focus](../roadmap/current.md).
+Nine indexed chapters are Accepted. Two planned chapters cover drivers and service composition. [T-075](../analysis/tasks/phase-b2/T-075-phase-b2-closure.md) checked all nine existing chapters against the integrated B.2 candidate and updated their freshness markers. Phase B.2 closed on 2026-12-12. [PR 51 verification](../analysis/reports/2026-12-12-pr51-merged-source.md#architecture-and-review-inventory) closed Phase C on QEMU. See [current focus](../roadmap/current.md).
 
 ## Index
 

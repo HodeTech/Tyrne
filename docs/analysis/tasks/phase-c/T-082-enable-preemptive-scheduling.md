@@ -2,8 +2,9 @@
 
 - **Phase:** C
 - **Milestone:** C3
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-12-12
+- **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-081](T-081-verify-asynchronous-interrupt-context.md)
 - **Informs:** [T-083](T-083-implement-cross-core-ipc.md)
@@ -59,3 +60,4 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Codex and two independent rounds | [Implementation, evidence and corrections](../../reviews/code-reviews/2026-12-12-phase-c-preempt.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-preempt.md). In Review pending maintainer integration. |
+| 2026-12-12 | Codex, after maintainer authorization | Done after the [independent approval review](../../reports/2026-12-12-pr51-approval.md) and [PR 51 merge and first-main checks](../../reports/2026-12-12-pr51-merged-source.md) at `c9f97e2`. |

@@ -5,6 +5,8 @@
 - **Period:** [Preflight](2026-12-12-phase-c-preflight.md) through the [C5 review](2026-12-12-phase-c5.md) and T-085 on 2026-12-12.
 - **Participants:** Codex assembled the business record in five sequential roles, drawing on the separate milestone reviews. The [corrective review](../../reports/2026-12-12-pr51-recheck.md#independent-review-record) records independent review sessions as orchestration attestations. Maintainer review remains open.
 
+> **Pre-merge checkpoint.** The [closure review](2026-12-12-phase-c-closure.md) records the later completion decision and the D8 handoff.
+
 ## What landed
 
 The nine [tasks](../../tasks/phase-c/README.md) now have a common test baseline. T-077 through T-079 admit and observe secondaries. T-080 pins execution state. T-081 and T-082 qualify asynchronous return and exercise rotation. T-083 and T-084 demonstrate directed delivery and safe retirement of the isolated translation inventory. The [commit map and controls](../../reports/2026-12-12-phase-c-verification.md#review-map) distinguish ordinary, qualification and combined workloads.

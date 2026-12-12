@@ -2,8 +2,9 @@
 
 - **Phase:** C
 - **Milestone:** C1
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-12-12
+- **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-078](T-078-establish-bootstrap-ownership.md)
 - **Informs:** [T-080](T-080-establish-per-core-task-ownership.md)
@@ -58,6 +59,7 @@ PC-03/06/09/10. Do not infer core entry from --smp cardinality, WFE from PSCI OF
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Codex and two independent rounds | [Implementation, guest evidence and corrections](../../reviews/code-reviews/2026-12-12-phase-c-startup.md), [security](../../reviews/security-reviews/2026-12-12-phase-c-startup.md) and [C1 review](../../reviews/business-reviews/2026-12-12-phase-c1.md). In Review pending maintainer integration. |
+| 2026-12-12 | Codex, after maintainer authorization | Done after the [independent approval review](../../reports/2026-12-12-pr51-approval.md) and [PR 51 merge and first-main checks](../../reports/2026-12-12-pr51-merged-source.md) at `c9f97e2`. |
 
 ## PR 51 clarification, 2026-12-12
 

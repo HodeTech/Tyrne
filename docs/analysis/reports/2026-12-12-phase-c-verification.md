@@ -1,5 +1,7 @@
 # Phase C integration and hardware handoff
 
+> **Historical checkpoint.** The [PR 51 closure record](2026-12-12-pr51-merged-source.md) resolves the integration and authorization items below. The measurements, limits and verdicts remain specific to the revisions cited here.
+
 **Local result on 2026-12-12.** The C1–C5 candidate passed all 14 local gate groups on `development`. [T-085](../tasks/phase-c/T-085-verify-phase-c-integration.md) remains In Review. This is the pre-PR evidence under [ADR-0049](../../decisions/0049-phase-c-reviewed-delivery.md). It grants neither phase closure nor hardware parity.
 
 ## Review map

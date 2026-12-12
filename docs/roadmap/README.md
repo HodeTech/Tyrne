@@ -7,6 +7,10 @@ The roadmap is **the plan** — what we intend to build and in what order. It an
 
 The plan is separate from the work. Individual tasks and reviews live under [`../analysis/`](../analysis/) and are cross-linked from here. See [ADR-0013](../decisions/0013-roadmap-and-planning.md) for the rationale behind this split.
 
+**Phase C closed on 2026-12-12.** [PR 51 verification](../analysis/reports/2026-12-12-pr51-merged-source.md) sets the [D8 hardware baseline](phases/phase-d.md#milestone-d8--qemu-parity-on-pi-4). [T-086](../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md) is the first D1 draft.
+
+**Earlier checkpoints.** These entries record the state at delivery. See [current focus](current.md) for live status.
+
 **Phase B.2 closed on 2026-12-12.** [Merged-source verification](../analysis/reports/2026-12-12-pr50-merged-source.md) establishes the baseline for [Phase C](phases/phase-c.md). See [current focus](current.md).
 
 **Track B.2-1 completion (2026-10-12):** The [eight-step sequence](../analysis/tasks/phase-b2/README.md) is merged in [PR #48](https://github.com/HodeTech/Tyrne/pull/48); T-030–T-037 are Done with maintainer authorization. Both fresh rounds per step and verified fixes are recorded. First-main CI and default-branch performance dispatch passed; the [post-merge retrospective](../analysis/reviews/business-reviews/2026-10-12-phase-b2-track1-completion.md) records the evidence and remaining scope. Next candidate: HIGH T-038 (Ready, not started). The whole Phase B.2 exit bar still gates C and D.

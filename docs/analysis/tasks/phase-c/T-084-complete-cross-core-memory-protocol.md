@@ -2,8 +2,9 @@
 
 - **Phase:** C
 - **Milestone:** C5
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-12-12
+- **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-083](T-083-implement-cross-core-ipc.md)
 - **Informs:** [T-085](T-085-verify-phase-c-integration.md)
@@ -62,3 +63,4 @@ The proposal is filed as [ADR-0054](../../../decisions/0054-shared-translation-c
 | 2026-12-12 | Codex and two independent rounds | [Implementation, evidence and corrections](../../reviews/code-reviews/2026-12-12-phase-c-memory.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-memory.md). In Review pending maintainer integration. |
 | 2026-12-12 | Codex, planned verification | [ADR-0057](../../../decisions/0057-phase-c-isolated-owner.md) rows 1–2 → forced weak outcomes, second claim after drop and linked debug/release claim bounds. Row 3 → zero generation and live duplicate rejection. Row 4 → wrong identity, live leaves and failed completion preserve the registration. Row 5 → same-root reuse and stale tag rejection. Real detach, final sweep and post-guard PMM handling use UNSAFE-2026-0047 and UNSAFE-2026-0049 plus the memory guest matrix. |
 | 2026-12-12 | Codex, ADR-0057 verification | At `ff81d4f`, rows 1–2 passed in `claim_has_a_finite_exclusive_budget` and `production_claim_survives_drop` plus the four linked C5 images. Row 3 passed the zero-generation, duplicate-root and populated-candidate controls. Row 4 passed `isolated_generation_and_retirement_require_driver_completion` and the live-leaf and cross-domain rejections. Row 5 passed `isolated_same_root_reuse_and_partial_batches` and the [guest matrix](../../reports/2026-12-12-pr51-second-review.md). |
+| 2026-12-12 | Codex, after maintainer authorization | Done after the [independent approval review](../../reports/2026-12-12-pr51-approval.md) and [PR 51 merge and first-main checks](../../reports/2026-12-12-pr51-merged-source.md) at `c9f97e2`. |

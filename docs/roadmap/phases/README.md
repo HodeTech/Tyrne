@@ -11,7 +11,7 @@ The plan is a **sequence**, not a schedule: there are no dates. Later phases are
 | [A](phase-a.md) | Kernel core on QEMU `virt` | Detailed | Two kernel tasks exchange IPC messages under capability control on QEMU. |
 | [B](phase-b.md) | Real userspace | Detailed | A userspace task runs in its own address space and makes syscalls. |
 | [B.2](phase-b2.md) | Consolidation & hardening (bridge) | Detailed | CI enforces every claimed gate; docs reflect Phase B's closure; the review-surfaced correctness/robustness/quality defects are fixed. **Mandatory gate before Phase C** (and D), per [ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md); the gate passed on 2026-12-12. |
-| [C](phase-c.md) | Multi-core | Detailed | Preemptive scheduler across two or more cores with working cross-core IPC. |
+| [C](phase-c.md) | Multi-core | Detailed | Preemptive execution on two or more cores with cross-core IPC, translation completion and safe backing reuse. |
 | [D](phase-d.md) | Raspberry Pi 4 (first real hardware) | Detailed | `bsp-pi4` boots on a real Pi 4 at feature parity with QEMU virt. |
 | [E](phase-e.md) | Driver model and essential services | Medium | Userspace drivers + log + storage + filesystem + network services composed. |
 | [F](phase-f.md) | Smart-home deployment | Medium | A real Tyrne-firmware device running in the maintainer's smart home. |
@@ -20,7 +20,7 @@ The plan is a **sequence**, not a schedule: there are no dates. Later phases are
 | [I](phase-i.md) | Mobile | Light | First prototype boot on phone-class hardware. |
 | [J](phase-j.md) | AI-native userspace layer (opt-in) | Sketch | Optional AI-integrated features running entirely in userspace above the kernel's trust boundary. Per [ADR-0015](../../decisions/0015-ai-integration-stance.md). |
 
-**Where we are (2026-12-12).** [Phase B.2 closed](../../analysis/reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. [Phase C](phase-c.md) is active. See [current work](../current.md).
+**Where we are (2026-12-12).** [Phase B.2 closed](../../analysis/reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. [Phase C closed](../../analysis/reports/2026-12-12-pr51-merged-source.md) at `c9f97e2`. [Phase D](phase-d.md) is in planning for Pi 4. See [current work](../current.md).
 
 ## Dependency sketch
 

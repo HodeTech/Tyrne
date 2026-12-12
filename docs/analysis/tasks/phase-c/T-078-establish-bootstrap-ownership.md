@@ -2,8 +2,9 @@
 
 - **Phase:** C
 - **Milestone:** C1
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-12-12
+- **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-077](T-077-decide-secondary-start-contract.md)
 - **Informs:** [T-079](T-079-start-secondary-cores.md)
@@ -58,3 +59,4 @@ PC-01/02/05/09. A host interleaving test does not verify architectural barriers 
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Independent code and security reviewers | [Both code rounds and linked evidence](../../reviews/code-reviews/2026-12-12-phase-c-ownership.md) and [security verdict](../../reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve the revised implementation through `03bad2d`. No peer dispatch. |
+| 2026-12-12 | Codex, after maintainer authorization | Done after the [independent approval review](../../reports/2026-12-12-pr51-approval.md) and [PR 51 merge and first-main checks](../../reports/2026-12-12-pr51-merged-source.md) at `c9f97e2`. |

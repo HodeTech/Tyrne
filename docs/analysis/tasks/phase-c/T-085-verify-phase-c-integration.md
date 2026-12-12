@@ -2,8 +2,9 @@
 
 - **Phase:** C
 - **Milestone:** C5
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-12-12
+- **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-084](T-084-complete-cross-core-memory-protocol.md)
 - **Informs:** [Phase C closure](../../../roadmap/phases/phase-c.md#phase-c-closure), [T-086](../phase-d/T-086-decide-pi4-boot-flow.md) as a comparison baseline and [D8 hardware parity](../../../roadmap/phases/phase-d.md#milestone-d8--qemu-parity-on-pi-4)
@@ -28,7 +29,7 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 - [x] A combined bounded QEMU matrix uses one core for compatibility/control cases and 2/4 cores to demonstrate unique rendezvous, non-yielding preemption, state preservation, core-local timer/EOI, idle wake, capability-gated EL0 remote IPC, stop behavior and cross-core memory completion/reuse. Record unexpected-fault counts, rejection controls and the applicable debug/release/console combinations.
 - [x] Reconcile all source audit tags and unsafe entries in both directions, lock/IRQ/switch contracts and architecture/threat documentation. Resolve or record exposure-bound dispositions for lifecycle, finite generations, revocation, kernel section permissions, loader trust and stack limits.
 - [x] File business, separate security and performance reviews under the existing master plans, complete required correction rounds and index their artifacts. Preserve the five milestone review records; bind the final integrated verdict to the actual reviewed source.
-- [ ] The closure report declares the exact C/D baseline and hardware validation owed by D8, with actionable carry-forwards and triggers. Record PR/merge/first-main evidence and explicit maintainer completion authorization before changing Phase C to Closed or this integration task to Done. Earlier C tasks follow their ordinary reviewed completion gates.
+- [x] The closure report declares the exact C/D baseline and hardware validation owed by D8, with actionable carry-forwards and triggers. Record PR/merge/first-main evidence and explicit maintainer completion authorization before changing Phase C to Closed or this integration task to Done. Earlier C tasks follow their ordinary reviewed completion gates.
 
 ## Out of scope
 
@@ -61,10 +62,11 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 | 2026-12-12 | integration_r1_code, integration_r1_security, integration_r1_evidence | Reviewed `4cb5913`, then approved the corrections at `35bd4e6`. The [packet](../../reports/2026-12-12-phase-c-verification.md) now binds the rerun, including the readback witnesses, active audit reconciliation and recorded host retry. |
 | 2026-12-12 | integration_r2_code and integration_r2_security | Rechecked `41d1697` with the pending-probe order forced, a pinned single-CPU harness and the relative identity contract clarified. The [recheck](../../reports/2026-12-12-phase-c-verification.md#second-round-recheck) records the affected reruns. |
 | 2026-12-12 | Fresh second round | [Code and evidence](../../reviews/code-reviews/2026-12-12-phase-c-integration.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-integration.md) record both independent verdicts. Local integration review complete. Maintainer PR review, merge, first-main verification and explicit completion authorization remain open. |
+| 2026-12-12 | Codex, after maintainer authorization | Done after the [independent approval review](../../reports/2026-12-12-pr51-approval.md) and [PR 51 merge and first-main checks](../../reports/2026-12-12-pr51-merged-source.md) at `c9f97e2`. |
 
 ## PR 51 clarification, 2026-12-12
 
-[PR 51 recheck](../../reports/2026-12-12-pr51-recheck.md) and [control coverage](../../reports/2026-12-12-phase-c-checklist.md). ADR-0055 steps 0–4 map to admission, saved masks, exception origin, handoff and idle selection. ADR-0056 steps 1–4 map to the owner arm, cancel, re-arm and foreign-handle controls. Maintainer review, merge, first-main verification and explicit closure authorization remain outstanding.
+[PR 51 recheck](../../reports/2026-12-12-pr51-recheck.md) and [control coverage](../../reports/2026-12-12-phase-c-checklist.md). ADR-0055 steps 0–4 map to admission, saved masks, exception origin, handoff and idle selection. ADR-0056 steps 1–4 map to the owner arm, cancel, re-arm and foreign-handle controls. Maintainer review, merge, first-main verification and explicit closure authorization were still outstanding at that checkpoint.
 
 ## PR 51 scope decisions, 2026-12-12
 
@@ -77,4 +79,12 @@ The [delivery rider](../../../decisions/0049-phase-c-reviewed-delivery.md#delive
 
 ## PR 51 second review, 2026-12-12
 
-The [second corrective review](../../reports/2026-12-12-pr51-second-review.md) binds the two rounds to their source revisions and records the outcomes of the approved scope checks. The [current 33 controls](../../reports/2026-12-12-phase-c-checklist.md#second-corrective-candidate) retain the fixed-workload exhaustion limitation. All nine tasks stay In Review through maintainer integration.
+The [second corrective review](../../reports/2026-12-12-pr51-second-review.md) binds the two rounds to their source revisions and records the outcomes of the approved scope checks. The [current 33 controls](../../reports/2026-12-12-phase-c-checklist.md#second-corrective-candidate) retain the fixed-workload exhaustion limitation. At this checkpoint all nine tasks remained In Review pending integration.
+
+## Completion, 2026-12-12
+
+The maintainer merged [PR 51](https://github.com/HodeTech/Tyrne/pull/51) as `c9f97e2` and then explicitly authorized completion.
+The [first main run](https://github.com/HodeTech/Tyrne/actions/runs/49019702402) passed on attempt one.
+The [closure record](../../reports/2026-12-12-pr51-merged-source.md) discharges the final criterion, records the squash trailer limitation and fixes the C/D comparison tree.
+The [business review](../../reviews/business-reviews/2026-12-12-phase-c-closure.md) includes the merged UART trace.
+D8 must verify the full C1–C5 contract on physical hardware.

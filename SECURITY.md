@@ -4,7 +4,7 @@ Tyrne is a security-oriented operating system project. Even while it is in pre-a
 
 ## Project status and guarantees
 
-Tyrne is **pre-alpha**: no production use is supported and no security guarantees are made for the current tree. Phase B closed on 2026-06-01. The kernel boots on QEMU `virt` aarch64 and runs its first EL0 userspace task. Phase B.2 closed on 2026-12-12. Phase C is in [local integration review](docs/analysis/reports/2026-12-12-phase-c-verification.md). See [current focus](docs/roadmap/current.md) for active work and the [security model](docs/architecture/security-model.md) for the architectural threat model; design goals there must be distinguished from the implementation limits below.
+Tyrne is **pre-alpha**: no production use is supported and no security guarantees are made for the current tree. Phase B closed on 2026-06-01. The kernel boots on QEMU `virt` aarch64 and runs its first EL0 userspace task. Phase B.2 closed on 2026-12-12. [Phase C closed](docs/analysis/reports/2026-12-12-pr51-merged-source.md) for fixed, trusted QEMU workloads. Physical validation remains open. See [current focus](docs/roadmap/current.md) for active work and the [security model](docs/architecture/security-model.md) for the architectural threat model; design goals there must be distinguished from the implementation limits below.
 
 ## Current EL0 boundary and limits
 

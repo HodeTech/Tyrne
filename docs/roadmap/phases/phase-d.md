@@ -1,14 +1,16 @@
 # Phase D — Raspberry Pi 4 (first real hardware)
 
+> **D1 planning, 2026-12-12.** [B.2 closed](../../analysis/reports/2026-12-12-pr50-merged-source.md) and [C closed](../../analysis/reports/2026-12-12-pr51-merged-source.md). [T-086](../../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md) and its dependent [T-087](../../analysis/tasks/phase-d/T-087-scaffold-pi4-bsp.md) are Draft. No Pi 4 code or board result is claimed. The following planning notes preserve the original gate.
+
 > **Planning clarification (2026-10-13).** Live planned ADRs use the stable purpose identities in this file's ledger under Accepted [ADR-0043](../../decisions/0043-documentation-corpus-consistency.md). This supersedes only the tentative-number/re-sequencing statements in the dated 2026-10-11 snapshot below. The Phase B.2 implementation gate remains unchanged; real governance ADR-0040 remains numeric.
 
 > **Gate (2026-10-11):** no Phase D milestone opens and no Phase D implementation task leaves `Draft` while [Phase B.2](phase-b2.md) is open ([ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md), rule 2). The ADR numbers in this file's ledger are tentative placeholders that still collide with Phase C's; task T-054 re-sequences them.
 
-**Exit bar:** `bsp-pi4` boots on a real Pi 4 at parity with a declared, source-bound QEMU baseline: all Phase A/B features, plus the Phase C features actually integrated into that baseline. If C is complete at D8 review, full C hardware parity is required. If C is incomplete during C/D overlap, D8 records the excluded C scope and its hardware-validation follow-up; no full Phase C parity is claimed before that verification.
+**Exit bar:** `bsp-pi4` boots on a real Pi 4 with the demonstrated Phase A and B features and the full Phase C exit contract. Use the [merged QEMU source](../../analysis/reports/2026-12-12-pr51-merged-source.md#hardware-handoff) and account for subsequent changes at D8.
 
 **Scope:** A second BSP (`bsp-pi4`) with its own reset, UART, timer, GIC-400, MMU setup; a DTB parser (`tyrne-dt`) so the kernel learns board topology at runtime; SD-card boot. HAL traits that worked for QEMU continue to work; differences are isolated to the BSP.
 
-**Out of scope:** Pi-specific drivers beyond what the kernel needs to boot (those belong in Phase E's driver model); Wi-Fi (blob-dependent, deferred); multi-core on Pi when the declared parity baseline excludes C. Claiming full C parity requires explicit multi-core/preemption/IPC/memory-protocol validation in D8; it does not follow automatically from sharing HAL code.
+**Out of scope:** Drivers beyond boot and board qualification belong to Phase E. Wi-Fi remains deferred. Sharing HAL code alone cannot establish multicore parity.
 
 ---
 
@@ -139,21 +141,21 @@ The kernel image, along with firmware, `config.txt`, and any boot files, is plac
 
 ## Milestone D8 — QEMU parity on Pi 4
 
-The [T-085 handoff](../../analysis/reports/2026-12-12-phase-c-verification.md#hardware-handoff) identifies the full local C candidate and physical validation matrix. B.2 closed on 2026-12-12. Confirm the actual integrated source at D8 and account for any later changes. The candidate grants no hardware credit.
+The [T-085 handoff](../../analysis/reports/2026-12-12-pr51-merged-source.md#hardware-handoff) sets the integrated QEMU baseline at `c9f97e28c20399f2e90ebbfde4af521801da0604`. Record any subsequent changes on the exact source used for D8.
 
-Validate the declared integrated QEMU source baseline on Pi 4. C/D overlap is permitted after B.2; freeze and name the included C scope instead of inferring it from a phase label.
+Validate that baseline on the declared Pi 4 revision with the actual firmware, build profiles and image digests.
 
 ### Sub-breakdown
 
 1. **Run the two-task IPC demo** (A6) on Pi 4.
 2. **Run the first userspace "hello"** (B6) on Pi 4.
-3. **For included Phase C scope:** validate secondary startup, asynchronous state preservation, preemption, multi-core IPC/idle wake and the mapping-invalidation/backing-lifetime protocol on Pi 4. If C is incomplete, record the excluded scope and an owned hardware-verification trigger before any later full-C-parity claim.
+3. **Exercise C1–C5 on the board.** Verify secondary startup, per-core ownership, asynchronous state preservation, preemption, remote IPC, idle wake, fault stop and the mapping-invalidation and backing-lifetime protocol.
 4. **Business review.**
 
 ### Acceptance criteria
 
-- A6/B6 and every C feature in the declared baseline produce their expected hardware behavior with exact source/build identity and rejection controls. QEMU traces alone do not close hardware obligations; excluded C scope has an owned follow-up.
-- If Phase C is complete at D8 review, validate its full exit contract on hardware; an older baseline cannot waive that scope. If it is incomplete, the review explicitly owns the later hardware-verification follow-up.
+- A6/B6 and C1–C5 produce their expected hardware behavior with exact source and build identity, negative controls and retained physical observations.
+- Verify the full C exit contract on hardware. An older baseline cannot waive any part of it.
 - Review records any hardware-specific learnings for future BSPs.
 
 ### Phase D closure
@@ -189,6 +191,8 @@ The former tentative-number workflow is superseded by the dated identity workflo
 ---
 
 ## Review-derived work items (2026-07-15 full-repository review)
+
+> **Historical inventory.** These findings describe the July source. Reconcile them against the [C closure record](../../analysis/reports/2026-12-12-pr51-merged-source.md) at the corresponding hardware milestone. The current QEMU paths already have dedicated checks for returning register state, activation, timer ownership and full SGI acknowledgement. Physical qualification remains due.
 
 The 2026-07-15 full-repository review turned up a cluster of aarch64 hardware-correctness findings in `hal/` and `bsp-qemu-virt/` that are, without exception, **silent on QEMU `virt`** — the emulator either doesn't model the trapping/timing/register behaviour precisely enough to expose them, or the current single-task/single-core demo workload never exercises the code path that would. None of them have caused an observed failure to date. All of them are the kind of gap that turns into a boot hang, a silent data leak across an address-space or privilege boundary, or a hard-to-diagnose corruption the first time the same code runs against real GIC-400/PL011/MMU silicon on a Pi 4 — several are explicitly inherited wholesale by `bsp-pi4` per Milestone D5's "inherits VMSAv8 from QEMU's impl" and Milestone D2's "differs from `bsp-qemu-virt`'s GICv2 only in base addresses and board specifics." They are grouped below into three epics and must be resolved as part of Phase D hardware bring-up, not deferred past it. A **Polish & excellence** subsection follows with the review's non-defect quality findings routed to this phase.
 

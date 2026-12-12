@@ -2,8 +2,9 @@
 
 - **Phase:** C
 - **Milestone:** C1
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-12-12
+- **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-074](../phase-b2/T-074-phase-c-readiness-sweep.md), [T-075](../phase-b2/T-075-phase-b2-closure.md)
 - **Informs:** [T-078](T-078-establish-bootstrap-ownership.md)
@@ -57,6 +58,7 @@ PC-01/02/03/10/12. This task owns the opening baseline refresh; later tasks refe
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Opening comparison | [PR 50 exact merged baseline](../../reports/2026-12-12-pr50-merged-source.md) and [independent verification](../../reports/2026-12-12-pr50-approval.md) complete. The separate QMP observation establishes the startup conditions only. |
 | 2026-12-12 | Delegated decision | [Code](../../reviews/code-reviews/2026-12-12-phase-c-start-design.md) reviewed through `349a92e`. Original [security R2](../../reviews/security-reviews/2026-12-12-phase-c-start-design.md) reviewed through `3505247`. The later independent delta recheck through `349a92e` is linked below. Accepted C1 design. Rows 1, 3–5 require T-079 tests and entry audit, row 2 also requires T-078 PMM, storage and table reservation checks. |
+| 2026-12-12 | Codex, after maintainer authorization | Done after the [independent approval review](../../reports/2026-12-12-pr51-approval.md) and [PR 51 merge and first-main checks](../../reports/2026-12-12-pr51-merged-source.md) at `c9f97e2`. |
 
 ## PR 51 clarification, 2026-12-12
 

@@ -2,8 +2,9 @@
 
 - **Phase:** C
 - **Milestone:** C3
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-12-12
+- **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-080](T-080-establish-per-core-task-ownership.md)
 - **Informs:** [T-082](T-082-enable-preemptive-scheduling.md)
@@ -60,3 +61,4 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 | 2026-12-12 | Codex | ADR-0052 simulation mapping in row order. 1. Admission and first-entry observations. 2. EL0 and EL1 IRQ, register, stack and spurious controls. 3–5. T-082 rotation, suspension, retirement, idle and stop tests. |
 | 2026-12-12 | Independent design reviewers | [Code](../../reviews/code-reviews/2026-12-12-phase-c-scheduler-design.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-scheduler-design.md) reviewed ADR-0052 in two rounds. Implementation gates remain open. |
 | 2026-12-12 | Codex and two independent rounds | [Implementation, evidence and corrections](../../reviews/code-reviews/2026-12-12-phase-c-irq.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-irq.md). In Review pending maintainer integration. |
+| 2026-12-12 | Codex, after maintainer authorization | Done after the [independent approval review](../../reports/2026-12-12-pr51-approval.md) and [PR 51 merge and first-main checks](../../reports/2026-12-12-pr51-merged-source.md) at `c9f97e2`. |

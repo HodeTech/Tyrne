@@ -2,8 +2,9 @@
 
 - **Phase:** C
 - **Milestone:** C2
-- **Status:** In Review
+- **Status:** Done
 - **Created:** 2026-12-12
+- **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-079](T-079-start-secondary-cores.md)
 - **Informs:** [T-081](T-081-verify-asynchronous-interrupt-context.md)
@@ -61,6 +62,7 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 | 2026-12-12 | Codex | ADR-0051 simulation mapping in row order. 1. Local bank tests and guest markers. 2. Duplicate registration and rollback controls. 3. TTBR switch audit and guest SVC. 4. Stale binding and fallback tests. 5. Retirement tests and exit audit. |
 | 2026-12-12 | Independent design reviewers | [Code](../../reviews/code-reviews/2026-12-12-phase-c-local-design.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-local-design.md) reviewed ADR-0051 in two rounds. Implementation gates remain open. |
 | 2026-12-12 | Codex and two independent rounds | [Implementation, evidence and corrections](../../reviews/code-reviews/2026-12-12-phase-c-local.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-local.md). In Review pending maintainer integration. |
+| 2026-12-12 | Codex, after maintainer authorization | Done after the [independent approval review](../../reports/2026-12-12-pr51-approval.md) and [PR 51 merge and first-main checks](../../reports/2026-12-12-pr51-merged-source.md) at `c9f97e2`. |
 
 ## PR 51 clarification, 2026-12-12
 

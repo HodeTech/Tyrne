@@ -4,7 +4,7 @@ Task-oriented walkthroughs for contributors and users of Tyrne. Guides answer â€
 
 ## Status
 
-Tyrne is pre-alpha. Phases B and B.2 are complete. [Phase C](../roadmap/phases/phase-c.md) is active. QEMU boots the cooperative IPC demo and the first EL0 task today. The available-guide inventory below contains all five substantive guide files; this README is their index, not a sixth guide.
+Tyrne is pre-alpha. Phases B and B.2 are complete. [Phase C](../roadmap/phases/phase-c.md) closed on QEMU. [Phase D](../roadmap/phases/phase-d.md) is in planning. QEMU boots the cooperative IPC demo and the first EL0 task today. The available-guide inventory below contains all five substantive guide files; this README is their index, not a sixth guide.
 
 ## Available guides
 

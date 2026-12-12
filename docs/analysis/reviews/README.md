@@ -6,6 +6,8 @@ Reviews are **event-triggered**, not calendar-triggered. See each type's README 
 
 ## Review families
 
+Start with the [Phase C closure review](business-reviews/2026-12-12-phase-c-closure.md), the [independent task audit](../reports/2026-12-12-pr51-approval.md) and the [verified merge](../reports/2026-12-12-pr51-merged-source.md) for the final disposition of PR 51.
+
 For the [Phase C integration packet](../reports/2026-12-12-phase-c-verification.md), see the [milestone summary](business-reviews/2026-12-12-phase-c-integration.md), [code and evidence verdict](code-reviews/2026-12-12-phase-c-integration.md), [security assessment](security-reviews/2026-12-12-phase-c-integration.md) and [performance comparisons](performance-optimization-reviews/2026-12-12-phase-c-integration.md). Each milestone links its own design and implementation reviews.
 
 | Type | Folder | Concern | Trigger |

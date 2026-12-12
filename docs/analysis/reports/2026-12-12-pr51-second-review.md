@@ -1,5 +1,7 @@
 # PR 51 second corrective review
 
+> **Historical checkpoint.** The [PR 51 closure record](2026-12-12-pr51-merged-source.md) resolves the integration and authorization items below. The measurements, limits and verdicts remain specific to the revisions cited here.
+
 On 2026-12-12 the review compared `fbd2ff229b48649e74c4bce7a5756dd43c94409a` with executable and tooling revision `ff81d4f5bcef4ec37104597507031d8abfa8c1ef`, tree `84f1bc4f5e1a56a49fbeee5c72e27ca420eceb6e`. The [PR](https://github.com/HodeTech/Tyrne/pull/51) base is `ad62fcad9c2e32721e55745b757413b25b05d5e3`. The [ARM64 Miri follow-up](#arm64-miri-fixture-follow-up) covers the only subsequent code change, a host test at `791fc79`. [T-085](../tasks/phase-c/T-085-verify-phase-c-integration.md) still requires maintainer integration, the merged revision, its first main CI and explicit closure authorization. All nine tasks remain In Review.
 
 ## Review history

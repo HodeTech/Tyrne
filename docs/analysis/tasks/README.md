@@ -23,7 +23,9 @@ Task IDs (`T-NNN`) are sequential **across the whole project**, not restarted pe
 
 **Phase B.2 Track B.2-2 (2026-10-16):** Track B.2-2 / T-045–T-056 is Done after maintainer-authorized [PR49](https://github.com/HodeTech/Tyrne/pull/49) merge and verified first-main gates. The [completion retrospective](../reviews/business-reviews/2026-10-16-phase-b2-track2-completion.md) records all twelve delivered tasks, 161 checked criteria, completed evidence-retention maintenance and source-bound validation. Phase B.2 has 20 Done / 19 Ready / 7 Draft tasks; 26 remain unimplemented. HIGH T-038 is next, Ready and unstarted. Track B.2-1 remains Done; Phase B.2 stays Active and continues to gate C/D.
 
-**Phase B.2 completion (2026-12-12).** All 47 tasks are Done. The [merged-source verification](../reports/2026-12-12-pr50-merged-source.md) completes the two earlier checkpoints. [Phase C](phase-c/README.md) is active.
+**Phase B.2 completion (2026-12-12).** All 47 tasks are Done. The [merged-source verification](../reports/2026-12-12-pr50-merged-source.md) completes the two earlier checkpoints. [Phase C](phase-c/README.md) followed.
+
+**Phase C completion (2026-12-12).** [PR 51 verification](../reports/2026-12-12-pr51-merged-source.md) closes T-077–T-085. [T-086](phase-d/T-086-decide-pi4-boot-flow.md) is the first Phase D draft. No task is In Progress.
 
 ## Status vocabulary
 
