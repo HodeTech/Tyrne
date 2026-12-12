@@ -90,13 +90,13 @@ All work stays on development. The maintainer explicitly authorized combined pub
 | [T-064](T-064-tyrne-user-api-polish.md) | Polish the `tyrne-user` API (CapWord, error decode, docs) | B.2-4 (+B.2-5) | In Review | T-063, T-037, T-038 |
 | [T-065](T-065-debug-console-feature-flag.md) | Gate `console_write` on a dedicated `debug-console` feature | B.2-4 | In Review | T-030 |
 | [T-066](T-066-bsp-syscall-context-extraction.md) | Extract the BSP syscall-context selection into a host-testable function | B.2-4 | In Review | — |
-| [T-067](T-067-adversarial-el0-smoke-image.md) | Add an adversarial EL0 userland image to the smoke suite | B.2-4 | Draft | T-034, T-037 |
+| [T-067](T-067-adversarial-el0-smoke-image.md) | Verify EL0 boundary checks and smoke evidence | B.2-4 | In Progress | T-034, T-037 |
 | [T-068](T-068-kernel-tests-and-nits-bundle.md) | Close kernel test gaps and clean up nits | B.2-4 | Ready | — |
 | [T-069](T-069-unsafe-log-corrections.md) | Correct the unsafe audit log entries | B.2-5 | Ready | — |
 | [T-070](T-070-trap-frame-offset-assertions.md) | Pin trap-frame layouts with `offset_of!` assertions | B.2-5 | In Review | — |
 | [T-071](T-071-unsafe-contract-hardening.md) | Make unsafe preconditions enforceable (`FrameProvider::alloc_frame`, `add_user_task`) | B.2-5 | In Review | — |
 | [T-072](T-072-doc-comment-hygiene.md) | Correct stale doc comments across kernel, HAL, and BSP | B.2-5 | Ready | T-042, T-062 |
-| [T-073](T-073-console-write-copy-path-performance-decision.md) | Decide the `console_write` copy-path performance items | B.2-6 | Draft | T-039 |
+| [T-073](T-073-console-write-copy-path-performance-decision.md) | Decide the `console_write` copy-path performance items | B.2-6 | In Progress | T-039 |
 | [T-074](T-074-phase-c-readiness-sweep.md) | Run the Phase C readiness sweep | readiness | Draft | T-033, T-034, T-047, T-054 |
 | [T-075](T-075-phase-b2-closure.md) | Close Phase B.2 | closure | Draft | all non-polish tasks |
 

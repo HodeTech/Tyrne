@@ -7,12 +7,12 @@ The live pointer to selected work, task states and review triggers. Dated banner
 
 - **Active phase:** [B.2 — Consolidation & Hardening](phases/phase-b2.md), mandatory whole-phase gate before C/D under [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md). Phase C and D remain gated.
 - **Selected track:** B.2-4 structural cleanup. Steps 4 through 8 passed both independent rounds.
-- **Active task:** None. Next planned [T-067](../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md).
+- **Active task:** [T-067](../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) — In Progress, grouped with T-073.
 - **Working branch:** development, as requested by the maintainer.
 - **Last completed work:** Track B.2-2 / T-045–T-056, Done on 2026-10-16 (Europe/Istanbul) after [PR49](https://github.com/HodeTech/Tyrne/pull/49) merge at `52fa323`, verified first-main gates and explicit authorization. Track B.2-1 / T-030–T-037 remains Done after PR48.
 - **Historical completion:** [T-029](../analysis/tasks/phase-b/T-029-perf-microbench.md), Phase 1 [PR #44](https://github.com/HodeTech/Tyrne/pull/44) and Phase 2 [PR #45](https://github.com/HodeTech/Tyrne/pull/45), both merged 2026-06-01. Its recovered dated banner is in the archive.
 - **Last completed milestone:** B6 / Phase B, closed by [PR #43](https://github.com/HodeTech/Tyrne/pull/43) on 2026-06-01 at `ca932ac`; b6-closure is merged and retired. No Phase B closure review remains pending.
-- **In review:** T-038–T-044, T-057–T-066, T-070 and T-071. **Phase inventory:** 46 tasks — 20 Done, 3 Ready, 19 In Review, 4 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
+- **In review:** T-038–T-044, T-057–T-066, T-070 and T-071. **Phase inventory:** 46 tasks — 20 Done, 3 Ready, 19 In Review, 2 In Progress, 2 Draft; see the [task index](../analysis/tasks/phase-b2/README.md).
 
 ### Selected task states
 
@@ -28,7 +28,7 @@ The live pointer to selected work, task states and review triggers. Dated banner
 | [T-064](../analysis/tasks/phase-b2/T-064-tyrne-user-api-polish.md) | In Review |
 | [T-065](../analysis/tasks/phase-b2/T-065-debug-console-feature-flag.md) | In Review |
 | [T-066](../analysis/tasks/phase-b2/T-066-bsp-syscall-context-extraction.md) | In Review |
-| [T-067](../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) | Draft |
+| [T-067](../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) | In Progress |
 | [T-068](../analysis/tasks/phase-b2/T-068-kernel-tests-and-nits-bundle.md) | Ready |
 
 ### Next work and review triggers

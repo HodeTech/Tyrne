@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-6
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-039](T-039-console-write-bounded-spin-and-length-cap.md)
@@ -17,11 +17,11 @@ As the maintainer, I want the two known redundant page-table walks in the user-c
 
 ## Context
 
-Opened under [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md). Track B.2-6 of [`phase-b2.md`](../../../roadmap/phases/phase-b2.md) holds two low-severity items that the source review itself calls deliberate: (1) `console_write` probes the whole user range with `probe_user_pages` and then, per chunk, `copy_from_user` probes and re-validates again (`kernel/src/syscall/dispatch.rs`, probe at lines 252-262 and the chunk loop to line 300), so every page is translated more than once; (2) `copy_from_user` and `copy_to_user` walk the page table twice per page — once in `probe_user_pages` (`kernel/src/syscall/user_access.rs` lines 140-170) and again in pass 2 (`:199` onward, translate at about `:213`). The phase's own acceptance rule is: "either fixed, or explicitly deferred with a one-line profiling note, once Track B.2-3's `console_write` length cap lands" — hence the dependency on [T-039](T-039-console-write-bounded-spin-and-length-cap.md), which bounds the worst-case iteration count. The only caller today is the debug-only `console_write`, so there is no production cost.
+Opened under [ADR-0040](../../../decisions/0040-phase-b2-consolidation-bridge.md). Track B.2-6 of [`phase-b2.md`](../../../roadmap/phases/phase-b2.md) holds two low-severity items that the source review itself calls deliberate: (1) `console_write` probes the whole user range with `probe_user_pages` and then, per chunk, `copy_from_user` probes and re-validates again (`kernel/src/syscall/dispatch.rs`, probe at lines 252-262 and the chunk loop to line 300), so every page is translated more than once; (2) `copy_from_user` and `copy_to_user` walk the page table twice per page — once in `probe_user_pages` (`kernel/src/syscall/user_access.rs` lines 140-170) and again in pass 2 (`:199` onward, translate at about `:213`). The phase's own acceptance rule is: "either fixed, or explicitly deferred with a one-line profiling note, once Track B.2-3's `console_write` length cap lands" — hence the dependency on [T-039](T-039-console-write-bounded-spin-and-length-cap.md), which bounds the worst-case iteration count. The only syscall caller today is the default-off `debug-console` feature.
 
 ## Acceptance criteria
 
-- [ ] A measurement is recorded before any change: cost of `console_write` and of the user-copy path at several lengths (a single byte, one page, and the cap from T-039), taken with the existing perf tooling (`tools/perf-harness.sh`, the `perf-bench` feature, the T-029 pattern) and the same-host control required by the [performance master plan](../../reviews/performance-optimization-reviews/master-plan.md); extend the micro-bench only if the existing ones cannot isolate the path.
+- [ ] A measurement is recorded before any change: cost of `console_write` and of the user-copy path at several lengths (one byte, one aligned page, an uneven cross-page range and the 4,096-byte cap crossing a page boundary), taken with a measurement-only BSP extension using `perf-bench` with `debug-console` and the T-029 timer pattern and the same-host control required by the [performance master plan](../../reviews/performance-optimization-reviews/master-plan.md); extend the micro-bench only if the existing ones cannot isolate the path.
 - [ ] **Decision recorded** for each of the two items — implement now or defer — in this task's review history, with the measurement as evidence.
 - [ ] If item 1 is implemented: the chunk loop skips the chunk-level re-probe while keeping the chunk-level re-validation; the all-or-nothing guarantee is preserved and pinned by a test (a fault on a later page emits nothing); existing `console_write` tests are unchanged and pass.
 - [ ] If item 2 is implemented: `probe_user_pages` caches the resolved `PhysFrame` per page in a small fixed-size buffer so the copy pass consumes it instead of re-translating, keeping the cheap `USER`-bit re-check; the copy-path unit tests pass unchanged; Miri is clean; the UNSAFE-2026-0030 audit entry gets an Amendment if either `unsafe` site moves.
@@ -58,3 +58,4 @@ Profile first; the review's own recommendation is "profile first". If the measur
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
+| 2026-12-12 | Delegated measurement plan | Time the QEMU MMU user-read copy and the accepted dispatcher path with a controlled sink on the same PMM-backed image and stack. Use the trusted measurement task before dispatch begins. Record baseline before changing either path. |
