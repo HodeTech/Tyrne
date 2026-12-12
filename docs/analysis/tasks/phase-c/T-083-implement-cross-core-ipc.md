@@ -7,7 +7,7 @@
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-082](T-082-enable-preemptive-scheduling.md)
 - **Informs:** [T-084](T-084-complete-cross-core-memory-protocol.md)
-- **ADRs required:** [ADR-C4-cross-core-wakeup](../../../roadmap/phases/phase-c.md#adr-c4-cross-core-wakeup) (stable planned identity; file and obtain Acceptance before dependent implementation)
+- **ADRs required:** [ADR-C4-cross-core-wakeup](../../../roadmap/phases/phase-c.md#adr-c4-cross-core-wakeup) filed as [ADR-0053](../../../decisions/0053-cross-core-ipc.md), requiring Acceptance before dependent implementation
 
 ---
 
@@ -58,3 +58,4 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
+| 2026-12-12 | Codex | ADR-0053 simulation mapping in row order. 1–2 → host `delivery_and_idle_interleavings`, real pending/yield handoff and UNSAFE-2026-0043/0044. 3 → `exact_owner_controls_wait_cancel_and_delivery_through_retry` and pinned dispatcher tests. 4 → directed routing and completion tests, banked GIC traces, timer-disabled positive and withheld-notification negative, UNSAFE-2026-0045. 5 → private panic/fault and missing-report controls, UNSAFE-2026-0044/0045. |
