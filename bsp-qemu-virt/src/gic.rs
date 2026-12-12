@@ -89,8 +89,10 @@ impl QemuVirtGic {
     ///
     /// `distributor_base` and `cpu_interface_base` must be the actual
     /// MMIO bases of a `GICv2` controller; the windows must be
-    /// owned by this kernel with one distributor writer and separate
-    /// banked interfaces. The windows must remain mapped for
+    /// owned by this kernel. One primary programs global configuration.
+    /// Each CPU owns its banked registers. After validated admission
+    /// any owner may issue an ordered ADR-0053 SGIR command.
+    /// The windows must remain mapped for
     /// the kernel's lifetime.
     ///
     /// **Why `unsafe` is required:** the constructor itself does no

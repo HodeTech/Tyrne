@@ -318,7 +318,7 @@ pub(crate) static TYRNE_PROBE: AtomicU32 = AtomicU32::new(0);""")
         replace(mode, "top.0.wrapping_sub(entry.0))),", "PAGE_SIZE)),")
     elif case == "sleep":
         sleep_fixture(mode)
-        replace(mode, "if code == expected {", "if code == (if i == 2 { 42 } else { expected }) {")
+        replace(mode, "if completed && code == expected {", "if completed && code == (if i == 2 { 42 } else { expected }) {")
     elif case == "spurious":
         # No acknowledgement. The damaged bank sentinel must still
         # stop the no-switch return before any ERET or timer change.

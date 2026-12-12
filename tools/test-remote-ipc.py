@@ -15,10 +15,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 pre = runpy.run_path(str(ROOT / "tools/test-preempt.py"))
 irq, guest, replace, require, words = (pre[k] for k in ("irq", "guest", "replace", "require", "words"))
-CASES = ("normal", "sleep", "no-work", "panic", "fault", "no-stop", "late", "missing")
-NEGATIVES = ("no-work", "no-stop", "missing")
+CASES = ("normal", "sleep", "no-work", "panic", "fault", "no-stop", "late", "missing", "retry", "early")
 DORMANT = ("sleep", "no-work", "panic", "fault", "no-stop")
-FAULTS = ("panic", "fault", "no-stop", "late")
+FAULTS = ("panic", "fault", "no-stop", "late", "early")
 MARKER = b"TYRNE_IPC_PROOF\0"
 
 
@@ -29,17 +28,51 @@ def private(tree):
     sched = directory / "preempt.rs"
     shutil.copyfile(tree / "tools/remote-proof.rs", directory / "proof.rs")
     replace(mode, "const CLIENT_SLOT:", 'include!("proof.rs");\nconst CLIENT_SLOT:')
+    # Start the same disposable programs in an alternate register-only
+    # path for early exit. The ordinary images have no such selector.
+    programs = directory / "ipc_users.s"
+    replace(sched, "        frame.x[8] = 4;", """        frame.x[8] = 4;
+        if self.actor && remote::case() == 9 { frame.x[0] = 0x99; }""")
+    replace(programs, "tyrne_ipc_server:", """tyrne_ipc_server:
+    cmp x0, #0x99
+    b.ne 7f
+    mov x0, #0
+    mov x8, #2
+    svc #0
+    cbnz x0, 99f
+    cmp x1, #1
+    b.ne 99f
+    finish
+7:""")
+    replace(programs, "tyrne_ipc_client:", """tyrne_ipc_client:
+    cmp x0, #0x99
+    b.ne 7f
+    mov x0, #0
+    mov x5, #2
+    mov x8, #1
+    svc #0
+    cmp x0, #0x201
+    b.ne 99f
+    finish
+7:""")
     for anchor, hook in [
+        ("    match preflight_pinned", "    before_check(here, args.number);"),
+        ("        core::hint::spin_loop();", "        if on_busy(here) { break; }"),
+        ("    mark(here.id(), 4);", """    if case() == 9 && r == 0 {
+        require(owns_ticket(&table, CapHandle::from_raw(2, 0), owner));
+        TYRNE_PROOF[0].store(1, Release);
+    }"""),
         ("    let (effect, destination) = transaction", "    before_send(here);"),
         ("        let (effect, target) = dispatch_pinned", "        inside(here);"),
-        ("    for slot in 0..SLOTS {", "    if tick && TYRNE_REMOTE[here.id()][6].load(Relaxed) != 0 { contend(here); }"),
-        ("            mark(here.id(), 3);", "            resume(here);"),
+        ("    for slot in 0..SLOTS {", "    witness(here, tick);\n    if tick && TYRNE_REMOTE[here.id()][6].load(Relaxed) != 0 { contend(here); }"),
+        ("            mark(here.id(), 3);", "            resume(here, tick);"),
     ]:
         replace(mode, anchor, hook + "\n" + anchor)
     replace(mode, "if target.cpu != here.id() {", "if target.cpu != here.id() && after_commit(here) {")
     replace(sched, "        remote::poll(&here, &mut state, false);",
             "        remote::disable(&here, &state);\n        remote::poll(&here, &mut state, false);")
-    replace(sched, "fn check_stop() {", "fn check_stop() {\n    remote::late_failure();")
+    stop = "if TYRNE_FAILED.load(Acquire) != 0 || TYRNE_STOP.load(Acquire) != 0 {"
+    replace(sched, stop, stop + "\n        remote::late_failure();")
     load = """    adrp x5, TYRNE_PRIVATE
     add x5, x5, :lo12:TYRNE_PRIVATE
     ldrb w5, [x5, #15]
@@ -81,10 +114,9 @@ def observed(req, symbols, args):
                 req("cont")
         return False
     if case == "no-work":
-        if not words(req, symbols, "TYRNE_PROOF", 5)[4]:
+        if words(req, symbols, "TYRNE_PROOF", 6)[5] != 4:
             return False
-        # CPU 0 still receives ticks, while the target must stay asleep.
-        time.sleep(.15)
+        args.final = snapshot(req, symbols, case)
         return True
     expected = [1] * args.smp
     if case in ("no-stop", "missing"):
@@ -99,7 +131,7 @@ def observed(req, symbols, args):
 def inspect(req, symbols, args, _version):
     state = snapshot(req, symbols, args.failure)
     print("terminal snapshot", state)
-    require(args.failure == "no-work" or state == args.final, "unstable terminal publication")
+    require(state == args.final, "unstable terminal publication")
     symbols["final"] = state
     symbols["asleep"] = getattr(args, "asleep", None)
 
@@ -130,6 +162,13 @@ def success(state, n):
             and state["STOP"] == [1] and state["FAILED"] == [0] and not any(state["CAUSE"]))
 
 
+def first_wake(raws, ticks):
+    # The sole probe and all pre-sleep timer interrupts are complete.
+    prefix = raws[:ticks + 1]
+    require(prefix.count(27) == ticks and prefix.count(3) == 1 and raws[ticks + 1:ticks + 2] == [1],
+            "first wake was not CPU 0 work")
+
+
 def verify(log, trace, n, console, symbols, cpus, case):
     state, before = symbols["final"], symbols["asleep"]
     mask = [int(i < n) for i in range(4)]
@@ -139,11 +178,11 @@ def verify(log, trace, n, console, symbols, cpus, case):
     if case == "no-work":
         expected = [0] * 4
     require(state["SETUP"] == [n] and state["STOPPED"] == expected, "wrong acknowledgement set")
-    normal = case in ("normal", "sleep")
+    normal = case in ("normal", "sleep", "retry")
     require(success(state, n) == normal, "unexpected normal verdict")
     require(state["FAILED"] == [int(case in FAULTS)]
             and state["STOP"] == [int(normal or case in ("missing", "late"))], "wrong outcome")
-    cause = {"panic": 3, "no-stop": 3, "fault": 2}.get(case, 0)
+    cause = {"panic": 3, "no-stop": 3, "fault": 2, "early": 1}.get(case, 0)
     require(state["CAUSE"] == [cause, int(case == "late"), 0, 0], "wrong initiating CPU")
     records = [line for line in log.splitlines() if line.startswith("tyrne: core ")]
     require(len(records) == n and all(x not in log for x in
@@ -173,6 +212,8 @@ def verify(log, trace, n, console, symbols, cpus, case):
         require(sum(pairs[i].values()) == events.count(irq.IRQ + str(i)), "wrong IRQ count")
         require(all(pairs[i][3 | (source << 10)] == int(i != source and (i == 0 or source == 0))
                     for source in range(n)), "missing or duplicated transport probe")
+        require(all((raw & 1023) != 1 or {i, raw >> 10} == {0, 1} for raw in pairs[i]),
+                "work outside the actor pair")
         require(rows[i][5:] == [sum(v for raw, v in pairs[i].items() if raw & 1023 == line)
                                 for line in (1, 3, 2)], "incorrect signal observation")
     probes = Counter((1 << (16 + i)) | 3 for i in range(1, n))
@@ -180,17 +221,33 @@ def verify(log, trace, n, console, symbols, cpus, case):
         probes[0x10003] = n - 1
     expected_writes = probes.copy()
     if case in DORMANT:
-        require(before and before["REMOTE"][8:16] == [0, 0, 1, 0, 0, 0, 1, 0],
+        # Before masking the timer the receiver may already have
+        # retried Pending. Exactly one deferral must still be live.
+        pending = before["REMOTE"][8:16]
+        require(pending == [0, 0, pending[3] + 1, pending[3], 0, 0, 1, 0],
                 "receiver not waiting for first delivery")
         proof = state["PROOF"]
         require(proof == [1, 1, int(case in ("panic", "no-stop")), int(case == "panic" and n == 4),
-                          int(case in ("sleep", "no-work", "fault")), int(case == "sleep")],
+                          int(case in ("sleep", "no-work", "fault")), 4 if case == "no-work" else int(case == "sleep")],
                 "wrong injection or resume point")
-        if case != "sleep":
+        if case == "sleep":
+            raws = [entry[2] for entry in irq.bank_events(trace, n)[1]
+                    if entry[0] == "read" and entry[2] != 1023]
+            ticks = before["OBS"][16]
+            first_wake(raws, ticks)
+            irq.reject(first_wake, raws[:ticks + 1] + [27] + raws[ticks + 1:], ticks)
+        else:
             require(state["REMOTE"][8:15] == before["REMOTE"][8:15] and
                     stats[1][0] == before["OBS"][16], "receiver made unexpected progress")
         if case in ("panic", "fault"):
             require(pairs[1][2] == 1, "stop was not an SGI wake")
+    if case == "retry":
+        require(state["PROOF"] == [1, 1, 1, 0, 0, 0], "missing healthy retry")
+    if case == "early":
+        require(state["PROOF"] == [1, 0, 0, 0, 0, 0] and not any(state["COMPLETE"])
+                and [row[6] for row in stats] == [3, 1] and [row[15] for row in stats] == [2, 0]
+                and all(row[:6] == [0, 0, 0, 0, 1, 0] for row in rows),
+                "early retirement failed to preserve ownership")
     if normal or case in ("late", "missing"):
         require(state["COMPLETE"] == mask and rows[0][0] == 1, "missing completion or typed rejection")
         for i, (row, stat) in enumerate(zip(rows, stats)):
@@ -204,7 +261,7 @@ def verify(log, trace, n, console, symbols, cpus, case):
             expected_writes.update({0x20001: 2, 0x10001: 2})
             require(1 <= pairs[1][1] <= 2 and 1 <= pairs[0][1025] <= 2, "missing directed work")
     if case == "no-work":
-        require(rows[0][1] == 1 and stats[0][0] > before["OBS"][0], "no progress on sender")
+        require(rows[0][1] == 1 and stats[0][0] >= before["OBS"][0] + 4, "no progress on sender")
     if n > 1 and case not in ("no-stop", "no-work"):
         expected_writes[(((1 << n) - 2) << 16) | 2] += 1
         if case == "late":

@@ -394,17 +394,11 @@ fn send_checked<T>(
         EndpointState::SendPending { .. } | EndpointState::RecvComplete { .. } => {
             // Excluded by the pre-check above; unreachable in correct code.
             //
-            // Note (C3-009): this unreachability is a *temporal* invariant —
-            // the `peek_state` queue-full check above runs, then this commit
-            // match runs, with nothing mutating the state in between because
-            // v1 is single-threaded cooperative (no interleaving between peek
-            // and commit). It is NOT a structural invariant. If a future
-            // change splits peek and commit across a yield / await / preemption
-            // point (B5+), a second sender could land a SendPending/RecvComplete
-            // in this window and make this branch reachable, panicking in
-            // release. Re-audit when preemption lands (cross-ref ADR-0032
-            // §Context's preemption note); the defensive alternative is to
-            // return `Err(IpcError::QueueFull)` here.
+            // ADR-0032 and ADR-0053: the exclusive borrow covers peek,
+            // capability extraction and commit. Cooperative callers do
+            // not switch in that interval. Pinned callers hold the
+            // masked private borrow or the shared domain lock throughout.
+            // No intervening yield or competing queue writer is permitted.
             unreachable!()
         }
     }

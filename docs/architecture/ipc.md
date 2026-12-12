@@ -159,3 +159,5 @@ sequenceDiagram
 ```
 
 An earlier delivery prevents deferral. A later publication is visible independently of SGI coalescing. A local sender uses the same version without self-interrupt. The [scheduler](scheduler.md#voluntary-yield-with-pending-ipc) owns the ready transition.
+
+Any task exit seals its receiver assignments under the transaction lock. Incomplete transfer or delivery expectations can disqualify the workload without undoing retirement. A subsequent offer to a sealed endpoint returns StaleHandle and leaves the sender's capability in place. CPU 0 checks the workload only after all tasks have retired. Only complete, successful owners report normal completion.

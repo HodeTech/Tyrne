@@ -639,7 +639,9 @@ unsafe extern "C" fn tyrne_svc_entry(raw: *mut Frame) {
             // Observe the fixture separately. Every exit word retires
             // its caller under the same ABI.
             #[cfg(feature = "remote-ipc")]
-            remote::retire(&here, local, i);
+            let completed = remote::retire(&here, local, i);
+            #[cfg(not(feature = "remote-ipc"))]
+            let completed = true;
             let actor_exit = if cfg!(feature = "remote-ipc") {
                 0xc4
             } else {
@@ -650,7 +652,7 @@ unsafe extern "C" fn tyrne_svc_entry(raw: *mut Frame) {
             } else {
                 LIMIT
             };
-            if code == expected {
+            if completed && code == expected {
                 increment(&here, EXPECTED_EXIT);
             }
             if !local.binding(i).actor {

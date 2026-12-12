@@ -5,7 +5,7 @@ static TYRNE_PRIVATE: [u8; 16] = *b"TYRNE_IPC_PROOF\0";
 #[unsafe(no_mangle)]
 static TYRNE_PROOF: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
 
-fn case() -> u8 {
+pub(crate) fn case() -> u8 {
     core::hint::black_box(&TYRNE_PRIVATE)[15]
 }
 
@@ -34,7 +34,36 @@ pub(crate) fn disable(here: &Local, state: &Running) {
     TYRNE_PROOF[0].store(1, Release);
 }
 
+// The initial malformed send must return while CPU 1 holds the lock.
+// Its next valid send must encounter Busy and succeed after release.
+fn before_check(here: &Local, number: u64) {
+    if case() == 8 && here.id() == 0 && number == 1 {
+        wait(here, || TYRNE_PROOF[0].load(Acquire) == 1);
+    }
+}
+
+fn on_busy(here: &Local) -> bool {
+    if case() == 8 && here.id() == 0 && TYRNE_PROOF[1].load(Relaxed) == 0 {
+        require(TYRNE_REMOTE[0][0].load(Relaxed) == 1);
+        TYRNE_PROOF[1].store(1, Release);
+    }
+    if case() == 3 && here.id() == 2 {
+        TYRNE_PROOF[3].store(1, Release);
+        // Force this Busy to be the last attempt. Only the real cutoff
+        // check can observe the newly published failure.
+        let mut within = super::super::budget(CPU.get(here).frequency_hz());
+        while super::TYRNE_FAILED.load(Acquire) == 0 {
+            require(within());
+        }
+        return true;
+    }
+    false
+}
+
 fn before_send(here: &Local) {
+    if case() == 9 && here.id() == 0 {
+        wait(here, || TYRNE_REMOTE[1][4].load(Acquire) == 1);
+    }
     if here.id() == 0 && (1..=5).contains(&case()) && TYRNE_PROOF[1].load(Relaxed) == 0 {
         wait(here, || TYRNE_PROOF[0].load(Acquire) != 0);
         // Leave a bounded observation window outside all shared locks.
@@ -47,6 +76,11 @@ fn before_send(here: &Local) {
 }
 
 fn inside(here: &Local) {
+    if case() == 8 && here.id() == 1 && TYRNE_PROOF[0].load(Relaxed) == 0 {
+        TYRNE_PROOF[0].store(1, Release);
+        wait(here, || TYRNE_PROOF[1].load(Acquire) == 1);
+        TYRNE_PROOF[2].store(1, Release);
+    }
     if here.id() == 0 && matches!(case(), 3 | 5) {
         TYRNE_PROOF[2].store(1, Release);
         if TYRNE_SETUP.load(Acquire) == 4 {
@@ -61,8 +95,6 @@ fn inside(here: &Local) {
 fn contend(here: &Local) {
     if here.id() == 2 && case() == 3 {
         wait(here, || TYRNE_PROOF[2].load(Acquire) != 0);
-        require(DOMAIN.try_with(CPU.get(here), |_| fail()).is_err());
-        TYRNE_PROOF[3].store(1, Release);
         transaction(here, |_| fail())
     }
 }
@@ -82,9 +114,27 @@ fn after_commit(here: &Local) -> bool {
     case() != 2
 }
 
-fn resume(here: &Local) {
-    if here.id() == 1 && TYRNE_PROOF[0].load(Relaxed) == 1 && TYRNE_PROOF[5].load(Relaxed) == 0 {
-        require(case() == 1 && TYRNE_PROOF[4].load(Acquire) == 1);
+fn witness(here: &Local, tick: bool) {
+    // A live snapshot could cut the next timer IAR/EOIR pair in half.
+    // Count completed timer interrupts after the suppressed send and
+    // hold CPU 0 under masks, outside the shared lock, for observation.
+    if case() == 2 && here.id() == 0 && tick && TYRNE_PROOF[4].load(Relaxed) == 1 {
+        let ticks = TYRNE_PROOF[5].load(Relaxed) + 1;
+        TYRNE_PROOF[5].store(ticks, Release);
+        if ticks == 4 {
+            wait(here, || false);
+        }
+    }
+}
+
+fn resume(here: &Local, tick: bool) {
+    if case() <= 5
+        && here.id() == 1
+        && TYRNE_PROOF[0].load(Relaxed) == 1
+        && TYRNE_PROOF[5].load(Relaxed) == 0
+    {
+        require(case() == 1 && !tick && TYRNE_PROOF[4].load(Acquire) == 1);
+        require(delivered(here) == 1 && VERSIONS[1].sample() == 1);
         super::arm(CPU.get(here).frequency_hz());
         TYRNE_PROOF[5].store(1, Release);
     }

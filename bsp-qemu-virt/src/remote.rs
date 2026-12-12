@@ -92,11 +92,10 @@ fn route(cpu: usize, slot: usize) -> Option<usize> {
     }
 }
 
-fn verify_ticket(table: &CapabilityTable, cap: CapHandle, owner: Owner) {
-    let ticket = table.lookup(cap).unwrap_or_else(|_| fail());
-    require(
-        ticket.object() == CapObject::Task(owner.task) && ticket.rights() == CapRights::TRANSFER,
-    );
+fn owns_ticket(table: &CapabilityTable, cap: CapHandle, owner: Owner) -> bool {
+    table.lookup(cap).is_ok_and(|ticket| {
+        ticket.object() == CapObject::Task(owner.task) && ticket.rights() == CapRights::TRANSFER
+    })
 }
 
 pub(super) fn prepare(here: &Access, count: usize) {
@@ -144,7 +143,7 @@ pub(super) fn prepare(here: &Access, count: usize) {
         ))
         .unwrap_or_else(|_| fail());
     require(ticket == CapHandle::from_raw(2, 0));
-    verify_ticket(client, ticket, owners[0]);
+    require(owns_ticket(client, ticket, owners[0]));
     DOMAIN
         .try_with(CPU.get(here), |storage| {
             require(storage.is_none());
@@ -169,6 +168,8 @@ fn transaction<R>(here: &Local, f: impl FnOnce(&mut Domain) -> R) -> R {
         }
         core::hint::spin_loop();
     }
+    // A competing owner may have failed on our final Busy attempt.
+    check_stop();
     fail()
 }
 
@@ -240,9 +241,11 @@ pub(super) fn poll(here: &Local, state: &mut Running, tick: bool) {
     }
 }
 
-pub(super) fn retire(here: &Local, local: &Bank, slot: usize) {
+// Retirement never depends on the fixture outcome. The return value
+// qualifies only the observer's later workload-completion report.
+pub(super) fn retire(here: &Local, local: &Bank, slot: usize) -> bool {
     let Some(r) = route(here.id(), slot) else {
-        return;
+        return true;
     };
     let owner = local.binding(slot).root.owner;
     let table = local.tables[slot]
@@ -250,17 +253,18 @@ pub(super) fn retire(here: &Local, local: &Bank, slot: usize) {
         .unwrap_or_else(|| fail())
         .try_borrow()
         .unwrap_or_else(|_| fail());
-    require(VERSIONS[r].sample() == 2);
-    if r == 0 {
-        verify_ticket(&table, CapHandle::from_raw(2, 1), owner);
-    } else {
-        require(table.lookup(CapHandle::from_raw(2, 0)).is_err());
-    }
-    transaction(here, |domain| {
+    let deliveries = transaction(here, |domain| {
         require(domain.owners[r] == owner);
         domain.ipc.retire(owner);
+        VERSIONS[r].sample()
     });
     mark(here.id(), 4);
+    deliveries == 2
+        && if r == 0 {
+            owns_ticket(&table, CapHandle::from_raw(2, 1), owner)
+        } else {
+            table.lookup(CapHandle::from_raw(2, 0)).is_err()
+        }
 }
 
 pub(super) fn start(here: &Local) {
@@ -299,8 +303,23 @@ pub(super) fn idle(here: &Local) {
     if row[EXITS].load(Relaxed) != expected {
         return;
     }
-    require(row[EXPECTED_EXIT].load(Relaxed) == expected);
-    TYRNE_COMPLETE[id].store(1, Release);
+    if row[EXPECTED_EXIT].load(Relaxed) == expected {
+        TYRNE_COMPLETE[id].store(1, Release);
+    }
+    // First let every peer retire, including a sender observing a sealed
+    // endpoint. Only the controller rejects an incomplete workload.
+    if id == 0
+        && TYRNE_OBS[1..n]
+            .iter()
+            .all(|peer| peer[EXITS].load(Acquire) == 1)
+    {
+        require(
+            row[EXPECTED_EXIT].load(Relaxed) == expected
+                && TYRNE_OBS[1..n]
+                    .iter()
+                    .all(|peer| peer[EXPECTED_EXIT].load(Acquire) == 1),
+        );
+    }
     if id == 0 && TYRNE_COMPLETE[..n].iter().all(|v| v.load(Acquire) == 1) {
         check_stop();
         TYRNE_STOP.store(1, Release);

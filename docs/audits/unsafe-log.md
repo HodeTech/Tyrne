@@ -496,6 +496,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, commit 69605fb and T-081 first review): Banked IAR and EOIR.** QemuVirtGic::acknowledge excludes all four special IDs and its combined-mode end_of_interrupt consumes the exact token between DSBs with a final ISB. Only the pinned local owner can service its interface. Line numbers alone discard source bits. T-081 observes actual IAR, PPI 27 level and EOIR separately on each bank.
 
+**Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Bank and command ownership.** The primary alone configures global routing. QemuVirtGic::init_local programs private banks. The only shared command from another admitted CPU is the ordered GICD_SGIR write under 0045. A global lock could strand the failure path. Writable configuration remains primary-only.
+
 ### UNSAFE-2026-0020 — EL1 exception vector table install + asm trampolines
 
 - **Introduced:** 2026-04-28, T-012. The vector table assembled in [`bsp-qemu-virt/src/vectors.s`](../../bsp-qemu-virt/src/vectors.s) plus the Rust handlers in [`bsp-qemu-virt/src/exceptions.rs`](../../bsp-qemu-virt/src/exceptions.rs) (`irq_entry`, `panic_entry`, `TrapFrame`) plus the `MSR VBAR_EL1` + `MSR DAIFClr` blocks in [`bsp-qemu-virt/src/main.rs`](../../bsp-qemu-virt/src/main.rs)'s `kernel_entry`.
@@ -577,6 +579,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, T-079): Secondary startup.** Every core masks and disables its virtual timer before local GIC admission. This privileged system-register write requires EL1. Disabling only the distributor cannot establish timer state.
 
 **Amendment (2026-12-12, commit 69605fb and T-081 first review): Exercise local compare and source mask.** run::arm and service program the owning virtual timer, synchronize control writes, silence the level source before EOI and rearm after completion except for a finished interval. The fatal tail masks the source. No other context programs that bank. The primary-only Timer convenience method cannot program a peer. This covers real IRQ delivery in QEMU, leaving hardware and general cancellation races separate.
+
+**Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Timer and directed wake.** Only a timer IRQ may quiesce and rearm the local source. A completed work SGI leaves its current deadline intact. In the private masked-WFI proof a real first work EOI precedes local rearm. An aggregate timer or work count would not establish this order.
 
 ### UNSAFE-2026-0022 — page-table descriptor writes in `mmu_bootstrap`
 
@@ -1121,6 +1125,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Review recording (2026-12-12, T-078):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-ownership.md) approve this scope through `03bad2d`, including corrections to `1849b83`.
 
+**Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Shared IPC exclusion.** remote::transaction attempts one masked domain lock inside the caller bank and table borrows. Busy cannot execute the callback. The finite retry checks stop even at expiry. Only private injections hold for a bounded handshake. Fatal abandonment never runs a destructor or attempts lock recovery. A synchronous peer rendezvous in production would prevent progress.
+
 ### UNSAFE-2026-0036 — QEMU secondary entry and terminal publication
 
 - **Introduced:** 2026-12-12, T-079.
@@ -1197,6 +1203,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 69605fb and T-081 first review): Strengthen controller identity.** The issuer requires a nonzero-sized stable instance. Its address and concrete type must both match. A transparent wrapper can share an address, so address alone is insufficient. The raw token is never formatted.
 
+**Amendment (2026-12-12, commit 9f90c5d and T-083 first review): SGI source.** run::service consumes the original local token before acting on the decoded sender. SGIR is separate from GICC ownership. Reconstructing from the logical line would lose source bits. All real sources require one matching EOI. Special values are never completed.
+
 ### UNSAFE-2026-0041 — Release and local setup of run-mode banks
 
 - **Introduced:** 2026-12-12, T-081.
@@ -1212,6 +1220,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Setup stack.** run::publish prepares the guard and reserves the full initialized empty slot. Only after switching SP and acquiring Execute may tyrne_run_ready select and activate a task, then write the return slot. An earlier selection could run a partially admitted bank.
 
 **Correction (2026-12-12, commit 02e4a64, T-082).** In the setup-stack amendment above the guard and empty frame writes belong to `run::setup`. The peer's `run::publish` installs high vectors, publishes Ready and waits stacklessly for setup release. After acquiring it, the peer enters setup on its bootstrap stack. CPU 0 enters setup directly after releasing peers. Only the subsequent naked tail changes SP. Moving these writes to publication would access the run bank before its ownership handoff.
+
+**Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Sealed boot grants.** CPU 0 alone prepares disjoint owner tables, actor roots and fixed IPC routes. No release precedes grant checks and verified interface mapping. Every executing owner acquires Execute before sending work or qualification probes. Partial preparation cannot admit any actor.
 
 ### UNSAFE-2026-0042 — Complete asynchronous entry and return
 
@@ -1233,6 +1243,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, 02e4a64 and T-082 second review).** In `run.rs` the naked failure and panic tails put one constant in W4. In `run_vectors.s` the fault vector supplies a third constant. Mask all classes, bound the C1-verified affinity index and release-store only the cause to the owning static word before sticky failure. No cause comes from a user register. Formatted diagnostics could consume a corrupt stack or a stranded console lock. The stack verifier follows the three stackless tails and includes the silent peer sink alongside PL011 for indirect dispatch.
 
+**Amendment (2026-12-12, commit 9f90c5d and T-083 first review): IRQ service.** A work IRQ can interrupt busy EL0 or the stackless idle boundary. It does not advance the timer or substitute for a completed queue operation. Same frame integrity and masked checks apply even on a no-switch path. A bare interrupt count cannot authorize dispatch.
+
 ### UNSAFE-2026-0043 — Retained preemptive banks
 
 - **Introduced:** 2026-12-12, T-082.
@@ -1244,6 +1256,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Status:** Active.
 
 **Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Optional authority.** The static table cell address stays unique even if empty. Only a populated table with a matching nonempty window can supply authority to a known execution. A shared fallback could alias a peer. The private no-table and no-window controls require a real NoCurrentTask result.
+
+**Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Owner-local application state.** Only the local owner accesses the saved deferral and ready set after release. Shared domain and version operations cross owners without transferring Rust table references. Endpoint retirement is independent of workload success and permanently seals the full receiver generation. Directly borrowing a foreign bank would invalidate its owner-only Sync justification.
 
 ### UNSAFE-2026-0044 — Complete preemptive SVC, idle entry and terminal stop
 
@@ -1262,6 +1276,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Review recording (2026-12-12, T-082):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-preempt.md) cover UNSAFE-2026-0043 and 0044 plus amended 0023, 0030, 0036, 0038, 0041 and 0042 and the corresponding amendments.
 
+**Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Terminal observer.** The stackless 0045 tail addresses only validated peers after setup. The new TYRNE_COMPLETE, TYRNE_REMOTE and TYRNE_BUSY words are owner-written atomics separate from TYRNE_STOPPED. A missing or late failure must never authorize success. A single idle snapshot cannot distinguish a sleeping receiver from permanent completion. The test-only proof words have no runtime interface.
+
 ### UNSAFE-2026-0045 — Directed work and stackless terminal SGIs
 
 - **Introduced:** 2026-12-12, T-083 under ADR-0053.
@@ -1272,6 +1288,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Reviewed by:** Implementing agent, independent verdicts recorded after source review.
 - **Status:** Active.
 
+**Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Ordered controlled failures.** The private source export forces a last Busy before stop observation and pauses a masked sender only after four timer EOIs. The late failure injection follows an acquired stop. No injected lock handoff, interim proof word, write suppression or instrumented assembly enters a normal build.
+
 ### UNSAFE-2026-0046 — Fixed linked EL0 actors
 
 - **Introduced:** 2026-12-12, T-083.
@@ -1281,3 +1299,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Rejected alternatives:** The SDK does not implement these wrappers. A simulated dispatcher or host-only program would omit the actual lower-EL trap and preemption boundary.
 - **Reviewed by:** Implementing agent, independent verdicts recorded after source review.
 - **Status:** Active.
+
+**Amendment (2026-12-12, commit 9f90c5d and T-083 first review): Early exit control.** A disposable register selector adds two padded, position-independent SVC paths. A real Pending receiver exits. After sealing, a real offer must return StaleHandle without losing the transfer. The normal two fixed images remain unchanged. An EL1 simulation would skip retirement through the user trap.
