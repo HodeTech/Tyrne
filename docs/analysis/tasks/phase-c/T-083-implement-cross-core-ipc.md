@@ -51,11 +51,11 @@ Design the whole endpoint/capability/scheduler transition, then adapt the HAL to
 
 PC-06/08/09/10. QueueFull must preserve a capability already taken from its source or avoid taking it before a protected commit; a bare early return is insufficient.
 
-No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
+The proposal is filed as [ADR-0053](../../../decisions/0053-cross-core-ipc.md). [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
 
 ## Review history
 
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
-| 2026-12-12 | Codex | ADR-0053 simulation mapping in row order. 1–2 → host `delivery_and_idle_interleavings`, real pending/yield handoff and UNSAFE-2026-0043/0044. 3 → `exact_owner_controls_wait_cancel_and_delivery_through_retry` and pinned dispatcher tests. 4 → directed routing and completion tests, banked GIC traces, timer-disabled positives and withheld-notification negatives for work and stop. 5 → panic inside the domain, post-commit fault, contending peer and missing-report controls. Audit rows 1–5 against UNSAFE-2026-0019, 0035, 0040–0044 and planned 0045. Reassess ADR-0034 with the actual C4 grants before exposure. |
+| 2026-12-12 | Codex | ADR-0053 simulation mapping in row order. 1–2 → host `delivery_and_idle_interleavings`, real pending/yield handoff and UNSAFE-2026-0043/0044. 3 → `exact_owner_controls_wait_cancel_and_delivery_through_retry` and pinned dispatcher tests. 4 → directed routing and completion tests, banked GIC traces, timer-disabled positives and withheld-notification negatives for work and stop. 5 → panic inside the domain, post-commit fault, contending peer, failure during normal stop and missing-report controls. Audit rows 1–5 against UNSAFE-2026-0019, 0035, 0040–0044 and planned 0045. Reassess ADR-0034 with the actual C4 grants before exposure. |
