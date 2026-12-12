@@ -48,3 +48,17 @@ This pull-forward consumes two v1 documentation findings from the Phase C review
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-12 | Delegated readiness decision | Opened under Track B.2-5. Both prerequisite steps have reviewed evidence under ADR-0045. |
+| 2026-12-12 | Implementing agent | `eea7369` corrects ten normal-boot and three perf-boot tags and updates the AArch32 and unhandled IRQ comments. No executable token or assembly directive changes. The two legitimate PL011 coordinates remain. |
+
+Both archives, `e86aec9` and `eea7369`, built with the same profile and matching hello image. The flat load bytes extracted with `llvm-objcopy -O binary` were identical for all six profile and feature combinations.
+
+| Profile | Feature intent | Shared SHA-256 |
+|---|---|---|
+| Debug | Default | `5a9b61ff009c9c536f1c68db1c98b5a9c5be5149ad722237c1043d0ddfc4e56a` |
+| Debug | Console | `d61c7706e88a1d63dbaaa234a2a4bad1f15b7a00a196edac02269d4311c3a317` |
+| Debug | Paired perf and console | `fcbf8e9a9587beab2d67d40df04d5c7da5dd04cac6d87ad167582632d3f238be` |
+| Release | Default | `30b49837648a145b7ac5a534d046a140105508596dda6db594bd1ebd0ba70505` |
+| Release | Console | `039588bfc9f591f6e2ad8fe55dd7f05491f9232a6bda6cfce83299cf481c2bee` |
+| Release | Paired perf and console | `60175087bfcce3aad928600d08efc7fbbc08671bd180549606285436855c0b5b` |
+
+The four ordinary images passed the readiness baseline smoke. The [unsafe log](../../../audits/unsafe-log.md#unsafe-2026-0010--unsafe-impl-sync-for-staticcellt) records the corrected source extent. The [readiness index](../../../roadmap/phases/phase-c.md#phase-c-readiness-index) places the remaining cross-core sharing and interrupt obligations with their Phase C owners.

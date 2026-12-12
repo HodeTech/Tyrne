@@ -50,7 +50,7 @@ Read `phase-c.md` §§1–4 and "Polish & excellence (SMP prep)" in full, then b
 
 - **Open decisions:** single-core marker (criterion 5a); second master review (criterion 5b).
 - The Polish items this task consumes are in `phase-b2.md` §"Polish & excellence opportunities" (Documentation: "Consolidate the scattered Phase-C readiness backlog"; "Add a Phase-C readiness sweep cross-reference table"; Cross-cut concurrency/SMP: the `TYRNE_SINGLE_CORE_V1` marker; Documentation: "Run a second whole-tree master review at the Phase B → Phase C boundary").
-- Status is `Draft` because the classification of pulled-forward items depends on how far the code tasks have progressed when the sweep runs.
+- The readiness scope is settled. The two v1 documentation corrections travel with the sweep under T-076.
 
 ## Review history
 
@@ -60,3 +60,16 @@ Read `phase-c.md` §§1–4 and "Polish & excellence (SMP prep)" in full, then b
 | 2026-12-12 | Delegated readiness decision | Keep Phase C runtime work in C. Pull forward only the two v1 source-documentation findings as [T-076](T-076-v1-boot-audit-and-irq-comments.md), under the existing B.2-5 track. No single-core feature switch or constant. Use the readiness index as the cross-subsystem inventory. Do not run a second whole-tree master review. The current independent review rounds, readiness sweep and final consolidated gates recheck the changed source and the interfaces that Phase C will inherit. |
 
 The single-core mode marker would describe a build choice without enforcing synchronization, lifetime or core-local IRQ ownership. C1/C2 must establish those contracts at each owner. The IPC commit arm remains with C3 because returning a typed error after accepting a transfer requires a coordinated state and ownership rollback or serialization. The v1 path has exclusive, noninterleaved execution. Both entry gates remain prerequisites to bringing a secondary core online.
+
+### One-core opening baseline
+
+This baseline is from frozen `eea7369d21dafd11bd592d75f5c1867952f730d3` on native Apple Silicon ARM64, pinned nightly and QEMU 11.1.1 TCG. Retain this source for the first Phase C before-and-after comparison.
+
+| Verification | Result |
+|---|---|
+| `cargo host-test` | 395 unit tests and five doctests pass. Two pre-existing doctests are ignored. |
+| `cargo miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console` | 413 unit tests and five doctests pass. Miri retains its existing exposed-provenance warning. |
+| `cargo llvm-cov --workspace --features tyrne-kernel/debug-console --exclude tyrne-bsp-qemu-virt --exclude tyrne-user --exclude tyrne-userland-hello --summary-only` | 97.11% regions (465 of 16,095 missed), 95.07% functions (43 of 872 missed) and 96.70% lines (310 of 9,393 missed). |
+| `tools/smoke.sh --smp 1 --int` | Four profile and feature combinations pass. Every run records two EL0-to-EL1 SVCs, the exit and completion markers in order, and zero other fault classes. Only the enabled feature emits the greeting. |
+
+The [readiness index](../../../roadmap/phases/phase-c.md#phase-c-readiness-index) maps all 46 review observations, seven Phase B carry-forwards and five B.2 prerequisites. Each original observation is linked separately. C1 through C5 link the index from their own requirements, and each planned ADR has one purpose identity and one owning milestone under T-054. The run used one core and gives baseline evidence for the current flags and build pipeline. C1 owns the first secondary-core runtime evidence.

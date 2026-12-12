@@ -162,6 +162,10 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 - **Reviewed by:** implementing agent. Independent security review required before merge.
 
+**Amendment (2026-12-12, commit `eea7369`): Identify startup StaticCell accesses by their storage contract.** [T-076](../analysis/tasks/phase-b2/T-076-v1-boot-audit-and-irq-comments.md) corrects ten references in `kernel_main_high` and three in `perf_bench::run`. They publish or read the console, CPU, boot timestamp, PMM, GIC, task arena, endpoint arena, IPC queues, capability tables and scheduler. The normal and perf paths are mutually exclusive. Each startup write precedes every use of its cell. The startup reads occur after publication while the single active core owns the state, before scheduler dispatch. Short references end before any switch. The GIC reference still cites UNSAFE-2026-0019 for the device-specific contract. The two PL011 constructors still cite UNSAFE-2026-0001. The storage references describe the existing startup proof and grant no cross-core synchronization.
+
+- **Reviewed by:** implementing agent. Independent security review required before merge.
+
 ### UNSAFE-2026-0011 — `unsafe impl Sync for TaskStack`
 
 - **Introduced:** 2026-04-21, T-004 / A5 BSP bootstrap.
