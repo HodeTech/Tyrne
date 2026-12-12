@@ -429,14 +429,13 @@ impl Mmu for OutOfFramesMmu {
     }
 }
 
-/// A [`Mmu`] decorator over [`FakeMmu`] that injects
-/// [`MmuError::BlockMapped`] for a configured set of virtual addresses,
-/// modelling the real walker hitting a 2 MiB block descriptor at L1/L2.
+/// A [`Mmu`] decorator over [`FakeMmu`] that models the real walker
+/// hitting a block descriptor for a configured set of virtual addresses.
 ///
 /// A VA registered via [`Self::block`] (or [`Self::with_blocked`]) makes
-/// both [`Mmu::map`] and [`Mmu::unmap`] return `BlockMapped` for that VA
-/// (checked **before** any address-space mutation, so the failure
-/// semantics — no state change, `pa` not consumed — hold). Any VA not in
+/// [`Mmu::map`] return [`MmuError::AlreadyMapped`], and [`Mmu::unmap`]
+/// and [`Mmu::translate`] return [`MmuError::BlockMapped`]. The block is
+/// checked before any mutation or frame consumption. Any VA not in
 /// the blocked set delegates to the inner [`FakeMmu`] unchanged, so the
 /// success path and the `NotMapped` / `AlreadyMapped` / alignment
 /// behaviours stay faithful.
@@ -444,7 +443,7 @@ impl Mmu for OutOfFramesMmu {
 /// # Example
 ///
 /// ```
-/// use tyrne_test_hal::BlockMappedMmu;
+/// use tyrne_test_hal::{BlockMappedMmu, VecFrameProvider};
 /// use tyrne_hal::{MappingFlags, Mmu, MmuError, PhysAddr, PhysFrame, VirtAddr};
 ///
 /// let frame = |a| PhysFrame::from_aligned(PhysAddr(a)).unwrap();
@@ -452,6 +451,9 @@ impl Mmu for OutOfFramesMmu {
 /// // SAFETY: the inner FakeMmu never dereferences `root`.
 /// let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
 ///
+/// let mut frames = VecFrameProvider::new(vec![]);
+/// let err = mmu.map(&mut as_, VirtAddr(0x4000), frame(0x8000), MappingFlags::WRITE, &mut frames).unwrap_err();
+/// assert_eq!(err, MmuError::AlreadyMapped);
 /// // unmap of a blocked VA surfaces BlockMapped, distinct from NotMapped.
 /// let err = mmu.unmap(&mut as_, VirtAddr(0x4000)).unwrap_err();
 /// assert_eq!(err, MmuError::BlockMapped);
@@ -486,8 +488,8 @@ impl BlockMappedMmu {
         }
     }
 
-    /// Register `va` so that subsequent `map` / `unmap` on it return
-    /// [`MmuError::BlockMapped`].
+    /// Register `va` so that `map` returns [`MmuError::AlreadyMapped`]
+    /// while `unmap` and `translate` return [`MmuError::BlockMapped`].
     pub fn block(&mut self, va: VirtAddr) {
         self.blocked.insert(va);
     }
@@ -538,10 +540,10 @@ impl Mmu for BlockMappedMmu {
         flags: MappingFlags,
         frames: &mut dyn FrameProvider,
     ) -> Result<MapperFlush, MmuError> {
-        // Inject BlockMapped before any state change: no mapping at `va`,
+        // Reject an occupied VA before any state change: no mapping at `va`,
         // `pa` not consumed — honours the Mmu::map failure contract.
         if self.is_blocked(va) {
-            return Err(MmuError::BlockMapped);
+            return Err(MmuError::AlreadyMapped);
         }
         self.inner.map(as_, va, pa, flags, frames)
     }
@@ -1099,7 +1101,7 @@ mod tests {
     }
 
     #[test]
-    fn block_mapped_mmu_injects_block_mapped_on_map_and_unmap() {
+    fn block_mapped_mmu_reports_distinct_map_and_unmap_errors() {
         let mmu = BlockMappedMmu::with_blocked([VirtAddr(0x4000)]);
         // SAFETY: the inner FakeMmu never dereferences `root`.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
@@ -1113,8 +1115,8 @@ mod tests {
                 MappingFlags::WRITE,
                 &mut fp,
             )
-            .expect_err("blocked VA must fail map with BlockMapped");
-        assert_eq!(map_err, MmuError::BlockMapped);
+            .expect_err("blocked VA must fail map with AlreadyMapped");
+        assert_eq!(map_err, MmuError::AlreadyMapped);
         assert_eq!(as_.mapping_count(), 0);
 
         let unmap_err = mmu

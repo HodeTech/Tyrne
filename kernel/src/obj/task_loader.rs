@@ -395,8 +395,8 @@ pub enum LoadError {
     /// [`AddressSpaceError`] — typically
     /// `MmuMapError(MmuError::OutOfFrames)` if the intermediate-frame
     /// budget was underestimated, `MmuMapError(MmuError::AlreadyMapped)`
-    /// on a VA-range collision, or `MmuMapError(MmuError::BlockMapped)`
-    /// if the VA falls inside a block descriptor. **Rollback required**,
+    /// on a VA-range collision, including a VA inside a block descriptor.
+    /// **Rollback required**,
     /// same shape as [`OutOfFrames`][LoadError::OutOfFrames].
     MapFailed(AddressSpaceError),
 }
@@ -2501,11 +2501,11 @@ mod tests {
 
     #[test]
     fn rolls_back_on_block_mapped_mid_image_loop() {
-        // Pin the `Mmu::map` -> `BlockMapped` clause (the walk hits a 2 MiB
-        // block descriptor). `BlockMappedMmu` injects `BlockMapped` for a
+        // Pin the `Mmu::map` -> `AlreadyMapped` clause (the walk hits a
+        // block descriptor). `BlockMappedMmu` injects `AlreadyMapped` for a
         // configured VA *before* any AS mutation and without consuming `pa`,
         // so the loader rolls back and frees the leaf frame, surfacing
-        // `MapFailed(MmuMapError(BlockMapped))`.
+        // `MapFailed(MmuMapError(AlreadyMapped))`.
         let image_base = VirtAddr(0x0080_0000);
         let (mut table, parent_cap, mmu, mut arena, mut pmm, _b) =
             fixture_with_mmu(BlockMappedMmu::with_blocked([image_base]), 32);
@@ -2526,9 +2526,9 @@ mod tests {
         assert_eq!(
             result,
             Err(LoadError::MapFailed(AddressSpaceError::MmuMapError(
-                MmuError::BlockMapped
+                MmuError::AlreadyMapped
             ))),
-            "blocked VA must surface as MapFailed(BlockMapped), got {result:?}"
+            "blocked VA must surface as MapFailed(AlreadyMapped), got {result:?}"
         );
 
         // Rollback accounting: the failing iteration's image-page leaf frame

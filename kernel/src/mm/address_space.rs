@@ -1279,9 +1279,9 @@ mod tests {
     // ── MR-018: pin the `Mmu::map` failure contract through `cap_map` ──────────
     //
     // `FakeMmu` has a flat-HashMap design with no intermediate page
-    // tables, so it can never return `MmuError::OutOfFrames` (mid-walk
-    // intermediate-table allocation failure) or `MmuError::BlockMapped`
-    // (walk hits a 2 MiB block descriptor) — the two clauses of the
+    // tables, so it cannot model `MmuError::OutOfFrames` during table
+    // allocation or `MmuError::AlreadyMapped` from a block descriptor.
+    // These are two clauses of the
     // `Mmu::map` failure contract that `cap_map` rides for unsafe-free
     // callers (C2-006). The sibling test-hal stream's `OutOfFramesMmu` /
     // `BlockMappedMmu` decorators inject exactly those failures *before*
@@ -1382,9 +1382,9 @@ mod tests {
     }
 
     #[test]
-    fn cap_map_propagates_block_mapped_and_leaves_no_mapping() {
-        // C2-006: drive `cap_map` through the `Mmu::map` `BlockMapped`
-        // clause. `BlockMappedMmu` returns `BlockMapped` for a blocked
+    fn cap_map_propagates_already_mapped_for_a_block_descriptor() {
+        // C2-006: drive `cap_map` through the `Mmu::map` `AlreadyMapped`
+        // clause. `BlockMappedMmu` returns `AlreadyMapped` for a blocked
         // VA before any AS mutation and without consuming `pa`.
         let va = VirtAddr(0x0001_0000);
         let mmu = BlockMappedMmu::with_blocked([va]);
@@ -1392,7 +1392,7 @@ mod tests {
 
         // A populated provider proves the failure is the block descriptor,
         // not frame exhaustion: even with frames available, the blocked VA
-        // must short-circuit to BlockMapped.
+        // must short-circuit to AlreadyMapped.
         let mut pmm = VecFrameProvider::new(vec![frame(0x6000_0000)]);
         let pa = frame(0x7000_0000);
         let pmm_before = pmm.remaining();
@@ -1411,9 +1411,9 @@ mod tests {
         assert!(
             matches!(
                 result,
-                Err(AddressSpaceError::MmuMapError(MmuError::BlockMapped))
+                Err(AddressSpaceError::MmuMapError(MmuError::AlreadyMapped))
             ),
-            "cap_map must propagate BlockMapped from Mmu::map"
+            "cap_map must propagate AlreadyMapped from Mmu::map"
         );
 
         // `pa` not consumed and no intermediate frame pulled: the block
@@ -1421,7 +1421,7 @@ mod tests {
         assert_eq!(
             pmm.remaining(),
             pmm_before,
-            "BlockMapped must fire before any frame is consumed"
+            "AlreadyMapped must fire before any frame is consumed"
         );
 
         // No mapping installed and no TLB flush issued.
@@ -1430,7 +1430,7 @@ mod tests {
         assert_eq!(
             as_ref.inner().mapping_count(),
             0,
-            "no mapping must be installed on the BlockMapped error path"
+            "no mapping must be installed on the blocked VA error path"
         );
         assert!(
             mmu.inner().tlb_address_invalidations().is_empty(),
