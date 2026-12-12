@@ -7,7 +7,7 @@
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-079](T-079-start-secondary-cores.md)
 - **Informs:** [T-081](T-081-verify-asynchronous-interrupt-context.md)
-- **ADRs required:** [ADR-C2-per-core-state](../../../roadmap/phases/phase-c.md#adr-c2-per-core-state) (stable planned identity; file and obtain Acceptance before dependent implementation)
+- **ADRs required:** [ADR-C2-per-core-state](../../../roadmap/phases/phase-c.md#adr-c2-per-core-state) filed as [ADR-0051](../../../decisions/0051-pinned-core-state.md), requiring Acceptance before dependent implementation
 
 ---
 
@@ -58,3 +58,4 @@ No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-doc
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
+| 2026-12-12 | Codex | ADR-0051 simulation mapping in row order. 1. Local bank tests and guest markers. 2. Duplicate registration and rollback controls. 3. TTBR switch audit and guest SVC. 4. Stale binding and fallback tests. 5. Retirement tests and exit audit. |
