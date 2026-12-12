@@ -138,32 +138,7 @@ QEMU_ARGS=(
     -kernel "$KERNEL"
 )
 rc=0
-python3 - "$TO" "$LOG" "${QEMU_ARGS[@]}" <<'PYTHON' || rc=1
-import subprocess
-import sys
-
-with open(sys.argv[2], "wb") as trace:
-    child = subprocess.Popen(["qemu-system-aarch64", *sys.argv[3:]],
-                             stdin=subprocess.DEVNULL, stdout=trace, stderr=subprocess.STDOUT)
-    try:
-        status = child.wait(timeout=int(sys.argv[1]))
-    except subprocess.TimeoutExpired:
-        child.terminate()
-        try:
-            status = child.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
-            sys.exit("FAIL: QEMU did not stop on TERM")
-        if status not in (0, -15):
-            sys.exit(f"FAIL: QEMU failed during shutdown ({status})")
-    else:
-        sys.exit(f"FAIL: premature QEMU exit ({status})")
-    finally:
-        if child.poll() is None:
-            child.kill()
-            child.wait()
-PYTHON
+python3 "$(dirname "$0")/qemu_deadline.py" "$TO" "$LOG" qemu-system-aarch64 "${QEMU_ARGS[@]}" || rc=1
 
 echo "===== trace =====" >&2
 cat "$LOG"

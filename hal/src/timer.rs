@@ -17,8 +17,9 @@
 ///   referenced from any online core for clock reads. On a banked BSP,
 ///   only the initialized owner may arm or cancel its deadline. Callers
 ///   must stay on that CPU. An implementation must reject a wrong-owner
-///   update before touching the timer or interrupt controller. QEMU virt
-///   stops the caller on this invariant violation (ADR-0050, ADR-0052).
+///   request before applying the update. QEMU virt stops the caller
+///   on this invariant violation. Terminal shutdown may disable the
+///   executing CPU's timer and notify its peers (ADR-0052, ADR-0056).
 /// - **No allocation.** Implementations must not touch the heap.
 /// - **Nanoseconds as the unit.** All four methods exchange `u64`
 ///   nanoseconds; mixing units at the HAL boundary is a bug.

@@ -11,6 +11,7 @@ on:
       - '.github/workflows/performance.yml'
       - 'tools/perf-harness.sh'
       - 'tools/run-qemu.sh'
+      - 'tools/qemu_deadline.py'
       - 'tools/test-perf-harness.py'
       - '.cargo/config.toml'
 

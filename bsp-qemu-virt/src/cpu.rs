@@ -82,7 +82,7 @@ impl QemuVirtCpu {
     /// `restore_irq_state` on both may produce inconsistent DAIF state —
     /// the second instance's saved `IrqState` would reflect a different DAIF
     /// snapshot and restoring it would silently override the first instance's
-    /// state. In v1 (single-core), construct exactly once in `kernel_entry`.
+    /// state. Construct once per CPU during masked boot, before admission.
     ///
     /// # Panics
     ///

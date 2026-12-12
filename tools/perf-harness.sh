@@ -53,33 +53,13 @@ export LC_ALL=C
 
 # ─── Cleanup on Ctrl-C / TERM / unexpected exit ───────────────────────────────
 #
-# `run_with_timeout` runs QEMU and a sibling watchdog as background jobs;
-# without an EXIT-trap, Ctrl-C between iterations leaks both processes for
-# up to TIMEOUT_S seconds (the watchdog never gets reaped because `wait` is
-# interrupted before the watchdog cleanup line runs). `cmd_pid` and
-# `watchdog_pid` are tracked in shell globals updated by `run_with_timeout`
-# at every call so the trap can address whichever pair is currently in
-# flight.
-CURRENT_CMD_PID=""
-CURRENT_WATCHDOG_PID=""
 SNAPSHOT_DIR=""
 SNAPSHOT_ELF=""
-# Idempotent by construction: if both globals are empty (i.e., between
-# iterations) the function is a no-op; if either holds a stale PID (process
-# already exited) `kill -KILL` returns ESRCH which `2>/dev/null || true` swallows.
-# Therefore the trap is safe to fire multiple times — EXIT will run after a
-# preceding INT/TERM has already cleaned up the in-flight processes.
 # shellcheck disable=SC2317,SC2329  # 0.9/0.11: invoked indirectly by EXIT, INT and TERM traps
 cleanup_in_flight() {
-    if [[ -n "$CURRENT_CMD_PID" ]]; then
-        kill -KILL "$CURRENT_CMD_PID" 2>/dev/null || true
-    fi
-    if [[ -n "$CURRENT_WATCHDOG_PID" ]]; then
-        kill -KILL "$CURRENT_WATCHDOG_PID" 2>/dev/null || true
-    fi
     if [[ -n "$SNAPSHOT_DIR" ]]; then
         if [[ -n "$SNAPSHOT_ELF" ]]; then rm -f "$SNAPSHOT_ELF"; fi
-        rm -f "$SNAPSHOT_DIR/deadline" "$SNAPSHOT_DIR/uart"
+        rm -f "$SNAPSHOT_DIR/uart"
         rmdir "$SNAPSHOT_DIR"
         SNAPSHOT_DIR=""
     fi
@@ -237,58 +217,6 @@ if [[ -n "$REPORT_CONTEXT" ]]; then
     fi
 fi
 
-# ─── Portable per-run timeout ─────────────────────────────────────────────────
-#
-# macOS does not ship the GNU `timeout` binary by default, and Tyrne supports
-# the system bash 3.2 (see the `INT_LOG_FLAGS` idiom in run-qemu.sh). The
-# helper below uses a background watchdog: launch the command, launch a
-# sibling `sleep + kill` watchdog, wait on the command, then reap the
-# watchdog. The two `kill` retries (TERM then KILL) match GNU timeout's
-# default escalation.
-run_with_timeout() {
-    local timeout_s=$1
-    shift
-    local cmd_pid watchdog_pid status
-
-    rm -f "$SNAPSHOT_DIR/deadline"
-    "$@" &
-    cmd_pid=$!
-    CURRENT_CMD_PID="$cmd_pid"  # exposed to the EXIT/INT/TERM trap above
-
-    (
-        sleep "$timeout_s" || exit 1
-        : > "$SNAPSHOT_DIR/deadline"
-        kill -TERM "$cmd_pid" 2>/dev/null || true
-        sleep 1
-        kill -KILL "$cmd_pid" 2>/dev/null || true
-    ) >/dev/null 2>&1 &
-    watchdog_pid=$!
-    CURRENT_WATCHDOG_PID="$watchdog_pid"  # exposed to the EXIT/INT/TERM trap
-
-    # `set -e` would abort here on a non-zero wait; suppress.
-    set +e
-    wait "$cmd_pid" 2>/dev/null
-    status=$?
-    set -e
-
-    # `kill -0` is the standard "is the PID still alive?" probe — sends signal 0
-    # which validates the PID without delivering a kill. Skip the actual TERM/KILL
-    # if the watchdog has already exited (e.g. command finished within timeout
-    # → watchdog's `sleep timeout_s` returned naturally → watchdog exited
-    # with code 0 → kill on a dead PID returns ESRCH which we'd suppress with
-    # `2>/dev/null` anyway, but the explicit guard is more readable).
-    if kill -0 "$watchdog_pid" 2>/dev/null; then
-        kill -KILL "$watchdog_pid" 2>/dev/null || true
-    fi
-    wait "$watchdog_pid" 2>/dev/null || true
-
-    # Clear globals — the trap is now a no-op until the next iteration sets them.
-    CURRENT_CMD_PID=""
-    CURRENT_WATCHDOG_PID=""
-    [[ -f "$SNAPSHOT_DIR/deadline" ]] || return 1
-    return "$status"
-}
-
 # ─── Iteration loop ───────────────────────────────────────────────────────────
 
 START_EPOCH=$(date +%s)
@@ -331,7 +259,8 @@ while [[ "$i" -le "$ITERATIONS" ]]; do
     # The watchdog normally ends the parked guest with TERM. Keep a
     # process failure from contributing a sample even after valid UART.
     status=0
-    run_with_timeout "$TIMEOUT_S" "$RUN_QEMU" $PROFILE_FLAG --smp 1 "$SNAPSHOT_ELF" >"$SNAPSHOT_DIR/uart" 2>&1 || status=$?
+    python3 "$SCRIPT_DIR/qemu_deadline.py" "$TIMEOUT_S" "$SNAPSHOT_DIR/uart" \
+        "$RUN_QEMU" $PROFILE_FLAG --smp 1 "$SNAPSHOT_ELF" || status=$?
     OUTPUT=$(<"$SNAPSHOT_DIR/uart")
     read -r SAMPLE GREETINGS LATE_GREETINGS CPUS < <(awk '
         { sub(/\r$/, "") }
@@ -356,7 +285,7 @@ while [[ "$i" -le "$ITERATIONS" ]]; do
         }
     ' <<< "$OUTPUT")
 
-    if [[ "$SAMPLE" != "-" && ( "$status" == 0 || "$status" == 143 ) ]]; then
+    if [[ "$SAMPLE" != "-" && "$status" == 0 ]]; then
         OBSERVED_CPUS=$CPUS
         if [[ "$LATE_GREETINGS" -ne 0 ]]; then
             echo "error: hello greeting followed the timing marker in iteration $i" >&2

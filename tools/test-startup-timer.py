@@ -97,6 +97,8 @@ def inspect_boot(request, symbols, args, _version):
     if args.profile in PROFILES[2:]:
         state["stopped"] = words(request, symbols, "TYRNE_STOPPED", 4)
         state["work"] = words(request, symbols, "TYRNE_OBS", 4 * preempt.WIDTH)
+    if args.failure.startswith("foreign-"):
+        require(words(request, symbols, "TEST_UPDATE") == [0], "foreign update reached hardware path")
     print("terminal startup state", state)
     symbols["startup_state"] = state
 
@@ -109,13 +111,13 @@ def verify_boot(log, trace, count, _console, symbols, cpus, case):
     require(not any(marker in log for marker in (guest.DISPATCH, guest.EXIT, guest.COMPLETE,
                                                 guest.HELLO, irq.DONE, "panic", "tyrne: irq cpu="))
             and "Exception return" not in trace, "boot failure admitted work")
-    if case in ("setup", "ready"):
+    if case in ("setup", "ready", "foreign-arm", "foreign-cancel"):
         require(lines.count(guest.FAILED) == 0 and len(records) == count
                 and state["boot"] == [2, 0, 0, 3, 0, 0, 1],
                 "masked setup did not follow C1 admission")
         for cpu, row in enumerate(records):
             guest.check_row(row, cpu, count, symbols, cpus[cpu], parked=False)
-        require(state["setup"] == [2 if case == "setup" else 0] and state["causes"] == [0, 1, 0, 0]
+        require(state["setup"] == [0 if case == "ready" else 2] and state["causes"] == [0, 1, 0, 0]
                 and state["stopped"] == [1, 1, 0, 0], "setup fault failed to stop both waiters")
         completed, calls = 2, 7
     else:
@@ -162,8 +164,40 @@ def exercise(archive, args, case, profile, count):
                 target
             };
             protocol::pinned_target(id, target)""")
-        elif case in ("setup", "ready"):
-            if case == "ready":
+        elif case in ("setup", "ready", "foreign-arm", "foreign-cancel"):
+            if case.startswith("foreign-"):
+                # The initialized immutable primary handle is published
+                # before release. This private accessor never reads any
+                # mutable bank or manufactures another CPU context.
+                with (src / "primary.rs").open("a") as file:
+                    file.write("""
+impl PerCore<crate::cpu::QemuVirtCpu> {
+    pub(crate) fn test_primary_timer(&'static self) -> &'static crate::cpu::QemuVirtCpu {
+        self.0[0].get().unwrap_or_else(|| crate::run::fail())
+    }
+}
+""")
+                call = "arm_deadline(u64::MAX)" if case == "foreign-arm" else "cancel_deadline()"
+                replace(src / "run.rs", "    protect(id);", """
+    if id == 1 {
+        use tyrne_hal::Timer;
+        CPU.test_primary_timer().""" + call + """;
+    }
+    protect(id);""")
+                # Any entry to the requested update closure on this CPU
+                # poisons the witness even if the CPU subsequently stops.
+                replace(src / "cpu.rs", "        self.with_timer_gic(|gic| {" + (
+                    "\n            // SAFETY: The validated owner" if case == "foreign-arm"
+                    else "\n            // SAFETY: The validated EL1 owner"),
+                    """        self.with_timer_gic(|gic| {
+            crate::run::TEST_UPDATE.store(1, core::sync::atomic::Ordering::Release);
+            // SAFETY: The validated EL1 owner""")
+                with (src / "run.rs").open("a") as file:
+                    file.write("""
+#[unsafe(no_mangle)]
+pub(crate) static TEST_UPDATE: AtomicU32 = AtomicU32::new(0);
+""")
+            elif case == "ready":
                 # CPU 1 initiates a failure after Ready. Keep the primary
                 # before release until this publication is visible.
                 ready = '"mov w1, #3", "stlr w1, [x0]",'
@@ -185,7 +219,7 @@ def exercise(archive, args, case, profile, count):
             guest.run(options, irq.verify, (irq.DONE,), extra_trace=irq.GIC_EVENTS, inspect=inspect_timer)
         else:
             observed = None
-            if case in ("setup", "ready"):
+            if case in ("setup", "ready", "foreign-arm", "foreign-cancel"):
                 def observed(request, symbols, args):
                     return (words(request, symbols, "TYRNE_STOPPED", args.smp) == [1, 1]
                             and preempt.terminal_cpus(request, symbols, args.smp))
@@ -206,6 +240,8 @@ def main():
         exercise(archive, args, "permutation", "remote-ipc", count)
     exercise(archive, args, "ready", "preempt", 2)
     exercise(archive, args, "setup", "preempt", 2)
+    for case in ("foreign-arm", "foreign-cancel"):
+        exercise(archive, args, case, "preempt", 2)
     exercise(archive, args, "timer", "irq-check", 2)
 
 

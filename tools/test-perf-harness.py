@@ -23,6 +23,11 @@ class HarnessTests(unittest.TestCase):
             elf.parent.mkdir(parents=True)
             elf.write_text(f"synthetic {profile} fixture, never executed")
         shutil.copy2(Path(__file__).with_name("perf-harness.sh"), self.root / "tools/perf-harness.sh")
+        # Shorten only the deadline in the disposable harness. Keep the
+        # real wait, status classification, termination and reap paths.
+        deadline = Path(__file__).with_name("qemu_deadline.py").read_text()
+        (self.root / "tools/qemu_deadline.py").write_text(
+            deadline.replace("float(sys.argv[1])", "0.18"))
         scripts = {
             "tools/run-qemu.sh": '''#!/usr/bin/env bash
 set -euo pipefail
@@ -66,9 +71,6 @@ if [[ "$PERF_GREETING" == late ]]; then echo 'hello from userspace'; fi
 if [[ "$PERF_SAMPLES" == early ]]; then exit 0; fi
 exec /bin/sleep 10
 ''',
-            # Shorten only the fixture's watchdog sleep. A valid child
-            # remains alive until TERM as it does on the real machine.
-            "bin/sleep": '#!/usr/bin/env bash\nif [[ "$1" == 5 ]]; then exec /bin/sleep 0.15; fi\nexec /bin/sleep "$@"\n',
             "bin/qemu-system-aarch64": "#!/usr/bin/env bash\necho 'QEMU fixture version'\n",
             "bin/rustc": "#!/usr/bin/env bash\necho 'rustc fixture compiler'\n",
             "bin/rustup": "#!/usr/bin/env bash\necho \"nightly-fixture-aarch64-host (overridden by '$PERF_PRIVATE_PATH/rust-toolchain.toml')\"\n",
@@ -183,6 +185,18 @@ esac
         self.assertEqual(result.returncode, 1)
         self.assertIn("10/20 valid", result.stderr)
         self.assertFalse(list((self.root / "docs/analysis/reports").iterdir()))
+
+    def test_delayed_wait_rejects_exited_child(self):
+        # Simulate an observer descheduled until after both exit and timeout.
+        import qemu_deadline
+        from unittest.mock import patch
+        with patch.object(qemu_deadline.subprocess, "Popen") as popen:
+            child = popen.return_value
+            child.wait.side_effect = subprocess.TimeoutExpired("fixture", 1)
+            child.poll.return_value = 0
+            with self.assertRaisesRegex(SystemExit, "premature QEMU exit"):
+                qemu_deadline.observe(["fixture"], 1, None)
+            child.terminate.assert_not_called()
 
     def test_invalid_samples_never_count(self):
         for sample in ("extra", "duplicate", "panic", "malformed", "zero_time", "failed", "early"):
