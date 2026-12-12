@@ -1298,6 +1298,82 @@ mod tests {
     }
 
     #[test]
+    fn capability_operations_preserve_handle_order_and_reuse() {
+        let mut table = CapabilityTable::new();
+        let parts = |handle: CapHandle| (handle.index(), handle.generation());
+        let root = table.insert_root(root_cap()).unwrap();
+        let peer = table.cap_copy(root, all_rights()).unwrap();
+        let child = table
+            .cap_derive(root, all_rights(), task_object(2))
+            .unwrap();
+        let sibling = table.cap_copy(child, all_rights()).unwrap();
+        let grandchild = table
+            .cap_derive(child, all_rights(), task_object(4))
+            .unwrap();
+        for (handle, expected) in [
+            (root, 0),
+            (peer, 1),
+            (child, 2),
+            (sibling, 3),
+            (grandchild, 4),
+        ] {
+            assert_eq!(parts(handle), (expected, 0));
+        }
+
+        table.cap_drop(peer).unwrap();
+        let taken = table.cap_take(sibling).unwrap();
+        assert_eq!(taken.object(), task_object(2));
+        assert_eq!(taken.rights(), all_rights());
+        assert_eq!(parts(table.insert_root(root_cap()).unwrap()), (3, 1));
+
+        table.cap_revoke(root).unwrap();
+        assert!(table.lookup(root).is_ok());
+        for stale in [peer, sibling, child, grandchild] {
+            assert!(matches!(table.lookup(stale), Err(CapError::InvalidHandle)));
+        }
+
+        // Breadth-first revoke frees child (2) before grandchild (4).
+        // Each free prepends its slot to the list, including the earlier peer.
+        for expected in [(4, 1), (2, 1), (1, 1)] {
+            assert_eq!(parts(table.insert_root(root_cap()).unwrap()), expected);
+        }
+        for index in 5u16..64 {
+            assert_eq!(parts(table.insert_root(root_cap()).unwrap()), (index, 0));
+        }
+        assert!(table.is_full());
+        assert_eq!(table.insert_root(root_cap()), Err(CapError::CapsExhausted));
+    }
+
+    #[test]
+    fn failed_copy_and_derivation_leave_full_table_tree_intact() {
+        let mut table = CapabilityTable::new();
+        let parent = table.insert_root(root_cap()).unwrap();
+        let child = table
+            .cap_derive(parent, all_rights(), task_object(1))
+            .unwrap();
+        for _ in 2..CAP_TABLE_CAPACITY {
+            table.insert_root(root_cap()).unwrap();
+        }
+
+        assert_eq!(
+            table.cap_copy(child, all_rights()),
+            Err(CapError::CapsExhausted)
+        );
+        assert_eq!(
+            table.cap_derive(child, all_rights(), task_object(2)),
+            Err(CapError::CapsExhausted)
+        );
+
+        // Derive must have left no child under `child`, and copy no peer
+        // under `parent`. Removing both also pins the surviving free-list order.
+        table.cap_drop(child).unwrap();
+        table.cap_drop(parent).unwrap();
+        assert_eq!(table.insert_root(root_cap()), Ok(CapHandle::from_raw(0, 1)));
+        assert_eq!(table.insert_root(root_cap()), Ok(CapHandle::from_raw(1, 1)));
+        assert!(table.is_full());
+    }
+
+    #[test]
     fn slot_entry_size_matches_adr_0023() {
         // X2-N4: pin `SlotEntry`'s in-memory size so a future field
         // addition / reorder that bloats the `CapabilityTable`'s L1-cache
