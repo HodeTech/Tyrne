@@ -42,7 +42,8 @@ impl<T> IrqLock<T> {
     ///
     /// # Errors
     ///
-    /// Returns [`Busy`] without invoking the operation on contention.
+    /// Returns [`Busy`] without invoking the operation on contention or
+    /// exhaustion of the reservation retry budget, even without an owner.
     pub fn try_with<C: Cpu + ?Sized, R>(
         &self,
         cpu: &C,
@@ -77,6 +78,26 @@ fn acquire(mut attempt: impl FnMut() -> Result<bool, bool>) -> Result<(), Busy> 
 }
 
 #[cfg(test)]
+impl<T> IrqLock<T> {
+    // Successful-operation fixtures tolerate the same bounded Busy result
+    // as production, including spurious failures under Miri. Never retry
+    // an operation after the lock admitted it.
+    pub(crate) fn test_transaction<C: Cpu + ?Sized, R>(
+        &self,
+        cpu: &C,
+        mut op: impl FnMut(&mut T) -> R,
+    ) -> Result<R, Busy> {
+        for _ in 0..128 {
+            if let Ok(value) = self.try_with(cpu, &mut op) {
+                return Ok(value);
+            }
+            std::thread::yield_now();
+        }
+        Err(Busy)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tyrne_test_hal::FakeCpu;
@@ -89,7 +110,7 @@ mod tests {
         // attempt, so it never waits for the owner to release.
         std::thread::scope(|scope| {
             assert_eq!(
-                lock.try_with(&cpu, |_| {
+                lock.test_transaction(&cpu, |_| {
                     scope
                         .spawn(|| {
                             let peer = FakeCpu::with_core_id(1);
@@ -132,7 +153,7 @@ mod tests {
         let dynamic: &dyn Cpu = &cpu;
         IrqGuard::with(dynamic, || {
             assert_eq!(
-                lock.try_with(dynamic, |value| {
+                lock.test_transaction(dynamic, |value| {
                     assert!(!cpu.irqs_enabled());
                     assert_eq!(lock.try_with(dynamic, |v| *v = 0), Err(Busy));
                     assert!(!cpu.irqs_enabled());
@@ -142,7 +163,8 @@ mod tests {
             );
             assert!(!cpu.irqs_enabled());
         });
-        assert_eq!(lock.try_with(dynamic, |v| *v), Ok(3));
+        assert!(!lock.held.load(Ordering::Acquire));
+        assert_eq!(lock.test_transaction(dynamic, |v| *v), Ok(3));
         assert!(cpu.irqs_enabled());
     }
 }

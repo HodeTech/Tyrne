@@ -1086,7 +1086,7 @@ mod tests {
     #[test]
     fn serialized_claims_survive_contention_exhaustion_wrap_and_reuse() {
         use super::PmmStats;
-        use crate::sync::{Busy, IrqLock};
+        use crate::sync::IrqLock;
         use tyrne_hal::PAGE_SIZE;
         use tyrne_test_hal::FakeCpu;
 
@@ -1108,12 +1108,12 @@ mod tests {
                 workers.push(scope.spawn(move || {
                     let local = FakeCpu::with_core_id(id);
                     let mut held = Vec::new();
-                    while held.len() < 3 {
-                        match lock.try_with(&local, Pmm::alloc_frame) {
-                            Err(Busy) => std::thread::yield_now(),
-                            Ok(Some(frame)) => held.push(frame),
-                            Ok(None) => panic!("premature exhaustion"),
-                        }
+                    for _ in 0..3 {
+                        let frame = lock
+                            .test_transaction(&local, Pmm::alloc_frame)
+                            .expect("bounded acquisition")
+                            .expect("premature exhaustion");
+                        held.push(frame);
                     }
                     assert!(local.irqs_enabled());
                     held
@@ -1129,7 +1129,7 @@ mod tests {
             .map(|frame| (frame.as_usize() - base) / PAGE_SIZE)
             .collect();
         assert_eq!(indices, [2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15]);
-        lock.try_with(&cpu, |pmm| {
+        lock.test_transaction(&cpu, |pmm| {
             assert_eq!(
                 pmm.stats(),
                 PmmStats {
@@ -1152,7 +1152,7 @@ mod tests {
                 // SAFETY: This worker owns the live page. A numeric frame
                 // alone cannot establish the last use. Audit: UNSAFE-2026-0026.
                 unsafe { address.write_bytes(0xab, PAGE_SIZE) };
-                lock.try_with(&peer, |pmm| {
+                lock.test_transaction(&peer, |pmm| {
                     // SAFETY: Last use above, no mappings or readers.
                     // Caller proof required. Audit: UNSAFE-2026-0026.
                     unsafe { pmm.free_frame(first) }.expect("last use");
@@ -1160,7 +1160,7 @@ mod tests {
                 .expect("exclusive");
             });
         });
-        lock.try_with(&cpu, |pmm| {
+        lock.test_transaction(&cpu, |pmm| {
             let address = first.as_usize() as *mut u8;
             assert_eq!(pmm.hint, 2);
             // Force the otherwise defensive wrap branch.
@@ -1171,7 +1171,7 @@ mod tests {
             let page = unsafe { core::slice::from_raw_parts(address, PAGE_SIZE) };
             assert!(page.iter().all(|byte| *byte == 0));
             claims.push(first);
-            for frame in claims {
+            for frame in claims.drain(..) {
                 // SAFETY: Distinct claims, all workers joined, no live
                 // mappings or readers. Free requires this witness.
                 // Audit: UNSAFE-2026-0026.
