@@ -72,3 +72,5 @@ Beyond the acceptance criteria (documentation-only task):
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
 | 2026-12-12 | Delegated Step 10 plan | Preserve the historical UNSAFE-2026-0030 heading and all five original entry bodies. Record the live operations, backing invariants and task-lifetime premise in five append-only amendments. Measure tag and amendment counts against the immediately preceding reviewed source. |
 | 2026-12-12 | Implementing agent | `60be10c` adds five dated amendments. Source and log tag sets match before and after with zero orphans. The 33 entries remain. Amendment counts are 85 → 90 at this task's source boundary, with no lines removed. Read the historical 48 as the opening count. The UNSAFE-2026-0030 heading and inbound links are preserved. |
+
+Future reclamation must clear every live scheduler reference before slot reuse, including a blocked handle still discoverable in the scheduler's `task_handles` array. This is part of the no-live-reference premise recorded in both amendments.

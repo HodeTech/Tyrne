@@ -1104,15 +1104,11 @@ extern "C" fn kernel_main_high() -> ! {
 
     // ── Address-space arena init — T-018 / ADR-0028 ───────────────────────────
     //
-    // Materialise the BSP-specific `Mmu` instance, then wrap the
-    // already-active L0 root frame (written into `TTBR0_EL1` by
-    // `mmu_bootstrap` above) into a kernel-side `AddressSpace<QemuVirtMmu>`
-    // and publish it as arena slot 0 (the bootstrap AS). Mint the
-    // bootstrap AS authority cap in `BOOTSTRAP_AS_TABLE`. Order
-    // (per ADR-0028 §Simulation row 0): wrap_existing_root → wrap_bootstrap
-    // → arena.alloc → cap mint → banner. **No** `Mmu::create_address_space`
-    // call on the bootstrap root — that would re-zero the live L0 frame
-    // and break the running translation tables.
+    // Materialise the BSP-specific `Mmu` instance, then wrap the populated
+    // bootstrap L0 frame after retiring its TTBR0_EL1 regime. Publish it
+    // as arena slot 0 and mint its authority in BOOTSTRAP_AS_TABLE. The
+    // existing-root wrapper preserves the descriptors for the retained
+    // kernel-init address space.
 
     // SAFETY: MMU is a zero-sized type; writing through the StaticCell
     // is bookkeeping only. Audit: UNSAFE-2026-0010.
@@ -1126,10 +1122,9 @@ extern "C" fn kernel_main_high() -> ! {
         (*AS_ARENA.0.get()).write(tyrne_kernel::mm::AddressSpaceArena::<mmu::QemuVirtMmu>::new());
     }
 
-    // Compute the L0 root PA. The `__boot_pt_l0` linker symbol resolves
-    // to the PA of the bootstrap L0 frame (identity-mapped post-MMU per
-    // ADR-0027), already populated by `mmu_bootstrap` and written into
-    // TTBR0_EL1.
+    // Recover the retained L0 frame's physical address from its high-half
+    // linker symbol. mmu_bootstrap populated this frame before switching
+    // to the high-half regime.
     //
     // SAFETY: `addr_of!` of an `extern "C"` static is itself safe — no
     // load happens here, only the symbol's address is taken.
