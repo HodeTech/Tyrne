@@ -117,6 +117,14 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-cargo-${{ env.NIGHTLY_PIN }}-
       - name: cargo fmt --check
         run: cargo +"$NIGHTLY_PIN" fmt --all -- --check
+      - name: Check workflow files with actionlint 1.7.12
+        run: |
+          url=https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          digest=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 "$url" -o "$RUNNER_TEMP/actionlint.tar.gz"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
       - name: ShellCheck tooling scripts
         run: |
           shellcheck --version
