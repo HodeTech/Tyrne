@@ -1,6 +1,6 @@
 # 0053 — Pinned cross-core IPC and GICv2 wakeup
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik (Phase C technical decision delegated to Codex)
 
