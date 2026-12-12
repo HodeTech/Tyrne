@@ -58,8 +58,9 @@ def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK
         return matched
 
     uart_name = '<tyrne_bsp_qemu_virt::console::Pl011Uart as tyrne_hal::console::Console>::write_bytes'
+    silent_name = '<tyrne_bsp_qemu_virt::run::mode::Silent as tyrne_hal::console::Console>::write_bytes'
     writer_name = '<tyrne_hal::console::FmtWriter as core::fmt::Write>'
-    for symbol in (uart_name, writer_name + '::write_str', writer_name + '::write_char',
+    for symbol in (uart_name, silent_name, writer_name + '::write_str', writer_name + '::write_char',
                    '<u64 as core::fmt::Display>::fmt', 'tyrne_bsp_qemu_virt::cpu::context_switch_asm'):
         aliases = [(name, address) for name, address in symbols.items() if name.startswith(symbol)]
         for name, address in aliases:
@@ -110,7 +111,7 @@ def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK
         if address in path:
             raise ValueError(('recursive edge', names[address], path))
         function = names[address]
-        if function == 'tyrne_run_fault':
+        if function in ('tyrne_run_fault', 'tyrne_run_failure', 'tyrne_run_stop'):
             assert not any(re.search(r'\bsp\b', args) or op in ('bl', 'blr') for _, op, args in functions[address])
         if entry == 'syscall_entry' and function.startswith('core::panicking::'):
             # Historical ADR-0048 compatibility budget is for returning SVCs.
@@ -128,8 +129,14 @@ def verify(directory, stem, entry="syscall_entry", spill=TRAP_BYTES, limit=STACK
                 previous_indirect_load = (op, args)
             if op in ('blr', 'br'):
                 target = resolve_indirect(function, op, args, previous_indirect_load)
-                callees.add(target)
-                resolved_calls.add((function, pc, names[target]))
+                targets = {target}
+                # The same indirect console call has two possible vtables
+                # in run mode. Include even the currently empty peer sink.
+                if entry == 'tyrne_svc_entry' and 'syscall::dispatch::dispatch' in function:
+                    targets.add(exact(silent_name))
+                callees.update(targets)
+                for concrete in targets:
+                    resolved_calls.add((function, pc, names[concrete]))
             if op in ('bl', 'b') or op.startswith('b.') or op in ('cbz', 'cbnz', 'tbz', 'tbnz'):
                 direct = re.search(r'0x([0-9a-f]+) <(.*)>$', args)
                 assert direct or op != 'bl', (function, pc, op, args)

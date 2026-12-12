@@ -26,7 +26,7 @@ irq = module("check-irq")
 guest, require = irq.guest, irq.require
 replace = module("test-core-bindings").replace
 WIDTH = 16
-FAILURES = ("fault", "panic", "spurious", "no-window", "no-table")
+FAILURES = ("fault", "panic", "spurious", "no-window", "no-table", "wrong-window")
 CASES = (*FAILURES, "sleep", "no-timer", "missing")
 
 
@@ -41,7 +41,7 @@ def words(request, symbols, label, count=1):
 
 def snapshot(request, symbols):
     return {name: words(request, symbols, "TYRNE_" + name, count) for name, count in
-            (("SETUP", 1), ("FAILED", 1), ("STOP", 1), ("STOPPED", 4), ("OBS", 4 * WIDTH))}
+            (("SETUP", 1), ("FAILED", 1), ("STOP", 1), ("STOPPED", 4), ("CAUSE", 4), ("OBS", 4 * WIDTH))}
 
 
 def ready(request, symbols, args):
@@ -68,6 +68,9 @@ def inspect(request, symbols, args, version):
     symbols["terminal"] = final
     if args.failure == "sleep":
         check_sleep(args.samples, final)
+    if args.failure in FAILURES and args.failure not in ("spurious", "wrong-window"):
+        symbols["irq_returns"] = words(request, symbols, "TYRNE_IRQ_RETURNS", 4)
+        print("IRQ restore counts", symbols["irq_returns"])
     if args.failure in ("panic", "spurious"):
         symbols["probe"] = words(request, symbols, "TYRNE_PROBE")
         print("fault probe", symbols["probe"])
@@ -78,6 +81,9 @@ def verify(log, trace, count, console, symbols, cpus, case):
     state = symbols["terminal"]
     require(state["SETUP"] == [count] and state["FAILED"] == [int(case in FAILURES)]
             and state["STOP"] == [int(case not in FAILURES)], "wrong terminal decision")
+    cause = {"panic": 3, "fault": 2, "no-table": 2, "no-window": 2,
+             "spurious": 1, "wrong-window": 1}.get(case, 0)
+    require(state["CAUSE"] == [cause, 0, 0, 0], "incorrect failure owner or cause")
     expected = [int(i < count) for i in range(4)]
     if case == "missing":
         expected[1] = 0
@@ -108,6 +114,10 @@ def verify(log, trace, count, console, symbols, cpus, case):
             "firmware event mismatch")
     require(not any(word in trace for word in ("Abort", "fault", "unimplemented", "Undefined")),
             "unexpected exception diagnostic")
+    if case == "wrong-window":
+        require(not events and not any(state["OBS"]) and "Exception return" not in trace,
+                "malformed window reached user execution")
+        return
     if case == "spurious":
         require(events == [irq.IRQ + "0"] and not any(state["OBS"])
                 and symbols["probe"] == [1] and trace.count("Exception return from AArch64 EL1 to AArch64 EL0 PC ") == 1,
@@ -121,13 +131,24 @@ def verify(log, trace, count, console, symbols, cpus, case):
         require(traps == ([guest.SVC, brk] if missing else [guest.SVC] if panic else [brk]),
                 "missing fault witness or unexpected event")
         for event in traps:
-            tail = trace.split(event + "\n", 1)[1]
+            tail = trace.split(event + "\n", 1)[1].split("...to EL1 PC ", 1)[0].splitlines()
             esr, pc = (("0x15/0x56000000", 8) if event == guest.SVC
                        else ("0x3c/0xf2000000", 20 if missing else 0))
             require("...from EL0 to EL1" in tail and f"...with ESR {esr}" in tail and
                     f"...with ELR {0x800000 + pc:#x}" in tail, "wrong private trap")
-        require(rows[0][12] >= 2 and rows[0][9] > 0 and rows[1][1] > 0 and
-                irq.IRQ + "1" in events[:events.index(traps[0])] and not any(row[6] for row in rows),
+        # QEMU omits CPU ID on ERET. Count every authorized return using
+        # independently captured per-CPU IRQ completions, first entries
+        # and the sole successful SVC resume in the fallback fixtures.
+        completions = symbols["irq_returns"]
+        require(completions[0] == events.count(irq.IRQ + "0") and not any(completions[count:])
+                and all(0 <= events.count(irq.IRQ + str(i)) - completions[i] <= 1
+                        for i in range(1, count)), "wrong IRQ completion set")
+        require(trace.count("Exception return from AArch64 EL1 to AArch64 EL0 PC ") ==
+                count + sum(completions) + int(missing), "unexpected user return on fault")
+        prior = events[:events.index(traps[0])]
+        require(rows[0][12] >= 2 and not any(row[6] for row in rows)
+                and all(rows[i][1] > 0 and irq.IRQ + str(i) in prior for i in range(1, count))
+                and (count == 1 or any(row[9] for row in rows[:count])),
                 "fault outside concurrent work")
         if panic:
             require(symbols["probe"] == [2], "panic handler not reached")
@@ -139,7 +160,7 @@ def verify(log, trace, count, console, symbols, cpus, case):
     for i, row in enumerate(rows[:count]):
         ticks, a, b, rotations, yields, resumes, exits, idle, wakes, overlap, done_a, done_b, turns, adv_a, adv_b, expected_exit = row
         extra = int(case == "sleep" and i == 0)
-        require(expected_exit == exits - extra, "incorrect fixture exit values")
+        require(expected_exit == exits, "incorrect fixture exit values")
         require(0 < a <= 2**26 and adv_a >= 2 and done_a == idle == 1, f"no forward progress on CPU {i}")
         if i == 0:
             require(0 < b <= 2**26 and adv_b >= 2 and turns >= 4 and rotations >= turns - 1 and
@@ -252,12 +273,38 @@ def private(tree, case):
     mode = tree / "bsp-qemu-virt/src/preempt.rs"
     vectors = tree / "bsp-qemu-virt/src/run_vectors.s"
     run = mode.with_name("run.rs")
+    if case in ("fault", "panic", "no-table", "no-window"):
+        anchor = "    mode::interrupt(&here, frame, timer);"
+        replace(run, anchor, anchor + """
+    #[unsafe(no_mangle)]
+    static TYRNE_IRQ_RETURNS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+    let completed = &TYRNE_IRQ_RETURNS[here.id()];
+    completed.store(completed.load(Relaxed).wrapping_add(1), Release);
+""")
+        # TCG may schedule one vCPU late. Do not trigger the control
+        # before every peer has made measurable progress under preemption.
+        anchor = "        state.active = Some(local.identity(i));"
+        replace(mode, anchor, """
+        if i == 2 {
+            let n = TYRNE_SETUP.load(Acquire) as usize;
+            let mut within = super::budget(CPU.get(here).frequency_hz());
+            while TYRNE_OBS[1..n].iter().any(|row| row[FIRST].load(Acquire) == 0) {
+                check_stop();
+                require(within());
+            }
+        }
+""" + anchor)
     if case in ("sleep", "panic", "spurious"):
         replace(mode, "const SLOTS: usize = 3;", """const SLOTS: usize = 3;
 #[unsafe(no_mangle)]
 pub(crate) static TYRNE_PROBE: AtomicU32 = AtomicU32::new(0);""")
-    if case == "sleep":
+    if case == "wrong-window":
+        replace(mode, "    require(\n        local.tables[index]", "    if index != 0 {\n    require(\n        local.tables[index]")
+        replace(mode, "    let binding = Binding {", "    }\n    let binding = Binding {")
+        replace(mode, "top.0.wrapping_sub(entry.0))),", "PAGE_SIZE)),")
+    elif case == "sleep":
         sleep_fixture(mode)
+        replace(mode, "if code == if i == 2 { 0 }", "if code == if i == 2 { 42 }")
     elif case == "spurious":
         # No acknowledgement. The damaged bank sentinel must still
         # stop the no-switch return before any ERET or timer change.
@@ -289,10 +336,10 @@ pub(crate) static TYRNE_PROBE: AtomicU32 = AtomicU32::new(0);""")
     }
 """ + anchor)
         replace(run, "mod mode;\nuse crate", "mod mode;\npub(crate) use mode::TYRNE_PROBE;\nuse crate")
-        replace(mode.with_name("main.rs"), "    if run::started() {\n        run::fail();", """
+        replace(mode.with_name("main.rs"), "    if run::started() {\n        run::panic_stop();", """
     if run::started() {
         run::TYRNE_PROBE.fetch_add(1, core::sync::atomic::Ordering::Release);
-        run::fail();""")
+        run::panic_stop();""")
     elif case == "no-timer":
         replace(vectors, "    wfi", "    msr cntv_ctl_el0, xzr\n    isb\n    wfi")
     elif case == "missing":
@@ -304,8 +351,14 @@ def exercise(elf, n, console, case):
                               timeout=30, failure=case, samples={})
     def check(log, trace, count, enabled, symbols, cpus, failure):
         verify(log, trace, count, enabled, symbols, cpus, failure)
-        if not failure and count == 2:
-            for field, value in (("STOPPED", [1, 0, 0, 0]), ("FAILED", [1]),
+        if failure in FAILURES and failure not in ("spurious", "wrong-window"):
+            irq.reject(verify, log, trace + "Exception return from AArch64 EL1 to AArch64 EL0 PC 0x800000\n",
+                       count, enabled, symbols, cpus, failure)
+            corrupted = re.sub(r"(\.\.\.with ELR 0x[0-9a-f]+)\n", r"\g<1>0\n", trace)
+            irq.reject(verify, log, corrupted, count, enabled, symbols, cpus, failure)
+            print("Synthetic rejection: resumed fault and incorrect trap PC")
+        if not failure:
+            for field, value in (("STOPPED", [0, 0, 0, 0]), ("FAILED", [1]),
                                  ("OBS", [0] * (4 * WIDTH))):
                 changed = dict(symbols, terminal={**symbols["terminal"], field: value})
                 irq.reject(verify, log, trace, count, enabled, changed, cpus, failure)
@@ -340,20 +393,23 @@ def main():
             for profile in ("debug", "release"):
                 flags = ["--release"] if profile == "release" else []
                 subprocess.run(["tools/build-userland.sh", *flags], cwd=tree, env=env, check=True)
-                for console in ((False,) if case else (False, True)):
+                matrix = case in (None, "fault", "panic")
+                for console in ((False, True) if matrix else (False,)):
                     features = ["--features", "preempt,debug-console" if console else "preempt"]
                     if not case:
                         subprocess.run(["cargo", "clippy", "--target", "aarch64-unknown-none", "-p",
                                         "tyrne-bsp-qemu-virt", *flags, *features, "--", "-D", "warnings"],
                                        cwd=tree, env=env, check=True)
                     subprocess.run(["cargo", "kernel-build", *flags, *features], cwd=tree, env=env, check=True)
-                    elf = dest / f"{profile}-{case or ('on' if console else 'off')}.elf"
+                    label = (case + ("-on" if console else "")) if case else ("on" if console else "off")
+                    elf = dest / f"{profile}-{label}.elf"
                     shutil.copyfile(target / "aarch64-unknown-none" / profile / "tyrne-bsp-qemu-virt", elf)
                     if not case:
                         dis = subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn",
                                                        "--print-imm-hex", elf], text=True)
                         irq.check_frame(dis, preempt=True)
-                    for n in ((1,) if case in ("no-timer", "spurious") else (2,) if case else (1, 2, 4)):
+                    counts = (1,) if case in ("no-timer", "spurious", "wrong-window") else (2,)
+                    for n in ((1, 2, 4) if matrix else counts):
                         exercise(elf, n, console, case)
 
 

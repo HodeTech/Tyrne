@@ -1211,6 +1211,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Setup stack.** run::publish prepares the guard and reserves the full initialized empty slot. Only after switching SP and acquiring Execute may tyrne_run_ready select and activate a task, then write the return slot. An earlier selection could run a partially admitted bank.
 
+**Correction (2026-12-12, commit 02e4a64, T-082).** In the setup-stack amendment above the guard and empty frame writes belong to `run::setup`. The peer's `run::publish` installs high vectors, publishes Ready and waits stacklessly for setup release. After acquiring it, the peer enters setup on its bootstrap stack. CPU 0 enters setup directly after releasing peers. Only the subsequent naked tail changes SP. Moving these writes to publication would access the run bank before its ownership handoff.
+
 ### UNSAFE-2026-0042 — Complete asynchronous entry and return
 
 - **Introduced:** 2026-12-12, T-081.
@@ -1228,6 +1230,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Review recording (2026-12-12, T-081):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-irq.md) cover UNSAFE-2026-0040 through 0042 plus the amended legacy sites and the corresponding amendments.
 
 **Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Shared entry.** run_vectors.s saves full frames for the qualification and scheduling images. run::tyrne_timer_entry validates the exact local spill, guard, high root and interrupted regime even without a real acknowledgement. qualification.rs retains the isolated register workload. Reusing the cooperative save would omit asynchronous control state.
+
+**Amendment (2026-12-12, 02e4a64 and T-082 second review).** In `run.rs` the naked failure and panic tails put one constant in W4. In `run_vectors.s` the fault vector supplies a third constant. Mask all classes, bound the C1-verified affinity index and release-store only the cause to the owning static word before sticky failure. No cause comes from a user register. Formatted diagnostics could consume a corrupt stack or a stranded console lock. The stack verifier follows the three stackless tails and includes the silent peer sink alongside PL011 for indirect dispatch.
 
 ### UNSAFE-2026-0043 — Retained preemptive banks
 
@@ -1251,3 +1255,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Reviewed by:** Implementing agent, independent verdicts follow source review.
 - **Status:** Active.
 **Amendment (2026-12-12, commit 8ee2ed6 and T-082 first review): Idle slot and terminal acknowledgement.** The idle poll writes a fully initialized frame only in its reserved 832 bytes. No Rust reference crosses the restore branch. Only the C1-validated fixed affinity may index the one-writer acknowledgement array. A separate returning prologue after release could touch abandoned state. The private wake control exercises three blocked-yield resumes and ordered sleeping snapshots.
+
+**Amendment (2026-12-12, 02e4a64 and T-082 second review).** In `preempt::tyrne_svc_entry` a non-SVC synchronous exception branches directly to the fixed fault class before dispatch. The terminal release still follows the final diagnostic access, even for a failure during return validation. No peer may publish a local cause merely for observing the run stop. A single undifferentiated stopped flag cannot identify the initiating owner.

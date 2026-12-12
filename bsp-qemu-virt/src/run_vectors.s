@@ -45,7 +45,20 @@ tyrne_run_vectors:
 
 .global tyrne_run_fault
 tyrne_run_fault:
+    mov w4, #2
+.global tyrne_run_failure
+tyrne_run_failure:
     msr daifset, #0xf
+    // C1 verified this physical affinity before installing run vectors.
+    // Only this CPU publishes its own terminal diagnostic.
+    mrs x2, mpidr_el1
+    and x2, x2, #0xff
+    cmp x2, #3
+    b.hi tyrne_rejected
+    adrp x3, TYRNE_CAUSE
+    add x3, x3, :lo12:TYRNE_CAUSE
+    add x3, x3, x2, lsl #2
+    stlr w4, [x3]
     adrp x0, TYRNE_FAILED
     add x0, x0, :lo12:TYRNE_FAILED
     mov w1, #1

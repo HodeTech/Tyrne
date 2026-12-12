@@ -1543,7 +1543,7 @@ extern "C" fn kernel_main_high(reset_el: u64) -> ! {
 fn panic(info: &PanicInfo) -> ! {
     #[cfg(any(feature = "irq-check", feature = "preempt"))]
     if run::started() {
-        run::fail();
+        run::panic_stop();
     }
     boot_panic(info)
 }

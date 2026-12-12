@@ -172,6 +172,9 @@ impl Bank {
     fn current(&self, here: &Local, state: &Running) -> usize {
         let i = state.ready.current().unwrap_or_else(|| fail());
         let b = self.binding(i);
+        if let Some(window) = b.window {
+            require(window == UserAccessWindow::new(b.entry, b.top.0.wrapping_sub(b.entry.0)));
+        }
         require(
             b.index == i
                 && state.active == Some(self.identity(i))
@@ -368,7 +371,7 @@ fn increment(here: &Local, field: usize) {
     word.store(word.load(Relaxed).wrapping_add(1), Release);
 }
 
-fn check_stop() {
+pub(super) fn check_stop() {
     if TYRNE_FAILED.load(Acquire) != 0 || TYRNE_STOP.load(Acquire) != 0 {
         // SAFETY: The owner has completed or abandoned only local work.
         // No application access follows the terminal release. A Rust
@@ -504,7 +507,6 @@ fn syscall(here: &Local, local: &Bank, i: usize, frame: &Frame) -> SyscallEffect
         .unwrap_or_else(|_| fail());
     let mut fallback;
     let caller = if let (Some(slot), Some(window)) = (local.tables[i].get(), b.window) {
-        require(window == UserAccessWindow::new(b.entry, b.top.0.wrapping_sub(b.entry.0)));
         table = slot.try_borrow_mut().unwrap_or_else(|_| fail());
         // SAFETY: The exact task and root are verified against frozen
         // generations. The loader allocated distinct retained user pages.
@@ -556,7 +558,13 @@ unsafe extern "C" fn tyrne_svc_entry(raw: *mut Frame) {
     // SAFETY: Synchronous EL1 owns the syndrome until the next exception.
     // A safe read is unavailable. Audit: UNSAFE-2026-0044.
     unsafe { asm!("mrs {},esr_el1",out(reg) esr,options(nostack)) };
-    require(esr >> 26 == 0x15 && raw == slot(&here));
+    if esr >> 26 != 0x15 {
+        // SAFETY: The masked synchronous vector cannot resume a fault.
+        // A direct branch records the class without another prologue or
+        // revealing the syndrome. Audit: UNSAFE-2026-0044.
+        unsafe { asm!("b tyrne_run_fault", options(noreturn, nostack)) }
+    }
+    require(raw == slot(&here));
     check_high();
     guard(&here);
     // SAFETY: Complete initialization and exact local slot checked above.

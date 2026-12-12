@@ -57,6 +57,10 @@ static TYRNE_IRQ_STACKS: [Stack; 4] = [const { Stack(UnsafeCell::new([0; STACK_B
 static SETUP: Gate = Gate::new();
 #[unsafe(no_mangle)]
 static TYRNE_FAILED: AtomicU32 = AtomicU32::new(0);
+// Per-affinity diagnostic only. Zero means no local fault. No register,
+// address, capability or message content is exported.
+#[unsafe(no_mangle)]
+static TYRNE_CAUSE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 #[unsafe(no_mangle)]
 static TYRNE_SETUP: AtomicU32 = AtomicU32::new(0);
 /// Every byte initialized before the first Rust borrow. The final
@@ -151,7 +155,15 @@ pub(crate) extern "C" fn fail() -> ! {
     // SAFETY: EL1 in the high regime. A suspect guard must never cause
     // another stack-consuming call. Only assembly guarantees a direct
     // branch to the masked failure tail. Audit: UNSAFE-2026-0042.
-    naked_asm!("b tyrne_run_fault")
+    naked_asm!("mov w4, #1", "b tyrne_run_failure")
+}
+
+#[unsafe(naked)]
+pub(crate) extern "C" fn panic_stop() -> ! {
+    // SAFETY: High EL1 after release. No access to a possibly damaged
+    // stack or failed lock before terminal publication. Rust cannot
+    // guarantee this tail transfer. Audit: UNSAFE-2026-0042.
+    naked_asm!("mov w4, #3", "b tyrne_run_failure")
 }
 
 fn require(ok: bool) {
@@ -366,6 +378,11 @@ unsafe extern "C" fn tyrne_timer_entry(raw: *mut Frame) {
     let here = Local::admitted();
     require(raw == slot(&here));
     let timer = service(&here);
+    #[cfg(feature = "preempt")]
+    if TYRNE_FAILED.load(Acquire) != 0 {
+        mode::check_stop();
+    }
+    #[cfg(feature = "irq-check")]
     require(TYRNE_FAILED.load(Acquire) == 0);
     guard(&here);
     // SAFETY: Assembly wrote all 832 bytes on the exclusive stack.
