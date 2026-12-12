@@ -16,23 +16,14 @@
 //!
 //! ## The `0x200` / `0x400` split
 //!
-//! The shared trampoline is installed at **both** sync vector slots — current-EL
-//! (`VBAR_EL1 + 0x200`) and lower-EL-AArch64 (`VBAR_EL1 + 0x400`) — because the
-//! save → dispatch → `ERET` mechanism is privilege-entry-agnostic. The only
-//! `SVC` today comes from the [`crate::syscall_boundary_smoke`] EL1 stub, which —
-//! executing at the *current* EL — takes the `0x200` vector. A real EL0 task
-//! taking the `0x400` vector (with the EL0↔EL1 privilege transition and copy-user
-//! against a separate userspace `TTBR0_EL1`) is the B6 wire-up, per
-//! [ADR-0030 §Simulation row-to-verification mapping][adr-0030]. The `0x400`
-//! handler is installed now so the wire-up adds only the EL0 task, not new trap
-//! plumbing.
+//! The shared trampoline handles current-EL sync entries at
+//! `VBAR_EL1 + 0x200` and lower-EL `AArch64` sync entries at `+0x400`.
+//! The ordinary userspace task takes the lower-EL path into this dispatcher.
 //!
-//! `caller_table` is sourced per-syscall from the **scheduler's running task**
-//! (gate #3 / T-026): `syscall_entry` resolves the current task's own capability
-//! table, address space, and user-access window from `SCHED.current`, and **fails
-//! closed** when no task is current — the empty [`crate::FAILCLOSED_TABLE`] (every
-//! lookup → `InvalidHandle`) + an empty window, so a syscall with no running task
-//! names no capability and copies no byte.
+//! The scheduler supplies the running task's capability table, access window
+//! and resolved live address space. If any part is missing, dispatch uses
+//! the empty [fallback table][crate::FAILCLOSED_TABLE] and empty window.
+//! The task-control operations return `NoCurrentTask` in that case.
 //!
 //! Audit: UNSAFE-2026-0029 (the trap-frame asm + this entry's frame
 //! reads/writes).
@@ -41,7 +32,7 @@
 
 use tyrne_hal::Console; // `write_bytes` (the task-exit termination report)
 use tyrne_kernel::syscall::{
-    dispatch, SyscallArgs, SyscallContext, SyscallEffect, UserAccessWindow,
+    dispatch, select_task_bindings, SyscallArgs, SyscallCaller, SyscallContext, SyscallEffect,
 };
 
 /// Saved-register frame the `tyrne_sync_trampoline` in `vectors.s` populates
@@ -129,9 +120,8 @@ const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100
 /// references to the write-once BSP statics via `assume_init_{mut,ref}`.
 /// **Invariants upheld.** (1) The statics it reaches (`SCHED` / `EP_ARENA` /
 /// `IPC_QUEUES` / `CONSOLE` / `MMU` / `AS_ARENA` / `FAILCLOSED_TABLE` /
-/// `BOOTSTRAP_AS`) are all written before the syscall smoke issues any `SVC` —
-/// the smoke is sequenced *after* `SCHED` is published, so `SCHED.current` reads
-/// a valid (empty, not-yet-started) scheduler; (2) v1 is single-core and the
+/// `BOOTSTRAP_AS`) are initialized before any task dispatch in both ordinary
+/// and benchmark boot. (2) v1 is single-core and the
 /// `SVC` handler runs with interrupts masked (exception entry masks `DAIF`), so
 /// no peer aliases them mid-call; (3) the momentary `&mut`s are scoped to the
 /// single `dispatch` call and do not cross a context switch — the data-plane
@@ -174,10 +164,10 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
     // bindings, sourced from the scheduler (gate #3 / T-026), or the FAIL-CLOSED
     // default when the running-task syscall context is incomplete. `SCHED` /
     // `EP_ARENA` / `IPC_QUEUES` / `CONSOLE` / `MMU` / `AS_ARENA` /
-    // `FAILCLOSED_TABLE` / `BOOTSTRAP_AS` are all published before the
-    // (post-`SCHED`-init) smoke runs; single-core + interrupts-masked ⇒ no
-    // aliasing; the momentary `&mut`s drop at the end of `dispatch` and never
-    // cross a switch. The `&mut *table_ptr` is the gate-#3 cap-table dereference
+    // `FAILCLOSED_TABLE` / `BOOTSTRAP_AS` are published before task dispatch
+    // in both ordinary and benchmark boot. Single-core plus masked interrupts
+    // prevent aliasing. The references drop after `dispatch` and never cross
+    // a switch. The `&mut *table_ptr` is the gate-#3 cap-table dereference
     // (M4 — UNSAFE-2026-0014 Amendment; see this fn's `# Safety`). Audit:
     // UNSAFE-2026-0010 + UNSAFE-2026-0014 + UNSAFE-2026-0029.
     let effect = unsafe {
@@ -186,37 +176,25 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
         let current_as = sched.current_address_space_handle();
         let current_window = sched.current_user_window();
 
-        // Accept the running task's syscall context only as a complete unit:
-        // table + user window + generation-checked AS. Any missing / stale piece
-        // makes the whole context all-or-nothing fail-closed — the empty table +
-        // empty window (so data-plane syscalls grant no cap and copy no byte from
-        // a partially bound task) AND `has_current_task = false` (so the
-        // control-plane syscalls, which consult no capability, are rejected too).
         let arena = (*crate::AS_ARENA.0.get()).assume_init_ref();
-        let resolved_task_as =
-            current_as.and_then(|h| tyrne_kernel::mm::get_address_space(arena, h));
-        let (caller_table, user_window, task_as, has_current_task) =
-            match (current_table, current_window, resolved_task_as) {
-                (Some(table_ptr), Some(window), Some(asp)) => {
-                    (&mut *table_ptr, window, asp.inner(), true)
-                }
-                _ => (
-                    (*crate::FAILCLOSED_TABLE.0.get()).assume_init_mut(),
-                    UserAccessWindow::empty(),
-                    (*crate::BOOTSTRAP_AS.0.get()).assume_init_ref(),
-                    false,
-                ),
-            };
-
+        let space = current_as
+            .and_then(|handle| tyrne_kernel::mm::get_address_space(arena, handle))
+            .map(tyrne_kernel::mm::AddressSpace::inner);
+        let caller = match select_task_bindings(current_table, current_window, space) {
+            Some((table_ptr, window, space)) => {
+                SyscallCaller::bound(&mut *table_ptr, window, space)
+            }
+            None => SyscallCaller::fail_closed(
+                (*crate::FAILCLOSED_TABLE.0.get()).assume_init_mut(),
+                (*crate::BOOTSTRAP_AS.0.get()).assume_init_ref(),
+            ),
+        };
         let mut ctx = SyscallContext {
             ep_arena: (*crate::EP_ARENA.0.get()).assume_init_mut(),
             queues: (*crate::IPC_QUEUES.0.get()).assume_init_mut(),
-            caller_table,
+            caller,
             console: (*crate::CONSOLE.0.get()).assume_init_ref(),
-            user_window,
             mmu: (*crate::MMU.0.get()).assume_init_ref(),
-            task_as,
-            has_current_task,
         };
         dispatch(&mut ctx, args)
     };
@@ -251,7 +229,7 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
             // when this task is re-dispatched `yield_now` returns here and we
             // `ERET` back to EL0 with `x0 = Ok` (task_yield "always succeeds in
             // v1" — ADR-0031). Reached only with a current task (the dispatcher
-            // returns `Resume(InvalidHandle)` when none — handled above).
+            // returns `Resume(NoCurrentTask)` when none — handled above).
             // NOTE: `hello` does not call task_yield, so this BSP path is wired
             // but exercised only by a future userspace task; `yield_now`'s logic
             // is host-tested, and `enter_el0` is one-shot so later resumes take

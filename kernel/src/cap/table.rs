@@ -5,7 +5,8 @@
 //! data structure and the four public operations — `cap_copy`,
 //! `cap_derive`, `cap_revoke`, `cap_drop` — plus `insert_root` for
 //! bootstrapping. Shared [`Arena`] storage owns slot reuse and generation
-//! checks. The table owns derivation links and authority checks.
+//! checks. The table owns derivation links. [`CapabilityTable::resolve_typed`]
+//! centralizes handle, kind and rights check ordering.
 //!
 //! [adr-0014]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0014-capability-representation.md
 
@@ -400,6 +401,27 @@ impl CapabilityTable {
     pub fn lookup(&self, handle: CapHandle) -> Result<&Capability, CapError> {
         let entry = self.entry_of(handle)?;
         Ok(&entry.capability)
+    }
+
+    /// Resolve a live capability, extract its kind and check the required rights.
+    ///
+    /// [ADR-0030] orders invalid handles before wrong kinds and missing rights.
+    /// An empty rights mask grants no additional authority and imposes no
+    /// requirement on a live capability of the requested kind.
+    ///
+    /// [ADR-0030]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0030-syscall-abi.md#error-return-encoding-and-the-syscallerror-space
+    pub(crate) fn resolve_typed<T>(
+        &self,
+        handle: CapHandle,
+        extract: impl FnOnce(CapObject) -> Option<T>,
+        required: CapRights,
+    ) -> Result<T, CapError> {
+        let capability = self.lookup(handle)?;
+        let object = extract(capability.object()).ok_or(CapError::WrongKind)?;
+        if !capability.rights().contains(required) {
+            return Err(CapError::InsufficientRights);
+        }
+        Ok(object)
     }
 
     /// Return the depth of the capability at `handle` in the derivation
@@ -1119,6 +1141,47 @@ mod tests {
              (peers are siblings; revoke is subtree-only)"
         );
         assert!(t.lookup(root).is_ok(), "the revoked root itself survives");
+    }
+
+    #[test]
+    fn typed_resolution_checks_liveness_then_kind_then_rights() {
+        let mut table = CapabilityTable::new();
+        let wrong = table
+            .insert_root(Capability::new(CapRights::empty(), CapObject::DebugConsole))
+            .unwrap();
+        let object = task_object(1);
+        let limited = table
+            .insert_root(Capability::new(CapRights::empty(), object))
+            .unwrap();
+        let authorized = table
+            .insert_root(Capability::new(CapRights::SEND, object))
+            .unwrap();
+        let task = |obj| match obj {
+            CapObject::Task(handle) => Some(handle),
+            _ => None,
+        };
+
+        let stale = CapHandle::from_raw(wrong.index(), wrong.generation() + 1);
+        assert_eq!(
+            table.resolve_typed(stale, task, CapRights::SEND),
+            Err(CapError::InvalidHandle)
+        );
+        assert_eq!(
+            table.resolve_typed(wrong, task, CapRights::SEND),
+            Err(CapError::WrongKind)
+        );
+        assert_eq!(
+            table.resolve_typed(limited, task, CapRights::SEND),
+            Err(CapError::InsufficientRights)
+        );
+        assert_eq!(
+            table.resolve_typed(limited, task, CapRights::empty()),
+            Ok(TaskHandle::test_handle(1, 0))
+        );
+        assert_eq!(
+            table.resolve_typed(authorized, task, CapRights::SEND),
+            Ok(TaskHandle::test_handle(1, 0))
+        );
     }
 
     #[test]

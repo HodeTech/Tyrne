@@ -441,9 +441,9 @@ static EP_CAP_B: StaticCell<CapHandle> = StaticCell::new();
 // ─── Syscall-boundary fail-closed fallback table (T-026 / gate #3) ────────────
 
 /// The **empty** capability table the syscall dispatcher resolves against when
-/// [`syscall::syscall_entry`] cannot resolve a running EL0 task from the
-/// scheduler (its `current_user_table()` returns `None`) — the **fail-closed**
-/// default for gate #3 (T-026). Every cap lookup against it returns
+/// [`syscall::syscall_entry`] cannot resolve all three running-task bindings
+/// from the scheduler and arena. Initialized before both ordinary and
+/// benchmark EL0 dispatch (T-026 / T-066). Every cap lookup against it returns
 /// `CapError::InvalidHandle`, so a syscall issued with no running task names no
 /// capability — never an ambient table (the [ADR-0014] per-subject
 /// unforgeability holds). It is **never minted into**: a real EL0 task brings
@@ -451,7 +451,7 @@ static EP_CAP_B: StaticCell<CapHandle> = StaticCell::new();
 /// by `syscall_entry`. Distinct from `TABLE_A` / `TABLE_B` (the IPC-demo tables).
 ///
 /// [ADR-0014]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0014-capability-representation.md
-static FAILCLOSED_TABLE: StaticCell<CapabilityTable> = StaticCell::new();
+static FAILCLOSED_TABLE: StaticCell<tyrne_kernel::syscall::FailClosedTable> = StaticCell::new();
 
 /// The first EL0 userspace task's **own** capability table (T-028). Seeded with
 /// a single `DebugConsole` capability at the root slot (index 0, generation 0 —
@@ -1211,6 +1211,9 @@ extern "C" fn kernel_main_high() -> ! {
     // default-constructed table. Audit: UNSAFE-2026-0010.
     unsafe {
         (*BOOTSTRAP_AS_TABLE.0.get()).write(CapabilityTable::new());
+        // Both boot paths can enter syscall_entry. Publish the empty
+        // fallback while static storage is still exclusive.
+        (*FAILCLOSED_TABLE.0.get()).write(tyrne_kernel::syscall::FailClosedTable::default());
     }
     // SAFETY: BOOTSTRAP_AS_TABLE just written; momentary &mut for the
     // insert_root call drops at scope end. Audit: UNSAFE-2026-0014.
@@ -1541,15 +1544,6 @@ extern "C" fn kernel_main_high() -> ! {
         unsafe {
             (*EP_ARENA.0.get()).write(ep_arena);
             (*IPC_QUEUES.0.get()).write(IpcQueues::new());
-            // The empty fail-closed fallback table `syscall_entry` resolves against
-            // when no EL0 task is current (gate #3 / T-026). Initialised here in core
-            // setup — alongside the other syscall statics — so the security fallback
-            // is always live and never coupled to whether the diagnostic smoke runs.
-            // INVARIANT: this write must precede `start()` (and the syscall smoke's
-            // first `SVC`), so every `syscall_entry` None-path reads an initialised
-            // table; it does, since both happen later in `kernel_main_high`. Never
-            // minted into.
-            (*FAILCLOSED_TABLE.0.get()).write(CapabilityTable::new());
             (*TABLE_A.0.get()).write(table_a);
             (*TABLE_B.0.get()).write(table_b);
             (*EP_CAP_A.0.get()).write(ep_cap_a);

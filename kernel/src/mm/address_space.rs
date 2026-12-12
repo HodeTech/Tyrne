@@ -425,13 +425,16 @@ fn resolve_address_space_cap(
     table: &CapabilityTable,
     cap_handle: CapHandle,
 ) -> Result<AddressSpaceHandle, AddressSpaceError> {
-    let cap = table
-        .lookup(cap_handle)
-        .map_err(AddressSpaceError::CapError)?;
-    match cap.object() {
-        CapObject::AddressSpace(h) => Ok(h),
-        _ => Err(AddressSpaceError::CapError(CapError::WrongKind)),
-    }
+    table
+        .resolve_typed(
+            cap_handle,
+            |object| match object {
+                CapObject::AddressSpace(handle) => Some(handle),
+                _ => None,
+            },
+            CapRights::empty(),
+        )
+        .map_err(AddressSpaceError::CapError)
 }
 
 /// Capability-gated address-space creation.
@@ -988,6 +991,19 @@ mod tests {
         let (table, cap_handle, as_handle, _mmu, _arena) = bootstrap_setup();
         let resolved = resolve_address_space_cap(&table, cap_handle).unwrap();
         assert_eq!(resolved, as_handle);
+    }
+
+    #[test]
+    fn resolve_address_space_cap_accepts_empty_v1_rights() {
+        let (mut table, _, handle, _, _) = bootstrap_setup();
+        let restricted = table
+            .insert_root(Capability::new(
+                CapRights::empty(),
+                CapObject::AddressSpace(handle),
+            ))
+            .unwrap();
+
+        assert_eq!(resolve_address_space_cap(&table, restricted), Ok(handle));
     }
 
     #[test]

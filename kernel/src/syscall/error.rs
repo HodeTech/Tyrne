@@ -11,13 +11,13 @@
 //!
 //! [`SyscallError::as_status`] is the canonical encoder the dispatcher uses to
 //! fill `x0`. The integers it produces are a **stable ABI contract** pinned by
-//! the host tests in this module; a future `tyrne-user` crate (Phase B6) decodes
-//! them. The layout is blocked so the composed spaces stay visually distinct:
+//! the host tests in this module. The encoding reserves distinct blocks for
+//! the composed error spaces.
 //!
 //! | Range          | Meaning                                            |
 //! |----------------|----------------------------------------------------|
 //! | `0`            | `Ok` (reserved — never a `SyscallError`)           |
-//! | `1`–`3`        | top-level [`SyscallError`] variants                |
+//! | `1`–`4`        | top-level [`SyscallError`] variants                |
 //! | `0x101`–`0x1FF`| [`SyscallError::Cap`] — `0x100 \| `[`CapError`] code |
 //! | `0x201`–`0x2FF`| [`SyscallError::Ipc`] — `0x200 \| `[`IpcError`] code  |
 //!
@@ -41,6 +41,23 @@ use crate::ipc::IpcError;
 ///
 /// [adr-0030]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0030-syscall-abi.md
 pub const OK_STATUS: u64 = 0;
+
+const STATUS_BLOCK_WIDTH: u64 = 0x100;
+
+macro_rules! status {
+    ($base:expr, $offset:literal, $name:literal) => {
+        (
+            const {
+                assert!(
+                    $offset > OK_STATUS && $offset < STATUS_BLOCK_WIDTH,
+                    "syscall error offset must be nonzero and fit its status block"
+                );
+                $base | $offset
+            },
+            $name,
+        )
+    };
+}
 
 /// High bit-block of a [`SyscallError::Cap`] status code (`0x100 | cap_code`).
 const CAP_STATUS_BASE: u64 = 0x100;
@@ -72,6 +89,8 @@ pub enum SyscallError {
     /// translation or permission checks for normal memory. The full-range
     /// probe rejects invalid requests before the generic copy touches memory.
     FaultAddress,
+    /// The control-plane syscall has no complete running-task binding.
+    NoCurrentTask,
     /// A capability-table failure, composed from [`CapError`] via [`From`].
     /// Carries the exact cap-side variant (e.g. a `console_write` debug-console
     /// capability that is stale / wrong-kind / lacks `CONSOLE_WRITE`).
@@ -85,18 +104,28 @@ pub enum SyscallError {
 impl SyscallError {
     /// Encode this error as the stable non-zero `x0` status word.
     ///
-    /// The inverse of the conceptual `tyrne-user` decoder (Phase B6). Never
-    /// returns [`OK_STATUS`] (`0`) — that value is reserved for success. The
-    /// concrete integers are the stable ABI contract pinned by this module's
-    /// host tests; see the module-level table.
+    /// [`OK_STATUS`] is reserved for success. The numeric values in the
+    /// module-level table are part of the syscall ABI.
     #[must_use]
     pub const fn as_status(self) -> u64 {
+        self.status_and_name().0
+    }
+
+    /// Return a static diagnostic name for this exact error, including
+    /// its capability or IPC family where applicable.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.status_and_name().1
+    }
+
+    const fn status_and_name(self) -> (u64, &'static str) {
         match self {
-            Self::BadSyscallNumber => 1,
-            Self::BadArgument => 2,
-            Self::FaultAddress => 3,
-            Self::Cap(e) => CAP_STATUS_BASE | cap_error_code(e),
-            Self::Ipc(e) => IPC_STATUS_BASE | ipc_error_code(e),
+            Self::BadSyscallNumber => status!(0, 1, "bad_syscall_number"),
+            Self::BadArgument => status!(0, 2, "bad_argument"),
+            Self::FaultAddress => status!(0, 3, "fault_address"),
+            Self::NoCurrentTask => status!(0, 4, "no_current_task"),
+            Self::Cap(error) => cap_status(error),
+            Self::Ipc(error) => ipc_status(error),
         }
     }
 }
@@ -113,35 +142,28 @@ impl From<IpcError> for SyscallError {
     }
 }
 
-/// Stable per-variant code for [`CapError`], OR-ed into [`CAP_STATUS_BASE`].
-///
-/// Exhaustive without a wildcard (same crate): a new [`CapError`] variant
-/// breaks the build here until it is assigned a code — the intended ABI guard.
-const fn cap_error_code(e: CapError) -> u64 {
-    match e {
-        CapError::CapsExhausted => 1,
-        CapError::InvalidHandle => 2,
-        CapError::WidenedRights => 3,
-        CapError::InsufficientRights => 4,
-        CapError::DerivationTooDeep => 5,
-        CapError::HasChildren => 6,
-        CapError::WrongKind => 7,
+// These matches stay exhaustive so every error is assigned a checked offset.
+const fn cap_status(error: CapError) -> (u64, &'static str) {
+    match error {
+        CapError::CapsExhausted => status!(CAP_STATUS_BASE, 1, "cap_caps_exhausted"),
+        CapError::InvalidHandle => status!(CAP_STATUS_BASE, 2, "cap_invalid_handle"),
+        CapError::WidenedRights => status!(CAP_STATUS_BASE, 3, "cap_widened_rights"),
+        CapError::InsufficientRights => status!(CAP_STATUS_BASE, 4, "cap_insufficient_rights"),
+        CapError::DerivationTooDeep => status!(CAP_STATUS_BASE, 5, "cap_derivation_too_deep"),
+        CapError::HasChildren => status!(CAP_STATUS_BASE, 6, "cap_has_children"),
+        CapError::WrongKind => status!(CAP_STATUS_BASE, 7, "cap_wrong_kind"),
     }
 }
 
-/// Stable per-variant code for [`IpcError`], OR-ed into [`IPC_STATUS_BASE`].
-///
-/// Exhaustive without a wildcard (same crate): a new [`IpcError`] variant
-/// breaks the build here until it is assigned a code — the intended ABI guard.
-const fn ipc_error_code(e: IpcError) -> u64 {
-    match e {
-        IpcError::StaleHandle => 1,
-        IpcError::WrongObjectKind => 2,
-        IpcError::MissingRight => 3,
-        IpcError::QueueFull => 4,
-        IpcError::InvalidTransferCap => 5,
-        IpcError::ReceiverTableFull => 6,
-        IpcError::PendingAfterResume => 7,
+const fn ipc_status(error: IpcError) -> (u64, &'static str) {
+    match error {
+        IpcError::StaleHandle => status!(IPC_STATUS_BASE, 1, "ipc_stale_handle"),
+        IpcError::WrongObjectKind => status!(IPC_STATUS_BASE, 2, "ipc_wrong_object_kind"),
+        IpcError::MissingRight => status!(IPC_STATUS_BASE, 3, "ipc_missing_right"),
+        IpcError::QueueFull => status!(IPC_STATUS_BASE, 4, "ipc_queue_full"),
+        IpcError::InvalidTransferCap => status!(IPC_STATUS_BASE, 5, "ipc_invalid_transfer_cap"),
+        IpcError::ReceiverTableFull => status!(IPC_STATUS_BASE, 6, "ipc_receiver_table_full"),
+        IpcError::PendingAfterResume => status!(IPC_STATUS_BASE, 7, "ipc_pending_after_resume"),
     }
 }
 
@@ -151,19 +173,47 @@ mod tests {
     use crate::cap::CapError;
     use crate::ipc::IpcError;
 
+    const ALL_ERRORS: [SyscallError; 18] = [
+        SyscallError::BadSyscallNumber,
+        SyscallError::BadArgument,
+        SyscallError::FaultAddress,
+        SyscallError::NoCurrentTask,
+        SyscallError::Cap(CapError::CapsExhausted),
+        SyscallError::Cap(CapError::InvalidHandle),
+        SyscallError::Cap(CapError::WidenedRights),
+        SyscallError::Cap(CapError::InsufficientRights),
+        SyscallError::Cap(CapError::DerivationTooDeep),
+        SyscallError::Cap(CapError::HasChildren),
+        SyscallError::Cap(CapError::WrongKind),
+        SyscallError::Ipc(IpcError::StaleHandle),
+        SyscallError::Ipc(IpcError::WrongObjectKind),
+        SyscallError::Ipc(IpcError::MissingRight),
+        SyscallError::Ipc(IpcError::QueueFull),
+        SyscallError::Ipc(IpcError::InvalidTransferCap),
+        SyscallError::Ipc(IpcError::ReceiverTableFull),
+        SyscallError::Ipc(IpcError::PendingAfterResume),
+    ];
+
     #[test]
     fn ok_status_is_zero_and_no_error_encodes_to_it() {
         assert_eq!(OK_STATUS, 0);
-        // Every error must encode to a non-zero status; `0` is reserved for Ok.
-        let all = [
-            SyscallError::BadSyscallNumber,
-            SyscallError::BadArgument,
-            SyscallError::FaultAddress,
-            SyscallError::Cap(CapError::InvalidHandle),
-            SyscallError::Ipc(IpcError::StaleHandle),
-        ];
-        for e in all {
-            assert_ne!(e.as_status(), OK_STATUS, "{e:?} must not encode to Ok");
+        for error in ALL_ERRORS {
+            assert_ne!(
+                error.as_status(),
+                OK_STATUS,
+                "{error:?} must not encode to Ok"
+            );
+        }
+    }
+
+    #[test]
+    fn diagnostic_names_and_statuses_are_distinct() {
+        for (i, error) in ALL_ERRORS.iter().enumerate() {
+            assert!(!error.name().is_empty());
+            for other in &ALL_ERRORS[..i] {
+                assert_ne!(error.name(), other.name());
+                assert_ne!(error.as_status(), other.as_status());
+            }
         }
     }
 
@@ -172,6 +222,7 @@ mod tests {
         assert_eq!(SyscallError::BadSyscallNumber.as_status(), 1);
         assert_eq!(SyscallError::BadArgument.as_status(), 2);
         assert_eq!(SyscallError::FaultAddress.as_status(), 3);
+        assert_eq!(SyscallError::NoCurrentTask.as_status(), 4);
     }
 
     #[test]

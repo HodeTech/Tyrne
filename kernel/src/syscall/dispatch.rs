@@ -32,7 +32,7 @@
 
 use tyrne_hal::{Console, Mmu, VirtAddr};
 
-use crate::cap::{CapError, CapHandle, CapKind, CapRights, CapabilityTable};
+use crate::cap::{CapError, CapHandle, CapObject, CapRights, CapabilityTable};
 use crate::ipc::{ipc_recv, ipc_send, IpcQueues};
 use crate::obj::EndpointArena;
 
@@ -51,65 +51,78 @@ const CONSOLE_WRITE_CHUNK: usize = 256;
 /// Largest request accepted by syscall 5 after the capability check.
 const MAX_CONSOLE_WRITE_LEN: usize = 4096;
 
+/// Select the running task's bindings only when all three are present.
+///
+/// The BSP resolves the live address space before selection. Table pointers
+/// are opaque to this function.
+#[must_use]
+pub fn select_task_bindings<Table, Space>(
+    table: Option<Table>,
+    window: Option<UserAccessWindow>,
+    space: Option<Space>,
+) -> Option<(Table, UserAccessWindow, Space)> {
+    Some((table?, window?, space?))
+}
+
+/// Empty capability storage for a fail-closed caller, with no minting API.
+#[derive(Default)]
+pub struct FailClosedTable(CapabilityTable);
+
+/// The capability table, access window and translation context selected
+/// for one dispatch.
+pub struct SyscallCaller<'a, Space> {
+    table: &'a mut CapabilityTable,
+    window: UserAccessWindow,
+    space: &'a Space,
+    is_current: bool,
+}
+
+impl<'a, Space> SyscallCaller<'a, Space> {
+    /// Bind the complete context of a running task.
+    #[must_use]
+    pub const fn bound(
+        table: &'a mut CapabilityTable,
+        window: UserAccessWindow,
+        space: &'a Space,
+    ) -> Self {
+        Self {
+            table,
+            window,
+            space,
+            is_current: true,
+        }
+    }
+
+    /// Use an empty table and window when the task context is incomplete.
+    #[must_use]
+    pub const fn fail_closed(table: &'a mut FailClosedTable, bootstrap: &'a Space) -> Self {
+        Self {
+            table: &mut table.0,
+            window: UserAccessWindow::empty(),
+            space: bootstrap,
+            is_current: false,
+        }
+    }
+}
+
 /// The kernel state a single syscall dispatch reads and mutates.
 ///
-/// The BSP trampoline builds this from its statics (the active task's IPC
-/// arena / queues, the caller's capability table, the console, and the active
-/// address space's user-access window) and hands it to [`dispatch`] for the
-/// duration of one syscall. The borrows live only across the dispatch call —
-/// they never cross a context switch, honouring the [ADR-0021][adr-0021]
-/// no-`&mut`-across-switch discipline (the data-plane syscalls do not switch;
-/// the control-plane ones return a directive *before* any switch happens).
+/// The BSP holds these borrows only for dispatch. The dispatcher resolves
+/// capability names in the selected caller's table and reports control
+/// effects before the BSP can switch tasks. [ADR-0021]
 ///
-/// `caller_table` is the **current task's** capability table. In B5 the only
-/// `SVC` comes from an EL1 kernel-stub, so the BSP passes a dedicated stub
-/// table; B6 wires the scheduler's current-task table once a real EL0 task
-/// exists (gate #3 / T-026). Either way the dispatcher never lets a syscall
-/// name a capability outside this one table — the per-subject unforgeability
-/// [ADR-0014][adr-0014] guarantees.
-///
-/// `mmu` + `task_as` are the translation surface `console_write`'s copy-from-user
-/// resolves user pointers through (gate #1 / [ADR-0038][adr-0038]): every user
-/// page is translated through the running task's own address space and checked
-/// for `USER` access before a byte is read. Generic over `M: Mmu` so the
-/// dispatcher stays architecture-agnostic and host-testable against `FakeMmu`.
-///
-/// [adr-0021]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0021-raw-pointer-scheduler-ipc-bridge.md
-/// [adr-0014]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0014-capability-representation.md
-/// [adr-0038]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0038-mmu-translate-and-user-access.md
+/// [ADR-0021]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0021-raw-pointer-scheduler-ipc-bridge.md
 pub struct SyscallContext<'a, M: Mmu> {
-    /// The endpoint kernel-object arena `send` / `recv` resolve handles against.
+    /// The endpoint arena that IPC resolves handles against.
     pub ep_arena: &'a mut EndpointArena,
-    /// The IPC waiter-state queues `send` / `recv` advance.
+    /// The IPC waiter-state queues.
     pub queues: &'a mut IpcQueues,
-    /// The calling task's capability table — the only table any syscall in this
-    /// dispatch may name a capability in.
-    pub caller_table: &'a mut CapabilityTable,
-    /// The debug console `console_write` emits to after its capability check.
+    /// The complete caller binding or its fail-closed substitute.
+    pub caller: SyscallCaller<'a, M::AddressSpace>,
+    /// The console an authorized debug syscall writes to.
     pub console: &'a dyn Console,
-    /// The active address space's user-accessible window — the cheap range
-    /// first-gate `console_write`'s copy-from-user validates against.
-    pub user_window: UserAccessWindow,
-    /// The MMU used to translate user pointers per page (gate #1).
+    /// Translates a user address through the selected caller's address space.
     pub mmu: &'a M,
-    /// The running task's address space — the translation regime user pointers
-    /// are resolved through. Sourced from the scheduler's current task in B6
-    /// (gate #3 / T-026); in B5 it is the EL1 stub's bootstrap AS.
-    pub task_as: &'a M::AddressSpace,
-    /// Whether a running EL0 task is current (gate #3 / T-026). The BSP sets it
-    /// `true` only when the running task's capability table, user-access window,
-    /// and (generation-checked) address space **all** resolve from the scheduler
-    /// — the same all-or-nothing unit as the data-plane context; any incomplete
-    /// binding yields `false`. The **control-plane**
-    /// syscalls (`task_yield` / `task_exit`) act on the trusted current-task
-    /// identity ([ADR-0031][adr-0031]) and consult **no** capability, so the
-    /// empty fail-closed `caller_table` cannot guard them — the dispatcher
-    /// instead rejects them with `InvalidHandle` when this is `false` (H2). A
-    /// data-plane syscall with no current task fails closed via the empty table
-    /// regardless of this flag.
-    ///
-    /// [adr-0031]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0031-initial-syscall-set.md
-    pub has_current_task: bool,
 }
 
 /// Decode and execute one syscall, returning the trampoline's next action.
@@ -144,21 +157,17 @@ pub fn dispatch<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: SyscallArgs) -> S
         // the directive the BSP applies (real `yield_now` / termination is the
         // B6 wire-up).
         SyscallNumber::TaskYield => {
-            if ctx.has_current_task {
+            if ctx.caller.is_current {
                 SyscallEffect::Reschedule
             } else {
-                SyscallEffect::Resume(SyscallReturn::error(SyscallError::from(
-                    CapError::InvalidHandle,
-                )))
+                SyscallEffect::Resume(SyscallReturn::error(SyscallError::NoCurrentTask))
             }
         }
         SyscallNumber::TaskExit => {
-            if ctx.has_current_task {
+            if ctx.caller.is_current {
                 SyscallEffect::Terminate(args.args[0])
             } else {
-                SyscallEffect::Resume(SyscallReturn::error(SyscallError::from(
-                    CapError::InvalidHandle,
-                )))
+                SyscallEffect::Resume(SyscallReturn::error(SyscallError::NoCurrentTask))
             }
         }
         SyscallNumber::ConsoleWrite => SyscallEffect::Resume(sys_console_write(ctx, args.args)),
@@ -181,7 +190,7 @@ fn sys_send<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) -> SyscallR
         &mut *ctx.ep_arena,
         &mut *ctx.queues,
         ep_cap,
-        &mut *ctx.caller_table,
+        &mut *ctx.caller.table,
         msg,
         transfer,
     ) {
@@ -202,7 +211,7 @@ fn sys_recv<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) -> SyscallR
         &mut *ctx.ep_arena,
         &mut *ctx.queues,
         ep_cap,
-        &mut *ctx.caller_table,
+        &mut *ctx.caller.table,
     ) {
         Ok(outcome) => encode_recv_outcome(outcome),
         Err(e) => SyscallReturn::error(SyscallError::from(e)),
@@ -213,7 +222,7 @@ fn sys_recv<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) -> SyscallR
 ///
 /// `x0` = debug-console cap handle, `x1` = user VA of the buffer, `x2` = length.
 /// [`SyscallNumber::decode`] only exposes this syscall in debug builds. The cap
-/// must resolve, be [`CapKind::DebugConsole`], and carry
+/// must resolve, be [`CapKind::DebugConsole`][crate::cap::CapKind::DebugConsole], and carry
 /// [`CapRights::CONSOLE_WRITE`] (the [P1 / P4][principles] authority check).
 /// After authorization, lengths over [`MAX_CONSOLE_WRITE_LEN`] are rejected
 /// with [`SyscallError::BadArgument`] before validating or reading user memory.
@@ -234,7 +243,7 @@ fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) ->
     // Gate 1 — capability (authority). Validate before any output or any read
     // of the user buffer; a stale / wrong-kind / no-CONSOLE_WRITE cap returns a
     // typed Cap-family error with the console untouched.
-    if let Err(e) = validate_debug_console_cap(&*ctx.caller_table, cons_cap) {
+    if let Err(e) = validate_debug_console_cap(&*ctx.caller.table, cons_cap) {
         return SyscallReturn::error(SyscallError::from(e));
     }
 
@@ -243,7 +252,7 @@ fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) ->
     }
 
     // Gate 2 — range (cheap first gate). Validate the WHOLE range up front.
-    if let Err(e) = ctx.user_window.validate(ptr, len) {
+    if let Err(e) = ctx.caller.window.validate(ptr, len) {
         return SyscallReturn::error(e);
     }
 
@@ -257,7 +266,7 @@ fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) ->
     if len > 0 {
         if let Err(e) = probe_user_pages(
             ctx.mmu,
-            ctx.task_as,
+            ctx.caller.space,
             ptr,
             len,
             /* require_write */ false,
@@ -290,8 +299,8 @@ fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) ->
         };
         if let Err(e) = copy_from_user(
             ctx.mmu,
-            ctx.task_as,
-            &ctx.user_window,
+            ctx.caller.space,
+            &ctx.caller.window,
             chunk_ptr,
             &mut buf[..chunk],
         ) {
@@ -309,12 +318,12 @@ fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) ->
 }
 
 /// Validate that `cons_cap` authorises a console write: it must resolve in the
-/// caller's table, name the [`CapKind::DebugConsole`] singleton, and carry the
+/// caller's table, name the [`CapKind::DebugConsole`][crate::cap::CapKind::DebugConsole] singleton, and carry the
 /// [`CapRights::CONSOLE_WRITE`] right.
 ///
 /// Returns the in-kernel [`CapError`] so the caller composes it into
-/// [`SyscallError::Cap`]; the resolve → kind → rights order mirrors the IPC
-/// capability-validation order ([ADR-0030][adr-0030]'s taxonomy).
+/// [`SyscallError::Cap`]. [`CapabilityTable::resolve_typed`] applies
+/// the capability-validation order from [ADR-0030][adr-0030].
 ///
 /// # Errors
 ///
@@ -327,14 +336,11 @@ fn validate_debug_console_cap(
     table: &CapabilityTable,
     cons_cap: CapHandle,
 ) -> Result<(), CapError> {
-    let cap = table.lookup(cons_cap)?;
-    if cap.kind() != CapKind::DebugConsole {
-        return Err(CapError::WrongKind);
-    }
-    if !cap.rights().contains(CapRights::CONSOLE_WRITE) {
-        return Err(CapError::InsufficientRights);
-    }
-    Ok(())
+    table.resolve_typed(
+        cons_cap,
+        |object| matches!(object, CapObject::DebugConsole).then_some(()),
+        CapRights::CONSOLE_WRITE,
+    )
 }
 
 #[cfg(test)]
@@ -349,9 +355,12 @@ fn validate_debug_console_cap(
               run_console_write threads the SyscallContext pieces"
 )]
 mod tests {
-    use super::{dispatch, SyscallContext};
     #[cfg(debug_assertions)]
-    use super::{SyscallReturn, CONSOLE_WRITE_CHUNK};
+    use super::CONSOLE_WRITE_CHUNK;
+    use super::{
+        dispatch, select_task_bindings, FailClosedTable, SyscallCaller, SyscallContext,
+        SyscallReturn,
+    };
     use crate::cap::{CapHandle, CapObject, CapRights, Capability, CapabilityTable};
     use crate::ipc::IpcError;
     use crate::ipc::IpcQueues;
@@ -427,12 +436,9 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: table,
+            caller: SyscallCaller::bound(table, window, task_as),
             console,
-            user_window: window,
             mmu,
-            task_as,
-            has_current_task: true,
         };
         dispatch(
             &mut ctx,
@@ -452,12 +458,9 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: true,
         };
         let effect = dispatch(
             &mut ctx,
@@ -485,12 +488,9 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: true,
         };
         let effect = dispatch(
             &mut ctx,
@@ -517,12 +517,9 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: true,
         };
         assert_eq!(
             dispatch(&mut ctx, call(SyscallNumber::TaskYield, [0; 6])),
@@ -540,12 +537,9 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: true,
         };
         assert_eq!(
             dispatch(
@@ -559,32 +553,74 @@ mod tests {
     // ── control-plane fail-closed (gate #3 / T-026, H2) ──────────────────────
 
     #[test]
+    fn caller_binding_requires_all_three_inputs() {
+        let mut table = CapabilityTable::new();
+        let mut fallback = FailClosedTable::default();
+        let (mmu, task_as) = empty_mmu_as();
+        let bootstrap = FakeAddressSpace::new(PhysFrame::from_aligned(PhysAddr(0x2000)).unwrap());
+        let window = UserAccessWindow::new(tyrne_hal::VirtAddr(0x8000), 4096);
+        let table_identity = core::ptr::from_ref(&table);
+        let fallback_identity = core::ptr::from_ref(&fallback.0);
+
+        for mask in 0..8 {
+            let selected = select_task_bindings(
+                (mask & 1 != 0).then_some(&mut table),
+                (mask & 2 != 0).then_some(window),
+                (mask & 4 != 0).then_some(&task_as),
+            );
+            let caller = match selected {
+                Some((table, window, space)) => SyscallCaller::bound(table, window, space),
+                None => SyscallCaller::fail_closed(&mut fallback, &bootstrap),
+            };
+            let table_actual = core::ptr::from_ref(&*caller.table);
+            assert_eq!(caller.is_current, mask == 7);
+            if mask == 7 {
+                assert_eq!(table_actual, table_identity);
+                assert_eq!(caller.window, window);
+                assert!(core::ptr::eq(
+                    core::ptr::from_ref(caller.space),
+                    core::ptr::from_ref(&task_as)
+                ));
+            } else {
+                assert_eq!(table_actual, fallback_identity);
+                assert_eq!(caller.window, UserAccessWindow::empty());
+                assert!(core::ptr::eq(
+                    core::ptr::from_ref(caller.space),
+                    core::ptr::from_ref(&bootstrap)
+                ));
+            }
+            // Both the fallback and a legitimate current task can have empty tables.
+            assert!(caller.table.lookup(CapHandle::from_raw(0, 0)).is_err());
+        }
+        assert_ne!(
+            mmu.address_space_root(&task_as),
+            mmu.address_space_root(&bootstrap)
+        );
+    }
+
+    #[test]
     fn task_yield_with_no_current_task_fails_closed() {
         // Control-plane consults no capability, so the empty fail-closed table
-        // cannot guard it; the dispatcher rejects task_yield with InvalidHandle
+        // cannot guard it; the dispatcher rejects task_yield with NoCurrentTask
         // when no EL0 task is current (nothing to yield) — not Reschedule.
         let mut ep_arena = EndpointArena::default();
         let mut queues = IpcQueues::new();
-        let mut table = CapabilityTable::new();
+        let mut table = FailClosedTable::default();
         let console = FakeConsole::new();
         let (mmu, task_as) = empty_mmu_as();
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::fail_closed(&mut table, &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: false,
         };
         let effect = dispatch(&mut ctx, call(SyscallNumber::TaskYield, [0; 6]));
         match effect {
-            SyscallEffect::Resume(r) => assert_eq!(
-                r.status,
-                SyscallError::Cap(crate::cap::CapError::InvalidHandle).as_status()
-            ),
-            other => panic!("expected Resume(InvalidHandle), not Reschedule, got {other:?}"),
+            SyscallEffect::Resume(r) => {
+                assert_eq!(r.status, SyscallError::NoCurrentTask.as_status());
+            }
+            other => panic!("expected Resume(NoCurrentTask), not Reschedule, got {other:?}"),
         }
     }
 
@@ -592,91 +628,85 @@ mod tests {
     fn task_exit_with_no_current_task_fails_closed() {
         let mut ep_arena = EndpointArena::default();
         let mut queues = IpcQueues::new();
-        let mut table = CapabilityTable::new();
+        let mut table = FailClosedTable::default();
         let console = FakeConsole::new();
         let (mmu, task_as) = empty_mmu_as();
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::fail_closed(&mut table, &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: false,
         };
         let effect = dispatch(
             &mut ctx,
             call(SyscallNumber::TaskExit, [0x2A, 0, 0, 0, 0, 0]),
         );
         match effect {
-            SyscallEffect::Resume(r) => assert_eq!(
-                r.status,
-                SyscallError::Cap(crate::cap::CapError::InvalidHandle).as_status()
-            ),
-            other => panic!("expected Resume(InvalidHandle), not Terminate, got {other:?}"),
+            SyscallEffect::Resume(r) => {
+                assert_eq!(r.status, SyscallError::NoCurrentTask.as_status());
+            }
+            other => panic!("expected Resume(NoCurrentTask), not Terminate, got {other:?}"),
         }
     }
 
     #[test]
-    #[cfg(debug_assertions)] // exercises console_write (number 5), which is debug-gated
     fn incomplete_binding_context_fails_closed_on_both_planes() {
-        // Models the context the BSP `syscall_entry` builds on an INCOMPLETE
-        // running-task binding (any of table / window / generation-checked AS
-        // missing or stale): the empty `FAILCLOSED_TABLE` + an empty window +
-        // `has_current_task = false`. The BSP match that assembles it is
-        // no_std / no_main and not host-testable directly; this pins the
-        // dispatcher's handling of that exact context — **both** planes must
-        // fail closed in the *same* context: the data-plane `console_write` via
-        // the empty table (InvalidHandle, no output) and the control-plane
-        // `task_yield` via the `has_current_task` gate (InvalidHandle, not
-        // Reschedule). Closes the incomplete-context coverage gate #3's BSP
-        // fallback arm cannot unit-test itself (T-026 review-round).
+        // Exercise both planes using the real fail-closed constructor.
         let mut ep_arena = EndpointArena::default();
         let mut queues = IpcQueues::new();
-        let mut table = CapabilityTable::new(); // empty: the FAILCLOSED_TABLE analog
+        let mut table = FailClosedTable::default();
         let console = FakeConsole::new();
         let (mmu, task_as) = empty_mmu_as();
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::fail_closed(&mut table, &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: false,
         };
 
-        // Data-plane: console_write fails closed via the empty table (the cap
-        // gate rejects before the window / translate is ever consulted).
         let bogus = encode_cap_handle(Some(CapHandle::from_raw(0, 0)));
-        match dispatch(
-            &mut ctx,
-            call(SyscallNumber::ConsoleWrite, [bogus, 0x40_0000, 5, 0, 0, 0]),
-        ) {
-            SyscallEffect::Resume(r) => assert_eq!(
-                r.status,
-                SyscallError::Cap(crate::cap::CapError::InvalidHandle).as_status(),
-                "data-plane console_write must fail closed on an incomplete binding"
-            ),
-            other => panic!("expected Resume(InvalidHandle), got {other:?}"),
+        for number in [SyscallNumber::Send, SyscallNumber::Recv] {
+            assert_eq!(
+                dispatch(&mut ctx, call(number, [bogus, 0, 0, 0, 0, 0])),
+                SyscallEffect::Resume(SyscallReturn::error(SyscallError::Ipc(
+                    IpcError::StaleHandle
+                ))),
+            );
         }
-        assert!(
-            console.captured().is_empty(),
-            "no byte may be emitted from the incomplete-binding fallback context"
-        );
+        #[cfg(debug_assertions)]
+        {
+            // Data-plane: console_write fails closed via the empty table (the cap
+            // gate rejects before the window / translate is ever consulted).
+            match dispatch(
+                &mut ctx,
+                call(SyscallNumber::ConsoleWrite, [bogus, 0x40_0000, 5, 0, 0, 0]),
+            ) {
+                SyscallEffect::Resume(r) => assert_eq!(
+                    r.status,
+                    SyscallError::Cap(crate::cap::CapError::InvalidHandle).as_status(),
+                    "data-plane console_write must fail closed on an incomplete binding"
+                ),
+                other => panic!("expected Resume(InvalidHandle), got {other:?}"),
+            }
+            assert!(
+                console.captured().is_empty(),
+                "no byte may be emitted from the incomplete-binding fallback context"
+            );
+        }
 
-        // Control-plane: task_yield fails closed via the has_current_task gate
+        // Control-plane: task_yield fails closed via the current-task gate
         // (the empty table cannot guard it — it consults no capability).
         match dispatch(&mut ctx, call(SyscallNumber::TaskYield, [0; 6])) {
             SyscallEffect::Resume(r) => assert_eq!(
                 r.status,
-                SyscallError::Cap(crate::cap::CapError::InvalidHandle).as_status(),
+                SyscallError::NoCurrentTask.as_status(),
                 "control-plane task_yield must fail closed on an incomplete binding"
             ),
-            other => panic!("expected Resume(InvalidHandle), not Reschedule, got {other:?}"),
+            other => panic!("expected Resume(NoCurrentTask), not Reschedule, got {other:?}"),
         }
+        assert!(ctx.caller.table.lookup(CapHandle::from_raw(0, 0)).is_err());
     }
 
     // ── send / recv ──────────────────────────────────────────────────────────
@@ -698,12 +728,9 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: true,
         };
         let cap_word = encode_cap_handle(Some(ep_cap));
         let effect = dispatch(
@@ -737,12 +764,9 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: true,
         };
         let cap_word = encode_cap_handle(Some(ep_cap));
         let effect = dispatch(
@@ -778,12 +802,9 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: true,
         };
         let cap_word = encode_cap_handle(Some(ep_cap));
         // Enqueue a message via the send syscall.
@@ -849,12 +870,9 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: true,
         };
         let ep_word = encode_cap_handle(Some(ep_cap));
 
@@ -872,7 +890,7 @@ mod tests {
         );
         // The transferred cap left the sender's table (cap_take).
         assert!(
-            ctx.caller_table.lookup(xfer_cap).is_err(),
+            ctx.caller.table.lookup(xfer_cap).is_err(),
             "transferred cap must be taken out of the sender's table"
         );
 
@@ -891,7 +909,7 @@ mod tests {
         assert_ne!(r.payload[5], NULL_CAP_HANDLE, "x6 must carry a real handle");
         let received = decode_cap_handle(r.payload[5]).expect("x6 decodes to Some(handle)");
         assert!(
-            ctx.caller_table.lookup(received).is_ok(),
+            ctx.caller.table.lookup(received).is_ok(),
             "the transferred cap must be installed in the receiver's table"
         );
     }
@@ -913,12 +931,9 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: true,
         };
         // x5 = a handle naming no live slot (index far past CAP_TABLE_CAPACITY).
         let stale_xfer = encode_cap_handle(Some(CapHandle::from_raw(50, 7)));
@@ -954,12 +969,9 @@ mod tests {
         let mut ctx = SyscallContext {
             ep_arena: &mut ep_arena,
             queues: &mut queues,
-            caller_table: &mut table,
+            caller: SyscallCaller::bound(&mut table, UserAccessWindow::empty(), &task_as),
             console: &console,
-            user_window: UserAccessWindow::empty(),
             mmu: &mmu,
-            task_as: &task_as,
-            has_current_task: true,
         };
         let effect = dispatch(
             &mut ctx,
@@ -1142,6 +1154,38 @@ mod tests {
                 CapRights::CONSOLE_WRITE, // even with the right bit, wrong kind
                 CapObject::Endpoint(ep),
             ))
+            .unwrap();
+        let console = FakeConsole::new();
+        let (mmu, task_as) = empty_mmu_as();
+        let effect = run_console_write(
+            &mut table,
+            &console,
+            &mmu,
+            &task_as,
+            UserAccessWindow::empty(),
+            encode_cap_handle(Some(wrong)),
+            0x40_0000,
+            2,
+        );
+        match effect {
+            SyscallEffect::Resume(r) => assert_eq!(
+                r.status,
+                SyscallError::Cap(crate::cap::CapError::WrongKind).as_status()
+            ),
+            other => panic!("expected Resume(WrongKind), got {other:?}"),
+        }
+        assert!(console.captured().is_empty());
+    }
+
+    #[test]
+    #[cfg(debug_assertions)] // console_write number 5 is debug-gated; release path tested separately
+    fn console_write_checks_kind_before_a_missing_write_right() {
+        let mut ep_arena = EndpointArena::default();
+        let mut table = CapabilityTable::new();
+        // An endpoint cap where a debug-console cap is required.
+        let ep = create_endpoint(&mut ep_arena, Endpoint::new(0)).unwrap();
+        let wrong = table
+            .insert_root(Capability::new(CapRights::empty(), CapObject::Endpoint(ep)))
             .unwrap();
         let console = FakeConsole::new();
         let (mmu, task_as) = empty_mmu_as();

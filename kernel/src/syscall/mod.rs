@@ -47,6 +47,8 @@ pub use abi::{
     SyscallReturn, NULL_CAP_HANDLE, RECV_OUTCOME_PENDING, RECV_OUTCOME_RECEIVED,
     SEND_OUTCOME_DELIVERED, SEND_OUTCOME_ENQUEUED,
 };
-pub use dispatch::{dispatch, SyscallContext};
+pub use dispatch::{
+    dispatch, select_task_bindings, FailClosedTable, SyscallCaller, SyscallContext,
+};
 pub use error::{SyscallError, OK_STATUS};
 pub use user_access::{copy_from_user, copy_to_user, UserAccessWindow};

@@ -48,9 +48,10 @@
 
 use tyrne_hal::{ContextSwitch, Cpu, IrqGuard, VirtAddr};
 
-use crate::cap::{CapHandle, CapObject, CapabilityTable};
+use crate::cap::{CapHandle, CapObject, CapRights, CapabilityTable};
 use crate::ipc::{
-    ipc_cancel_recv, ipc_recv, ipc_send, IpcError, IpcQueues, Message, RecvOutcome, SendOutcome,
+    ipc_cancel_recv, ipc_recv, ipc_send, map_cap_resolution_error, IpcError, IpcQueues, Message,
+    RecvOutcome, SendOutcome,
 };
 use crate::mm::AddressSpaceHandle;
 use crate::obj::endpoint::EndpointArena;
@@ -556,17 +557,17 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
         caller_table: &CapabilityTable,
         ep_cap: CapHandle,
     ) -> Result<EndpointHandle, SchedError> {
-        // Resolve → type-check, mapping each failure to ADR-0030's granular
-        // variant: a missing handle is `StaleHandle`, a non-endpoint object is
-        // `WrongObjectKind`. (The rights check lives inside `ipc_send` /
-        // `ipc_recv`, which surface `MissingRight`.)
-        let cap = caller_table
-            .lookup(ep_cap)
-            .map_err(|_| SchedError::Ipc(IpcError::StaleHandle))?;
-        match cap.object() {
-            CapObject::Endpoint(h) => Ok(h),
-            _ => Err(SchedError::Ipc(IpcError::WrongObjectKind)),
-        }
+        // The operation-specific rights checks live inside IPC.
+        caller_table
+            .resolve_typed(
+                ep_cap,
+                |object| match object {
+                    CapObject::Endpoint(handle) => Some(handle),
+                    _ => None,
+                },
+                CapRights::empty(),
+            )
+            .map_err(|error| SchedError::Ipc(map_cap_resolution_error(error)))
     }
 
     /// Enqueue `handle` onto the ready queue, treating a full queue as an
@@ -2267,9 +2268,27 @@ mod tests {
         assert_eq!(TaskState::Blocked { on: ep }, TaskState::Blocked { on: ep });
     }
 
+    #[test]
+    fn endpoint_resolution_preserves_scheduler_error_order() {
+        let mut table = CapabilityTable::new();
+        let wrong = table
+            .insert_root(Capability::new(CapRights::empty(), CapObject::DebugConsole))
+            .unwrap();
+        let stale = CapHandle::from_raw(wrong.index(), wrong.generation() + 1);
+
+        assert!(matches!(
+            Scheduler::<FakeCpu>::resolve_ep_cap(&table, stale),
+            Err(SchedError::Ipc(IpcError::StaleHandle))
+        ));
+        assert!(matches!(
+            Scheduler::<FakeCpu>::resolve_ep_cap(&table, wrong),
+            Err(SchedError::Ipc(IpcError::WrongObjectKind))
+        ));
+    }
+
     // ── ADR-0022 typed-error tests (T-007) ───────────────────────────────────
 
-    use crate::cap::{CapRights, Capability};
+    use crate::cap::Capability;
     use crate::obj::endpoint::{create_endpoint, Endpoint};
 
     /// Helpers shared by the two ADR-0022 tests.

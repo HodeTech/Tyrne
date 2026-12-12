@@ -47,7 +47,7 @@
 //! [adr-0017]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0017-ipc-primitive-set.md
 //! [adr-0032]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0032-endpoint-rollback-and-cancel-recv.md
 
-use crate::cap::{CapHandle, CapObject, CapRights, Capability, CapabilityTable};
+use crate::cap::{CapError, CapHandle, CapObject, CapRights, Capability, CapabilityTable};
 use crate::obj::endpoint::{EndpointArena, EndpointHandle};
 use crate::obj::notification::{NotificationArena, NotificationHandle};
 use crate::obj::ENDPOINT_ARENA_CAPACITY;
@@ -581,38 +581,48 @@ pub fn ipc_cancel_recv(
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-// Resolve → type-check → authority-check, in that order, per ADR-0030's
-// `StaleHandle → WrongObjectKind → MissingRight` taxonomy. The order is
-// observable only for a capability that is *both* the wrong kind and
-// missing the right; checking kind first reports the more fundamental
-// error ("you passed the wrong handle") ahead of the authority error.
+// The capability table applies ADR-0030's ordering before this layer maps
+// the result into its IPC error space.
 fn validate_ep_cap(
     table: &CapabilityTable,
     ep_cap: CapHandle,
     required: CapRights,
 ) -> Result<EndpointHandle, IpcError> {
-    let cap = table.lookup(ep_cap).map_err(|_| IpcError::StaleHandle)?;
-    let CapObject::Endpoint(handle) = cap.object() else {
-        return Err(IpcError::WrongObjectKind);
-    };
-    if !cap.rights().contains(required) {
-        return Err(IpcError::MissingRight);
-    }
-    Ok(handle)
+    table
+        .resolve_typed(
+            ep_cap,
+            |object| match object {
+                CapObject::Endpoint(handle) => Some(handle),
+                _ => None,
+            },
+            required,
+        )
+        .map_err(map_cap_resolution_error)
 }
 
 fn validate_notif_cap(
     table: &CapabilityTable,
     notif_cap: CapHandle,
 ) -> Result<NotificationHandle, IpcError> {
-    let cap = table.lookup(notif_cap).map_err(|_| IpcError::StaleHandle)?;
-    let CapObject::Notification(handle) = cap.object() else {
-        return Err(IpcError::WrongObjectKind);
-    };
-    if !cap.rights().contains(CapRights::NOTIFY) {
-        return Err(IpcError::MissingRight);
+    table
+        .resolve_typed(
+            notif_cap,
+            |object| match object {
+                CapObject::Notification(handle) => Some(handle),
+                _ => None,
+            },
+            CapRights::NOTIFY,
+        )
+        .map_err(map_cap_resolution_error)
+}
+
+/// Translate an error from capability resolution into the IPC ABI taxonomy.
+pub(crate) const fn map_cap_resolution_error(error: CapError) -> IpcError {
+    match error {
+        CapError::WrongKind => IpcError::WrongObjectKind,
+        CapError::InsufficientRights => IpcError::MissingRight,
+        _ => IpcError::StaleHandle,
     }
-    Ok(handle)
 }
 
 /// Take the cap at `handle` (if any) out of `table` for in-flight transfer.
