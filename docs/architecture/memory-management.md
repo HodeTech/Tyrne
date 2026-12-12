@@ -143,6 +143,8 @@ Shared L2 bootstrap blocks keep tables small while leaving kernel RAM permission
 
 ## Open questions
 
+The C1 proposal freezes the shared bootstrap trees and serializes complete PMM transactions before the first secondary starts. See [ADR-0050](../decisions/0050-qemu-secondary-start.md) for the design and its verification obligations. This chapter still describes the measured single-core implementation.
+
 Physical ownership/derive correlation, AS/object destruction and hostile fault handling precede untrusted memory services. Kernel section permissions, hardware break-before-make/cache maintenance and trap state require their dedicated Phase D work. ASIDs, shootdown and bitmap synchronization belong with Phase C concurrency. T-040 owns token identity; no status is promoted by this refresh.
 
 ## Cross-references

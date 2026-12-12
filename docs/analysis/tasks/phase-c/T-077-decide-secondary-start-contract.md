@@ -7,7 +7,7 @@
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-074](../phase-b2/T-074-phase-c-readiness-sweep.md), [T-075](../phase-b2/T-075-phase-b2-closure.md)
 - **Informs:** [T-078](T-078-establish-bootstrap-ownership.md)
-- **ADRs required:** [ADR-C1-secondary-core-start](../../../roadmap/phases/phase-c.md#adr-c1-secondary-core-start) (stable planned identity; file and obtain Acceptance before dependent implementation)
+- **ADRs required:** [ADR-C1-secondary-core-start](../../../roadmap/phases/phase-c.md#adr-c1-secondary-core-start) filed as [ADR-0050](../../../decisions/0050-qemu-secondary-start.md), requiring Acceptance before dependent implementation
 
 ---
 
@@ -48,7 +48,7 @@ Review the exact merged baseline, cite the applicable Arm/PSCI and QEMU behavior
 
 PC-01/02/03/10/12. This task owns the opening baseline refresh; later tasks reference it and record only evidence for their actual source changes.
 
-No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
+[ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
 
 ## Review history
 

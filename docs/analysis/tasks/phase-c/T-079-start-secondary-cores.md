@@ -7,7 +7,7 @@
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-078](T-078-establish-bootstrap-ownership.md)
 - **Informs:** [T-080](T-080-establish-per-core-task-ownership.md)
-- **ADRs required:** [ADR-C1-secondary-core-start](../../../roadmap/phases/phase-c.md#adr-c1-secondary-core-start) (stable planned identity; file and obtain Acceptance before dependent implementation)
+- **ADRs required:** [ADR-C1-secondary-core-start](../../../roadmap/phases/phase-c.md#adr-c1-secondary-core-start) filed as [ADR-0050](../../../decisions/0050-qemu-secondary-start.md), requiring Acceptance before dependent implementation
 
 ---
 
@@ -50,7 +50,7 @@ Implement the physical entry stub and high continuation against T-078's ownershi
 
 PC-03/06/09/10. Do not infer core entry from --smp cardinality, WFE from PSCI OFF, or ready publication from a successful firmware call.
 
-No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
+[ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
 
 ## Review history
 

@@ -7,7 +7,7 @@
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-077](T-077-decide-secondary-start-contract.md)
 - **Informs:** [T-079](T-079-start-secondary-cores.md)
-- **ADRs required:** [ADR-C1-secondary-core-start](../../../roadmap/phases/phase-c.md#adr-c1-secondary-core-start) (stable planned identity; file and obtain Acceptance before dependent implementation)
+- **ADRs required:** [ADR-C1-secondary-core-start](../../../roadmap/phases/phase-c.md#adr-c1-secondary-core-start) filed as [ADR-0050](../../../decisions/0050-qemu-secondary-start.md), requiring Acceptance before dependent implementation
 
 ---
 
@@ -50,7 +50,7 @@ Implement the smallest C1 ownership foundation selected by the ADR, keeping prim
 
 PC-01/02/05/09. A host interleaving test does not verify architectural barriers or context-switch assembly; guest and linked checks remain with the relevant consumers.
 
-No numeric ADR is reserved by this draft. [ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
+[ADR-0043](../../../decisions/0043-documentation-corpus-consistency.md) governs filing identity; required separate lifecycle/exposure decisions must be Accepted before their implementation.
 
 ## Review history
 
