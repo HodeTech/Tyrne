@@ -21,14 +21,16 @@
 //!   ns/cycle = elapsed / N (and note the composition, since the context-switch
 //!   leg is measured independently above).
 //!
-//! ## Why this needs no new `unsafe`
+//! ## Timing and safety contracts
 //!
 //! The timestamp is [`QemuVirtCpu`]'s safe [`Timer::now_ns`] (the `CNTVCT_EL0`
-//! `MRS` it wraps is already audited as **UNSAFE-2026-0015**). The only
-//! `unsafe` here is *calling* the already-audited scheduler/IPC bridge entry
+//! `MRS` it wraps is already audited as **UNSAFE-2026-0015**). The
+//! common bench uses the existing audited scheduler/IPC bridge entry
 //! points (`yield_now` / `ipc_*_and_yield` / `start` / `add_task`), under the
 //! exact [ADR-0021] no-`&mut`-across-switch discipline the demo tasks use
 //! (**UNSAFE-2026-0014** + the `StaticCell` mechanics UNSAFE-2026-0010/0013).
+//! The console measurement reads published boot state and uses the checked
+//! copy boundary under UNSAFE-2026-0010 and UNSAFE-2026-0030.
 //! No new register access and no exposure of `CNTVCT_EL0` to EL0 (T-029 AC#4 /
 //! the timing-side-channel constraint) — these are kernel-mode (EL1) reads.
 //!

@@ -34,6 +34,10 @@
 //! prefix is committed on a mid-range fault. `console_write` adds its own
 //! whole-range probe before submitting any chunk to its best-effort sink.
 //!
+//! T-073's same-host QEMU measurements put a checked two-page read under
+//! 3 µs in both profiles. Revisit caching translations before the first
+//! production syscall that carries a real, non-console buffer.
+//!
 //! This replaces the v1 identity-map int-to-pointer dereference (B5, when the
 //! only `SVC` caller was an EL1 kernel stub on the identity-mapped bootstrap AS).
 //! The `copy_from_user` / `copy_to_user` *contract* (validate, then move; zero-
@@ -304,8 +308,8 @@ pub(super) unsafe fn copy_from_probed_user<M: Mmu>(
             // — `dst` is a kernel buffer; the source is a userspace page; distinct
             // allocations / address regions, so `core::ptr::copy` (conservative
             // memmove) moves between non-overlapping memory. (4) **No interleaving**
-            // — single-core cooperative, SVC handler runs with `DAIF` masked, so no
-            // peer mutates the source or the mapping mid-copy. Audit:
+            // — the masked single-core SVC handler or quiescent benchmark startup
+            // keeps the backing and mapping stable for both passes. Audit:
             // UNSAFE-2026-0030 (per-page translation; supersedes the v1 identity map).
             unsafe {
                 let kptr = phys_frame_kernel_ptr(frame).add(in_page);

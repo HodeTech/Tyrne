@@ -3,7 +3,7 @@
 use core::fmt::Write;
 use core::hint::black_box;
 
-use tyrne_hal::{Console, FmtWriter, Timer, PAGE_SIZE};
+use tyrne_hal::{Console, FmtWriter, Timer, VirtAddr, PAGE_SIZE};
 use tyrne_kernel::cap::{CapObject, CapRights, Capability, CapabilityTable};
 use tyrne_kernel::ipc::IpcQueues;
 use tyrne_kernel::mm::AddressSpace;
@@ -11,11 +11,11 @@ use tyrne_kernel::obj::endpoint::EndpointArena;
 use tyrne_kernel::obj::LoadedImage;
 use tyrne_kernel::syscall::{
     copy_from_user, dispatch, encode_cap_handle, SyscallArgs, SyscallCaller, SyscallContext,
-    SyscallEffect, SyscallNumber, UserAccessWindow, OK_STATUS,
+    SyscallEffect, SyscallError, SyscallNumber, UserAccessWindow, OK_STATUS,
 };
 
 use crate::cpu::QemuVirtCpu;
-use crate::mmu::QemuVirtMmu;
+use crate::mmu::{QemuVirtAddressSpace, QemuVirtMmu};
 
 const WARM_UP: u32 = 128;
 const SAMPLES: u64 = 2_048;
@@ -39,6 +39,32 @@ fn measure<T>(cpu: &QemuVirtCpu, mut operation: impl FnMut() -> T) -> u64 {
         let _ = black_box(operation());
     }
     cpu.now_ns().saturating_sub(start) / SAMPLES
+}
+
+// Keep the full checked operation inside the sample, with the same call
+// boundary in both binaries. Whole-program optimization can otherwise
+// specialize the inlined warmup and timed loops differently.
+/// Measure one ordinary, fully checked copy.
+///
+/// # Safety
+///
+/// The caller upholds the live backing and disjointness contract of
+/// `copy_from_user` for this destination and the supplied address space.
+// SAFETY: this wrapper keeps the normal copy checks and inherits its backing
+// proof from the trusted startup workload. Audit: UNSAFE-2026-0030.
+#[inline(never)]
+unsafe fn measured_copy(
+    mmu: &QemuVirtMmu,
+    space: &QemuVirtAddressSpace,
+    window: &UserAccessWindow,
+    start: VirtAddr,
+    buffer: &mut [u8],
+) -> Result<(), SyscallError> {
+    // SAFETY: all pointer and backing requirements are carried by this
+    // wrapper's caller. The full checks still execute. Audit: UNSAFE-2026-0030.
+    let result = unsafe { copy_from_user(mmu, space, window, start, buffer) };
+    let _ = black_box(buffer);
+    result
 }
 
 /// Time the checked copy and accepted console paths separately.
@@ -109,9 +135,7 @@ pub(super) unsafe fn run(
             // pages. The boot stack buffer is outside PMM's allocation
             // pool, and the run starts before tasks can mutate the mapping.
             // Numeric bounds alone cannot prove this. Audit: UNSAFE-2026-0030.
-            let result = unsafe { copy_from_user(mmu, space, &window, start, &mut buffer[..len]) };
-            let _ = black_box(&buffer[..len]);
-            result
+            unsafe { measured_copy(mmu, space, &window, start, &mut buffer[..len]) }
         };
         copy().expect("perf user copy: valid input must copy successfully");
         let copy_ns = measure(cpu, copy);
