@@ -2,7 +2,7 @@
 
 - **Phase:** B.2
 - **Milestone:** B.2 closure
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** every Phase B.2 task except the two optional polish tasks — [T-030](T-030-ci-release-profile-gate.md) to [T-035](T-035-ci-hygiene-tail.md), [T-037](T-037-userland-bare-metal-cfg-gate.md) to [T-055](T-055-adr-append-only-corrections.md), [T-057](T-057-typed-addresses-phys-virt.md) to [T-074](T-074-phase-c-readiness-sweep.md), [T-076](T-076-v1-boot-audit-and-irq-comments.md), and every task numbered T-077 or later opened in `docs/analysis/tasks/phase-b2/` (an open-ended clause for IDs that do not exist yet, which mechanical checks such as T-056's must exempt; for example items pulled forward by T-074, which adds each one to this list when it opens it); [T-036](T-036-ci-arm64-host-check-job.md) and [T-056](T-056-docs-consistency-automation.md) are optional and, if still open, become recorded carry-forwards
@@ -50,7 +50,7 @@ Under ADR-0045, prepare the integrated candidate once every dependency has reach
 
 - The two optional tasks may close as carry-forwards: T-036 (arm64 host check) and T-056 (docs-consistency automation). Recording them is mandatory; completing them is not.
 - For decision-bearing tasks (T-035, T-039, T-040, T-065, T-067, T-073), an evidenced deferral satisfies phase-exit accounting only where that task explicitly permits it. A decision to implement requires the remaining implementation/verification criteria; a recorded "yes" alone does not complete the task. Neither route authorises an agent to mark it `Done` (ADR-0040 rule 3).
-- Status is `Draft` until the dependency set stabilises; promote to `Ready` once the last implementation prerequisite satisfies the reviewed dependency gate.
+- The last dependency group passed both rounds under ADR-0045. The completed package reaches In Review after the two integrated review rounds. Merge attribution, first-main hosted evidence and the Done records belong to the post-merge update.
 
 ## Carry-forwards
 
@@ -62,3 +62,8 @@ Under ADR-0045, prepare the integrated candidate once every dependency has reach
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Draft |
 | 2026-10-11 | Codex (AI agent) | Preflight clarified decision-only exit accounting versus chosen implementation acceptance; no closure/status promotion. |
+| 2026-12-12 | Delegated closure plan | Prepare the full pre-merge packet. Preserve prior PR attribution separately. Validate the final raw serial trace and fault classes, audit counts, architecture source markers and all known carry-forwards. |
+
+### Paired performance comparison
+
+Use `400dec0`, immediately before the B.2 kickoff, and the final reviewed executable source on the same host. Compare ordinary boot using the current timing harness and matching userland and BSP profiles. Equivalent development builds both enable the console. Default release builds both reject it. Measure the existing trusted perf-bench SVC loop separately. An identical timing-only observer in disposable archives measures accepted and rejected ordinary console dispatcher calls without changing the executable candidate or its authorization checks. The expected boot and SVC costs are of the same order, with emulator variation. The earlier measured elimination of repeat console probes should remain visible for the existing T-073 workloads. Keep instruction-clock controls and wall time distinct.
