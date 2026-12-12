@@ -63,3 +63,4 @@ A security review is a **separate pass** from the code review — it is performe
 | 2026-12-12 | B.2 Step 1: syscall clobber, MMU fake, PMM validation and bootstrap AS | Independent review and committed corrections | [2026-12-12-phase-b2-step1.md](2026-12-12-phase-b2-step1.md) |
 | 2026-12-12 | B.2 Step 2: bounded console and normal-memory-only user copies | Independent review and committed corrections | [2026-12-12-phase-b2-step2.md](2026-12-12-phase-b2-step2.md) |
 | 2026-12-12 | B.2 Step 3: root-bound flush tokens and committed mutation recovery | Independent code and security review | [2026-12-12-phase-b2-step3.md](2026-12-12-phase-b2-step3.md) |
+| 2026-12-12 | B.2 Step 4: address and trap-frame contracts | Independent code and security review | [2026-12-12-phase-b2-step4.md](2026-12-12-phase-b2-step4.md) |

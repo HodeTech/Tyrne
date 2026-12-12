@@ -423,6 +423,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
   **Reviewed by:** implementation author self-check. Independent second security review required for the assembly boundary and pending.
 
+  **Review recording (2026-12-12, T-070).** `b2step4_r1_security` independently checked the IRQ layout, and `b2step4_r2_security` approves the reviewed source through `c260142`. The [security report](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step4.md) records the scoped evidence. Maintainer PR review remains pending.
+
 ### UNSAFE-2026-0021 — EL1 virtual generic-timer compare-register writes
 
 - **Introduced:** 2026-04-28, [T-012 — Exception infrastructure and interrupt delivery](../analysis/tasks/phase-b/T-012-exception-and-irq-infrastructure.md). Lights up the IRQ-armed half of the [`Timer`](../../hal/src/timer.rs) trait the time-source half (T-009 / UNSAFE-2026-0015) left as `unimplemented!()`.
@@ -704,6 +706,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
   **Amendment (2026-12-12, commit `3906c16`): Pin the saved syscall-register layout at compile time (T-070).** The original size-only guard could accept a same-size field reorder. `SyscallTrapFrame` now checks size, the 17 offsets specified by `vectors.s`, and the alignment of the stack provided by the trampoline. Assembly saves and restores the same registers. The requirements on frame initialization and mutable access continue to apply. [ADR-0046](../decisions/0046-compile-time-assembly-layout-checks.md).
 
   **Reviewed by:** implementation author self-check. Independent second security review required for the assembly boundary and pending.
+
+  **Review recording (2026-12-12, T-070).** `b2step4_r1_security` independently checked the syscall layout, and `b2step4_r2_security` approves the reviewed source through `c260142`. The [security report](../analysis/reviews/security-reviews/2026-12-12-phase-b2-step4.md) records the scoped evidence. Maintainer PR review remains pending.
 
 ### UNSAFE-2026-0030 — validated copy-from/to-user byte move via `core::ptr::copy_nonoverlapping`
 
