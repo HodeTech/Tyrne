@@ -323,6 +323,8 @@ impl ContextSwitch for FakeCpu {
 
   The §Decision-outcome `ContextSwitch` *trait* and the `Cpu` v2 split are unchanged by this rider; only the concrete `Aarch64TaskContext` size and register-save set are corrected. (Code-side note: the normative `# Safety` contract in [`hal/src/context_switch.rs`](../../hal/src/context_switch.rs) likewise under-enumerates the callee-saved set and is corrected separately under the same review; this rider records only the ADR-side correction.)
 
+- **2026-12-12 — T-078 switch lifetime correction.** The unsafe HAL call now takes `current: *mut Self::TaskContext` and `next: *const Self::TaskContext`. Keep the separate trait and register ABI. A suspended Rust call may retain reference arguments while the next task reuses those slots. The [Rust Reference](https://doc.rust-lang.org/stable/reference/behavior-considered-undefined.html) describes the relevant aliasing and call lifetime constraints. Require distinct, aligned, live slots, an exclusive outgoing save and a valid incoming restore, with no access through either pointer after transfer. Retain ordinary exclusive initialization before dispatch. This applies to abandoned first dispatch as well as returning calls. [ADR-0050](0050-qemu-secondary-start.md) requires pinned ownership.
+
 ## References
 
 - [ADR-0008: `Cpu` HAL trait signature (v1)](0008-cpu-trait.md) — the existing trait this ADR extends by addition.
