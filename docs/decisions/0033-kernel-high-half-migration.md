@@ -195,6 +195,8 @@ All six steps are [T-022](../analysis/tasks/phase-b/T-022-high-half-kernel-mappi
 
 - **2026-12-12 — Shared QEMU link and memory bounds (Accepted; [T-062](../analysis/tasks/phase-b2/T-062-linker-and-boot-consistency-checks.md)).** The QEMU BSP build script passes the physical image base, link offset and exclusive RAM end from the BSP's Rust constants to its linker with `--defsym`. Rust checks the shared link offset against the bare-metal HAL direct map. The link verifies that the low ELF entry equals the physical image base and that the image through the end of the page-rounded boot stack fits inside RAM. The link also rejects a nonempty GOT. The build-time checks enforce the current non-PIC, uniform high/low translation layout before boot.
 
+- **2026-12-12 — Link/load and direct-map agreement (T-062 review).** Link-time assertions separately verify the execution entry and the physical load address. Allocated kernel sections use the same high-half offset. The early page-table writer uses the PMM RAM bounds and proves that they fit the existing L2 block layout at compile time.
+
 ## References
 
 - [ADR-0027 — Kernel virtual memory layout](0027-kernel-virtual-memory-layout.md) — the identity-only B2 layout that reserved `TTBR1`/`EPD1`, pre-committed the high-half `TCR` fields, and named this ADR as the high-half home.
