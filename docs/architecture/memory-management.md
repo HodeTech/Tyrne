@@ -78,7 +78,7 @@ Read permission is implicit. nG is cleared for GLOBAL and set otherwise; not eve
 
 ### The `MapperFlush` flush-token discipline
 
-`map` returns `Result<MapperFlush, MmuError>`. On success, `unmap` returns the token and removed frame. A token holds the changed VA and the root of the live target. `flush(mmu, target)` compares roots. A match invalidates the VA in the current core's TLB using the shared ASID 0. A mismatch returns the pending token without invalidating anything.
+`map` returns a [`MapperFlush`](../glossary.md#mapperflush) on success. A successful `unmap` returns the token and removed frame. A token holds the changed VA and the root of the live target. `flush(mmu, target)` compares roots. A match invalidates the VA in the current core's TLB using the shared ASID 0. A mismatch returns the pending token without invalidating anything.
 
 The capability wrappers keep the target live and discharge the token before returning. If the HAL returns a token for another root after committing a mutation, the wrapper fully invalidates the local TLB. Returning a map error at that point would allow a caller to recycle a frame that is already mapped. See [ADR-0009](../decisions/0009-mmu-trait.md#revision-notes).
 
