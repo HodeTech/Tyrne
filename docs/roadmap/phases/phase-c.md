@@ -2,7 +2,7 @@
 
 Phase C extends the reviewed single-core kernel to concurrent execution on QEMU `virt`. This plan separates secondary rendezvous, shared-state ownership, asynchronous execution, remote IPC and memory reclamation so each new exposure has a prerequisite and observable verification.
 
-> **Active (2026-12-12).** [B.2 closed](../../analysis/reports/2026-12-12-pr50-merged-source.md) on merged source `ad62fca`. [T-077](../../analysis/tasks/phase-c/T-077-decide-secondary-start-contract.md) owns C1 design and the comparison with that source. Runtime edits wait for the reviewed [ADR-0050](../../decisions/0050-qemu-secondary-start.md) and its Acceptance. See the [preflight](../../analysis/reviews/business-reviews/2026-12-12-phase-c-preflight.md) and [task index](../../analysis/tasks/phase-c/README.md).
+> **Active (2026-12-12).** [B.2 closed](../../analysis/reports/2026-12-12-pr50-merged-source.md) on merged source `ad62fca`. [T-077](../../analysis/tasks/phase-c/T-077-decide-secondary-start-contract.md) owns C1 design and the comparison with that source. Accepted [ADR-0050](../../decisions/0050-qemu-secondary-start.md) requires T-078 ownership before any T-079 launch. See the [preflight](../../analysis/reviews/business-reviews/2026-12-12-phase-c-preflight.md) and [task index](../../analysis/tasks/phase-c/README.md).
 
 **Exit bar:** At least two cores execute tasks concurrently under timer-driven preemptive scheduling, with capability-gated cross-core IPC and a verified cross-core mapping-invalidation/lifetime protocol. Four-core rendezvous alone does not satisfy the phase exit.
 
@@ -12,7 +12,7 @@ Phase C extends the reviewed single-core kernel to concurrent execution on QEMU 
 
 ## Execution order and exposure gates
 
-The task contracts are drafts. They do not select lock topology, the HAL extension shape, kernel preemption policy, migration, ASIDs or a reclamation algorithm. File the corresponding ADR with simulations and verification mapping, then obtain Acceptance before dependent code. [ADR-0043](../../decisions/0043-documentation-corpus-consistency.md) assigns numeric ADR identities only at filing. Accepted [ADR-0049](../../decisions/0049-phase-c-reviewed-delivery.md) permits a reviewed local prerequisite in this delivery after both independent rounds, committed corrections and applicable gates. The maintainer retains final approval.
+The [task index](../../analysis/tasks/phase-c/README.md) records the current states. They do not select lock topology, the HAL extension shape, kernel preemption policy, migration, ASIDs or a reclamation algorithm. File the corresponding ADR with simulations and verification mapping, then obtain Acceptance before dependent code. [ADR-0043](../../decisions/0043-documentation-corpus-consistency.md) assigns numeric ADR identities only at filing. Accepted [ADR-0049](../../decisions/0049-phase-c-reviewed-delivery.md) permits a reviewed local prerequisite in this delivery after both independent rounds, committed corrections and applicable gates. The maintainer retains final approval.
 
 | Before allowing | Required evidence and owner |
 |---|---|

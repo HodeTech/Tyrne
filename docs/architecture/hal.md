@@ -133,7 +133,7 @@ A narrow HAL reduces portable kernel coupling but leaves substantial privileged 
 
 ## Open questions
 
-The C1 proposal keeps PSCI authority private to the BSP and retains the object-safe Cpu interface. See [ADR-0050](../decisions/0050-qemu-secondary-start.md) for the design and its verification obligations. This chapter still describes the measured single-core implementation.
+The Accepted C1 design keeps PSCI authority private to the BSP and retains the object-safe Cpu interface. See [ADR-0050](../decisions/0050-qemu-secondary-start.md) for the design and its verification obligations. This chapter still describes the measured single-core implementation.
 
 Secondary-core rendezvous and shootdown belong to [Phase C](../roadmap/phases/phase-c.md); hardware trap-state/cache/translation correctness belongs to [Phase D](../roadmap/phases/phase-d.md). Device-tree handoff, errata organization, power management and an implemented IOMMU require concrete platform requirements and decision records. Today's signatures must not be treated as a promise that these additions require no changes.
 

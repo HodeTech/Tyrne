@@ -8,7 +8,7 @@ Nine indexed chapters are Accepted. Two planned chapters cover drivers and servi
 
 ## Index
 
-The boot, HAL and memory chapters link the [C1 proposal](../decisions/0050-qemu-secondary-start.md) separately from their verified implementation coverage.
+The boot, HAL and memory chapters link the [C1 design](../decisions/0050-qemu-secondary-start.md) separately from their verified implementation coverage.
 
 The last column records **document editing**, while the middle column records **implementation described**. Previous edit commits were verified at T-045's source baseline and retained in its evidence metadata; the refresh owner is recorded separately below. Covering T-024 or T-028 does not imply those tasks edited the loader chapter.
 

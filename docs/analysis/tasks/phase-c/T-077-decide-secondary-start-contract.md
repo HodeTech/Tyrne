@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C1
-- **Status:** In Progress
+- **Status:** In Review
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-074](../phase-b2/T-074-phase-c-readiness-sweep.md), [T-075](../phase-b2/T-075-phase-b2-closure.md)
@@ -24,11 +24,11 @@ The [phase plan](../../../roadmap/phases/phase-c.md) and [preflight review](../.
 ## Acceptance criteria
 
 - [x] T-075 records actual merge, first merged-main verification and explicit closure authorization before this task leaves Draft; refresh host, Miri, coverage and ordinary one-core smoke evidence on the exact merged source before C runtime edits. Record source, tool/profile/feature flags and ELF identities; explain differences from T-074.
-- [ ] File the C1 purpose identity under ADR-0043 and obtain Acceptance before T-078 runtime work. Screen the real low and high bootstrap aliases for the reserved ADR-0034 exposure before CPU_ON. Specify actual QEMU ELF boot path, PSCI version/conduit, physical entry/context, supported topology and configured/present/online identities; distinguish powered OFF from parked WFE.
-- [ ] The ADR separates full MPIDR affinity, checked dense core index and GIC target identity; defines per-core stack reservation, EL/FP/VBAR/MMU setup, ready publication, timeout, failed/duplicate start and safe parking.
-- [ ] Inventory every mutable boot/global owner used before rendezvous, including PMM metadata, page tables, diagnostics, panic and perf paths. Assign primary-only, immutable-after-publication, core-local or synchronized access with an IRQ-safe lock/initialization order.
-- [ ] Document the HAL safety and object-safety implications, required compiler/hardware ordering and transition simulations. Map each C1 criterion to host, linked-ELF or real 1/2/4-core evidence and rejection controls.
-- [ ] Reconcile the phase ledger, boot/HAL/memory architecture and T-078/T-079 contracts with the Accepted design; record remaining deferred exposures without treating planning choices as implemented.
+- [x] File the C1 purpose identity under ADR-0043 and obtain Acceptance before T-078 runtime work. Screen the real low and high bootstrap aliases for the reserved ADR-0034 exposure before CPU_ON. Specify actual QEMU ELF boot path, PSCI version/conduit, physical entry/context, supported topology and configured/present/online identities; distinguish powered OFF from parked WFE.
+- [x] The ADR separates full MPIDR affinity, checked dense core index and GIC target identity; defines per-core stack reservation, EL/FP/VBAR/MMU setup, ready publication, timeout, failed/duplicate start and safe parking.
+- [x] Inventory every mutable boot/global owner used before rendezvous, including PMM metadata, page tables, diagnostics, panic and perf paths. Assign primary-only, immutable-after-publication, core-local or synchronized access with an IRQ-safe lock/initialization order.
+- [x] Document the HAL safety and object-safety implications, required compiler/hardware ordering and transition simulations. Map each C1 criterion to host, linked-ELF or real 1/2/4-core evidence and rejection controls.
+- [x] Reconcile the phase ledger, boot/HAL/memory architecture and T-078/T-079 contracts with the Accepted design; record remaining deferred exposures without treating planning choices as implemented.
 
 ## Out of scope
 
@@ -40,9 +40,9 @@ Review the exact merged baseline, cite the applicable Arm/PSCI and QEMU behavior
 
 ## Definition of done
 
-- [ ] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
-- [ ] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
-- [ ] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
+- [x] Relative links, task/index/ledger cross-references and `python3 tools/check-docs.py` pass.
+- [x] The recorded evidence and review are attributable to the actual source; no placeholder results or unapproved Done status.
+- [x] Commit follows [commit-style.md](../../../standards/commit-style.md) with applicable ADR/audit/security trailers; task reaches In Review and current.md records the real selected work.
 
 ## Design notes
 
@@ -56,3 +56,4 @@ PC-01/02/03/10/12. This task owns the opening baseline refresh; later tasks refe
 |------|----------|------|
 | 2026-12-12 | Codex (AI agent) | Opened as Draft during the maintainer-requested Phase C preflight; no milestone opened or runtime verification claimed. |
 | 2026-12-12 | Opening comparison | [PR 50 exact merged baseline](../../reports/2026-12-12-pr50-merged-source.md) and [independent verification](../../reports/2026-12-12-pr50-approval.md) complete. The separate QMP observation establishes the startup conditions only. |
+| 2026-12-12 | Delegated decision | [Code](../../reviews/code-reviews/2026-12-12-phase-c-start-design.md) and [security](../../reviews/security-reviews/2026-12-12-phase-c-start-design.md) reviews and corrected proposal reread through `349a92e`. Accepted C1 design. Rows 1, 3–5 require T-079 tests and entry audit, row 2 also requires T-078 PMM, storage and table reservation checks. |

@@ -111,7 +111,7 @@ Uniform high linking simplifies aliases and constrains the usable physical windo
 
 ## Open questions
 
-The C1 proposal separates the primary reset path from a physical PSCI entry and a bounded high-half rendezvous. See [ADR-0050](../decisions/0050-qemu-secondary-start.md) for the design and its verification obligations. This chapter still describes the measured single-core implementation.
+The Accepted C1 design separates the primary reset path from a physical PSCI entry and a bounded high-half rendezvous. See [ADR-0050](../decisions/0050-qemu-secondary-start.md) for the design and its verification obligations. This chapter still describes the measured single-core implementation.
 
 [Phase C](../roadmap/phases/phase-c.md) owns the atomic caller-binding and SP_EL1 high-water gates before richer scheduling. [Phase D](../roadmap/phases/phase-d.md) owns hardware BSP/translation/trap-state work. [Phase E](../roadmap/phases/phase-e.md) owns untrusted loading/service authority and lifecycle; verified boot and firmware contracts require deployment decisions. Idle/timer infrastructure still needs a real arming workload for its recorded IRQ-dispatch evidence gap.
 
