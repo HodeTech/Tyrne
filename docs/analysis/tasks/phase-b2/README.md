@@ -81,7 +81,7 @@ All work stays on development. The maintainer explicitly authorized combined pub
 | [T-055](T-055-adr-append-only-corrections.md) | Apply append-only corrections to Accepted ADRs | B.2-2 | Done | — |
 | [T-056](T-056-docs-consistency-automation.md) | Automate docs-corpus consistency checks *(polish; optional for exit)* | B.2-2 | Done | T-047, T-048, T-049, T-052, T-053, T-054, T-055 |
 | [T-057](T-057-typed-addresses-phys-virt.md) | Give `PhysAddr`/`VirtAddr` an audited API and use typed addresses at public boundaries | B.2-4 | In Review | T-042, T-043 |
-| [T-058](T-058-capability-table-on-arena.md) | Rebase `CapabilityTable` storage on the shared `Arena` | B.2-4 | Ready | — |
+| [T-058](T-058-capability-table-on-arena.md) | Rebase `CapabilityTable` storage on the shared `Arena` | B.2-4 | In Progress | — |
 | [T-059](T-059-capability-resolve-typed-primitive.md) | Introduce a single typed capability-resolution primitive | B.2-4 | Ready | T-058 |
 | [T-060](T-060-user-access-walk-helper-dedup.md) | Deduplicate the copy-user per-page walk | B.2-4 | Ready | T-043, T-057 |
 | [T-061](T-061-mechanical-dedup-bundle.md) | Remove mechanical duplication (object boilerplate, bitflag types, descriptor encoders, GIC enable/disable) | B.2-4 | Ready | T-057 |

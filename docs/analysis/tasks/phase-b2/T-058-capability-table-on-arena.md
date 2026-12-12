@@ -2,12 +2,12 @@
 
 - **Phase:** B.2
 - **Milestone:** Track B.2-4
-- **Status:** Ready
+- **Status:** In Progress
 - **Created:** 2026-10-11
 - **Author:** Claude (AI agent), opened on behalf of @cemililik
 - **Dependencies:** none
 - **Informs:** [T-059](T-059-capability-resolve-typed-primitive.md)
-- **ADRs required:** none
+- **ADRs required:** Accepted layout rider on [ADR-0014](../../../decisions/0014-capability-representation.md)
 
 ---
 
@@ -70,3 +70,4 @@ Beyond the acceptance criteria:
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-10-11 | Claude (AI agent) | opened under ADR-0040; status Ready |
+| 2026-12-12 | Delegated design decision | Keep the public handle representation and raw internal links. Let the arena own generation-checked access, free-list order and reuse. Validate the parent and stage the child value before allocation, then publish the link after success. |
