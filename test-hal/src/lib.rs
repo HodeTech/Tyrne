@@ -39,5 +39,6 @@ pub use cpu::FakeCpu;
 pub use irq_controller::FakeIrqController;
 pub use mmu::{
     BlockMappedMmu, FakeAddressSpace, FakeMmu, FakeUserMem, OutOfFramesMmu, VecFrameProvider,
+    ZeroedFrameBacking,
 };
 pub use timer::FakeTimer;

@@ -717,7 +717,11 @@ pub fn load_image<M: Mmu, const N: usize, const R: usize>(
             // 2**, this `pmm.free_frame` would alias a still-mapped
             // frame — the trait contract is the load-bearing safety
             // argument here.
-            let _ = pmm.free_frame(frame);
+            // SAFETY: this loop owns the newly allocated image frame.
+            // A failed cap_map leaves its leaf unchanged, so there is no
+            // mapping or reference to discharge before reusing the frame.
+            // Keeping it would leak an allocation. Audit: UNSAFE-2026-0026.
+            let _ = unsafe { pmm.free_frame(frame) };
             rollback(
                 table,
                 pmm,
@@ -767,7 +771,10 @@ pub fn load_image<M: Mmu, const N: usize, const R: usize>(
             // on Err per `tyrne_hal::Mmu::map`'s failure-semantics
             // contract (clause 2). Free the leaf frame; previous
             // mappings unwind via `rollback` below.
-            let _ = pmm.free_frame(frame);
+            // SAFETY: this loop owns the newly allocated stack frame.
+            // A failed cap_map retains ownership and installed no leaf.
+            // Keeping it would leak an allocation. Audit: UNSAFE-2026-0026.
+            let _ = unsafe { pmm.free_frame(frame) };
             rollback(
                 table,
                 pmm,
@@ -836,14 +843,21 @@ fn rollback<M: Mmu, const N: usize, const R: usize>(
     for i in (0..stack_pages_mapped).rev() {
         let va = VirtAddr(stack_base_va.0.saturating_add(i.saturating_mul(PAGE_SIZE)));
         if let Ok(frame) = cap_unmap(table, loaded_as_cap, mmu, as_arena, va) {
-            let _ = pmm.free_frame(frame);
+            // SAFETY: the current load owns this stack leaf. cap_unmap
+            // removed its mapping and completed local invalidation. The
+            // unfinished image is not published or running, so no other
+            // borrower can reach it. Audit: UNSAFE-2026-0026.
+            let _ = unsafe { pmm.free_frame(frame) };
         }
     }
     // Then image pages (reverse install order).
     for i in (0..image_pages_mapped).rev() {
         let va = VirtAddr(image_base_va.0.saturating_add(i.saturating_mul(PAGE_SIZE)));
         if let Ok(frame) = cap_unmap(table, loaded_as_cap, mmu, as_arena, va) {
-            let _ = pmm.free_frame(frame);
+            // SAFETY: this image leaf belongs to the current load.
+            // cap_unmap removed its mapping and completed local invalidation
+            // before the unpublished frame can be reused. Audit: UNSAFE-2026-0026.
+            let _ = unsafe { pmm.free_frame(frame) };
         }
     }
     // Cap-side cleanup. cap_drop (not cap_revoke) because the AS cap
@@ -1021,10 +1035,15 @@ mod tests {
         (v, aligned)
     }
 
-    fn pmm_over_backing(backing_ptr: *mut u8, frames: usize) -> TestPmm {
+    /// # Safety
+    ///
+    /// Backing must stay live and exclusively managed until the PMM
+    /// and all simulated users of its frames finish.
+    unsafe fn pmm_over_backing(backing_ptr: *mut u8, frames: usize) -> TestPmm {
         let base = backing_ptr as usize;
         let extent = PhysFrameRange::new(PhysAddr(base), PhysAddr(base + frames * PAGE_SIZE));
-        Pmm::new(extent, &[]).expect("test Pmm::new must succeed")
+        // SAFETY: the fixture caller provides dedicated, aligned host RAM.
+        unsafe { Pmm::new(extent, &[]) }.expect("test Pmm::new must succeed")
     }
 
     fn frame(addr: usize) -> PhysFrame {
@@ -1096,7 +1115,8 @@ mod tests {
         let parent_cap_handle = table.insert_root(parent_cap).unwrap();
 
         let (backing, ptr) = aligned_backing(frames);
-        let pmm = pmm_over_backing(ptr, frames);
+        // SAFETY: each test owns the backing until its simulated allocations end.
+        let pmm = unsafe { pmm_over_backing(ptr, frames) };
 
         (table, parent_cap_handle, mmu, arena, pmm, backing)
     }
@@ -1792,7 +1812,8 @@ mod tests {
         let cap_handle = table.insert_root(no_derive_cap).unwrap();
 
         let (backing, ptr) = aligned_backing(16);
-        let mut pmm = pmm_over_backing(ptr, 16);
+        // SAFETY: the test keeps the exclusive backing alive through the load.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 16) };
 
         let result = load_image::<FakeMmu, TEST_PMM_N, TEST_PMM_R>(
             &[0xAAu8; 2 * PAGE_SIZE],
@@ -2217,7 +2238,8 @@ mod tests {
         let parent_cap_handle = table.insert_root(parent_cap).unwrap();
 
         let (backing, ptr) = aligned_backing(frames);
-        let pmm = pmm_over_backing(ptr, frames);
+        // SAFETY: each test owns the backing until its simulated allocations end.
+        let pmm = unsafe { pmm_over_backing(ptr, frames) };
 
         (table, parent_cap_handle, mmu, arena, pmm, backing)
     }
@@ -2431,7 +2453,8 @@ mod tests {
         let parent_cap_handle = table.insert_root(parent_cap).unwrap();
 
         let (backing, ptr) = aligned_backing(frames);
-        let pmm = pmm_over_backing(ptr, frames);
+        // SAFETY: each test owns the backing until its simulated allocations end.
+        let pmm = unsafe { pmm_over_backing(ptr, frames) };
 
         (table, parent_cap_handle, mmu, arena, pmm, backing)
     }

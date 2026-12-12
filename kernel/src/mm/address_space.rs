@@ -801,7 +801,9 @@ mod tests {
     };
     use crate::cap::{CapError, CapObject, CapRights, Capability, CapabilityTable};
     use tyrne_hal::{mmu::Mmu, MappingFlags, MmuError, PhysAddr, PhysFrame, VirtAddr};
-    use tyrne_test_hal::{BlockMappedMmu, FakeMmu, OutOfFramesMmu, VecFrameProvider};
+    use tyrne_test_hal::{
+        BlockMappedMmu, FakeMmu, OutOfFramesMmu, VecFrameProvider, ZeroedFrameBacking,
+    };
 
     fn frame(addr: usize) -> PhysFrame {
         PhysFrame::from_aligned(PhysAddr(addr)).expect("test addr must be page-aligned")
@@ -1023,10 +1025,13 @@ mod tests {
 
     #[test]
     fn cap_create_address_space_consumes_one_pmm_frame_and_mints_cap() {
+        let mut backing = ZeroedFrameBacking::<2>::default();
         let (mut table, parent_cap, _bootstrap_as, mmu, mut arena) = bootstrap_setup();
         // PMM has exactly two frames available; we expect cap_create to
         // consume one of them.
-        let mut pmm = VecFrameProvider::new(vec![frame(0x5000_0000), frame(0x5000_1000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
         let pmm_before = pmm.remaining();
 
         let new_cap = cap_create_address_space(
@@ -1051,7 +1056,7 @@ mod tests {
     #[test]
     fn cap_create_address_space_returns_out_of_frames_on_pmm_exhaustion() {
         let (mut table, parent_cap, _, mmu, mut arena) = bootstrap_setup();
-        let mut pmm = VecFrameProvider::new(vec![]); // PMM pre-drained
+        let mut pmm = VecFrameProvider::default(); // PMM pre-drained
 
         let result = cap_create_address_space(
             &mut table,
@@ -1070,6 +1075,7 @@ mod tests {
 
     #[test]
     fn cap_create_address_space_rejects_wrong_parent_kind() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         // Parent cap is an Endpoint cap, not an AS cap.
         let mmu = FakeMmu::new();
         let mut arena: AddressSpaceArena<FakeMmu> = AddressSpaceArena::new();
@@ -1080,7 +1086,9 @@ mod tests {
             CapObject::Endpoint(ep_handle),
         );
         let ep_cap_handle = table.insert_root(ep_cap).unwrap();
-        let mut pmm = VecFrameProvider::new(vec![frame(0x5000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
 
         let result = cap_create_address_space(
             &mut table,
@@ -1101,6 +1109,7 @@ mod tests {
 
     #[test]
     fn cap_create_address_space_rejects_widened_rights() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         // Parent has DERIVE but not DUPLICATE; child cannot request
         // DUPLICATE (widening). Note: parent MUST have DERIVE to even
         // attempt the widen check — the DERIVE check fires first per
@@ -1117,7 +1126,9 @@ mod tests {
             CapObject::AddressSpace(as_handle),
         );
         let derive_only_cap_handle = table.insert_root(derive_only_cap).unwrap();
-        let mut pmm = VecFrameProvider::new(vec![frame(0x5000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
 
         let result = cap_create_address_space(
             &mut table,
@@ -1137,6 +1148,7 @@ mod tests {
 
     #[test]
     fn cap_create_address_space_rejects_missing_derive() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         // Parent has empty rights — no DERIVE authority. The wrapper
         // must reject with InsufficientRights before touching PMM.
         // Mirrors `CapabilityTable::cap_derive`'s discipline.
@@ -1148,7 +1160,9 @@ mod tests {
         let as_handle = create_address_space(&mut arena, bootstrap_as).unwrap();
         let no_derive_cap = Capability::new(CapRights::empty(), CapObject::AddressSpace(as_handle));
         let no_derive_cap_handle = table.insert_root(no_derive_cap).unwrap();
-        let mut pmm = VecFrameProvider::new(vec![frame(0x5000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
 
         let result = cap_create_address_space(
             &mut table,
@@ -1169,8 +1183,11 @@ mod tests {
 
     #[test]
     fn cap_map_installs_mapping_and_flushes_tlb() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         let (mut table, bootstrap_cap, bootstrap_as, mmu, mut arena) = bootstrap_setup();
-        let mut pmm = VecFrameProvider::new(vec![frame(0x6000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
         let task_cap = cap_create_address_space(
             &mut table,
             bootstrap_cap,
@@ -1223,7 +1240,7 @@ mod tests {
     fn cap_map_and_unmap_preserve_committed_results_when_flush_root_differs() {
         let (table, cap, handle, mmu, mut arena) = bootstrap_setup();
         let mmu = mmu.with_flush_token_root(frame(0x5000_0000));
-        let mut frames = VecFrameProvider::new(vec![]);
+        let mut frames = VecFrameProvider::default();
         let va = VirtAddr(0x0001_0000);
         let pa = frame(0x7000_0000);
 
@@ -1257,7 +1274,7 @@ mod tests {
     #[test]
     fn cap_map_wraps_mmu_error_passthrough() {
         let (table, bootstrap_cap, _, mmu, mut arena) = bootstrap_setup();
-        let mut pmm = VecFrameProvider::new(vec![]);
+        let mut pmm = VecFrameProvider::default();
         // FakeMmu::map returns MisalignedAddress for non-page-aligned VAs.
         let bad_va = VirtAddr(0x0001_0001);
         let pa = frame(0x7000_0000);
@@ -1288,7 +1305,7 @@ mod tests {
         let ep_handle = crate::obj::EndpointHandle::test_handle(0, 0);
         let ep_cap = Capability::new(CapRights::empty(), CapObject::Endpoint(ep_handle));
         let ep_cap_handle = table.insert_root(ep_cap).unwrap();
-        let mut pmm = VecFrameProvider::new(vec![]);
+        let mut pmm = VecFrameProvider::default();
 
         let result = cap_map(
             &table,
@@ -1310,7 +1327,7 @@ mod tests {
     #[test]
     fn cap_unmap_returns_unmapped_frame() {
         let (table, bootstrap_cap, _, mmu, mut arena) = bootstrap_setup();
-        let mut pmm = VecFrameProvider::new(vec![]);
+        let mut pmm = VecFrameProvider::default();
         let va = VirtAddr(0x0001_0000);
         let pa = frame(0x7000_0000);
 
@@ -1408,7 +1425,7 @@ mod tests {
         let (table, bootstrap_cap, mut arena) = bootstrap_setup_generic(&mmu);
 
         // Empty provider → the intermediate-frame alloc fails.
-        let mut empty = VecFrameProvider::new(vec![]);
+        let mut empty = VecFrameProvider::default();
         let va = VirtAddr(0x0001_0000);
         let pa = frame(0x7000_0000);
 
@@ -1456,6 +1473,7 @@ mod tests {
 
     #[test]
     fn cap_map_propagates_already_mapped_for_a_block_descriptor() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         // C2-006: drive `cap_map` through the `Mmu::map` `AlreadyMapped`
         // clause. `BlockMappedMmu` returns `AlreadyMapped` for a blocked
         // VA before any AS mutation and without consuming `pa`.
@@ -1466,7 +1484,9 @@ mod tests {
         // A populated provider proves the failure is the block descriptor,
         // not frame exhaustion: even with frames available, the blocked VA
         // must short-circuit to AlreadyMapped.
-        let mut pmm = VecFrameProvider::new(vec![frame(0x6000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
         let pa = frame(0x7000_0000);
         let pmm_before = pmm.remaining();
 
@@ -1530,13 +1550,16 @@ mod tests {
 
     #[test]
     fn cap_create_uses_cap_derive_so_revoke_parent_invalidates_child() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         // Pin ADR-0014 revocation semantics: a cap produced by
         // cap_create_address_space must be a *child* of the parent cap
         // in the derivation tree so that revoking the parent also
         // destroys the child.  If cap_create were using insert_root the
         // child would be a tree root and survive the parent's revocation.
         let (mut table, parent_cap, _bootstrap_as, mmu, mut arena) = bootstrap_setup();
-        let mut pmm = VecFrameProvider::new(vec![frame(0x5000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
 
         let child_cap = cap_create_address_space(
             &mut table,
@@ -1579,6 +1602,7 @@ mod tests {
         // the load-bearing leak signature.
         use crate::cap::MAX_DERIVATION_DEPTH;
 
+        let mut backing = ZeroedFrameBacking::<1>::default();
         let mmu = FakeMmu::new();
         let mut arena: AddressSpaceArena<FakeMmu> = AddressSpaceArena::new();
         let mut table = CapabilityTable::new();
@@ -1609,7 +1633,9 @@ mod tests {
         // Seed PMM with one frame: if the preflight is missing,
         // step 4 will consume it before cap_derive trips
         // DerivationTooDeep at step 7 — the frame is leaked.
-        let mut pmm = VecFrameProvider::new(vec![frame(0x6000_0000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut pmm = unsafe { backing.provider() };
 
         let result = cap_create_address_space(
             &mut table,

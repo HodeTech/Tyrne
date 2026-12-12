@@ -447,7 +447,10 @@ impl Mmu for QemuVirtMmu {
 /// walks an existing path and never allocates intermediate frames.
 struct NullFrameProvider;
 
-impl FrameProvider for NullFrameProvider {
+/// This provider transfers no frames.
+// SAFETY: alloc_frame always returns None. Non-allocating walks cannot
+// accidentally consume an intermediate frame. Audit: UNSAFE-2026-0025.
+unsafe impl FrameProvider for NullFrameProvider {
     fn alloc_frame(&mut self) -> Option<PhysFrame> {
         None
     }
@@ -557,14 +560,16 @@ unsafe fn walk_and_install_leaf(
 /// that frame. Otherwise:
 ///   - if `unmap`: return `MmuError::NotMapped` (no point traversing
 ///     into an empty branch);
-///   - else: allocate a fresh frame from `frames`, zero it, install a
+///   - else: obtain a fresh zeroed frame from `frames`, install a
 ///     table descriptor at `parent_table[idx]`, and return the new
 ///     frame.
 ///
 /// # Safety
 ///
 /// `parent_table` must be a valid table frame and `idx` must be less
-/// than [`ENTRIES_PER_TABLE`]. Audit: UNSAFE-2026-0025.
+/// than [`ENTRIES_PER_TABLE`]. Any frame returned by `frames` must
+/// satisfy the [`FrameProvider`] contract and be accessible via the
+/// kernel direct map. Audit: UNSAFE-2026-0025.
 unsafe fn walk_or_alloc_table(
     parent_table: PhysFrame,
     idx: usize,
@@ -615,12 +620,12 @@ unsafe fn walk_or_alloc_table(
     // Allocate a fresh table.
     let new_table = frames.alloc_frame().ok_or(MmuError::OutOfFrames)?;
 
-    // SAFETY: caller's `FrameProvider` contract guarantees the frame
-    // is zero-initialised when we receive it; we install the table
-    // descriptor pointing at it via the host-tested `table_descriptor`
-    // encoder from `tyrne_hal::mmu::vmsav8`. Audit: UNSAFE-2026-0025.
     let descriptor = table_descriptor(new_table.as_usize() as u64);
-    // SAFETY: in-bounds write. Audit: UNSAFE-2026-0025.
+    // SAFETY: slot_ptr is an in-bounds parent descriptor slot. The
+    // unsafe FrameProvider implementation transfers this initialized,
+    // aligned, exclusive page to the address space. Scanning it for
+    // zeros first would already require these guarantees.
+    // Audit: UNSAFE-2026-0025.
     unsafe { core::ptr::write_volatile(slot_ptr, descriptor) };
 
     Ok(new_table)

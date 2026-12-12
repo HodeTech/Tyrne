@@ -7,41 +7,16 @@ use tyrne_hal::{
     PAGE_SIZE,
 };
 
-/// A simple [`FrameProvider`] backed by a `Vec` of pre-allocated frames.
+/// A LIFO provider used by host translation-walk simulations.
 ///
-/// Pops from the end, so the order in which frames are consumed is the
-/// reverse of insertion order. Tests can query [`Self::remaining`] to
-/// check how many frames were used.
-///
-/// # Contract note — frames are NOT zero-filled
-///
-/// The [`FrameProvider::alloc_frame`] contract requires zero-initialised
-/// frames (the real [`Pmm`][pmm] zero-fills before returning, and the BSP
-/// page-table walker *reads* the resulting zeroed descriptor slots).
-/// `VecFrameProvider` does **not** zero-fill: a [`PhysFrame`] in the fake
-/// is a typed *address*, not a region of backing bytes, so there is
-/// nothing to zero. This satisfies the contract only **vacuously** —
-/// [`FakeMmu`] (and the [`OutOfFramesMmu`] / [`BlockMappedMmu`]
-/// decorators) never dereference a frame's physical memory.
-///
-/// If a future fake is added that *reads* frame contents (e.g. one that
-/// walks a simulated page-table tree), the caller is responsible for
-/// ensuring the inserted frames point at genuinely zero-initialised
-/// backing memory; pairing such a fake with `VecFrameProvider` as-is
-/// would feed it non-zero descriptor bytes.
-///
-/// [pmm]: https://github.com/HodeTech/Tyrne/blob/main/kernel/src/mm/pmm.rs
+/// The default is empty. [`ZeroedFrameBacking::provider`] supplies
+/// frames with live backing for simulated allocations.
+#[derive(Default)]
 pub struct VecFrameProvider {
     available: Vec<PhysFrame>,
 }
 
 impl VecFrameProvider {
-    /// Construct a `VecFrameProvider` from the given frames.
-    #[must_use]
-    pub fn new(frames: Vec<PhysFrame>) -> Self {
-        Self { available: frames }
-    }
-
     /// Return the number of frames remaining.
     #[must_use]
     pub fn remaining(&self) -> usize {
@@ -49,9 +24,53 @@ impl VecFrameProvider {
     }
 }
 
-impl FrameProvider for VecFrameProvider {
+/// A successful allocation moves a distinct backed page out of the provider.
+// SAFETY: default supplies nothing. ZeroedFrameBacking::provider supplies
+// distinct initialized pages under its exclusivity and lifetime contract.
+// Moving frames out with pop prevents their reissuance.
+unsafe impl FrameProvider for VecFrameProvider {
     fn alloc_frame(&mut self) -> Option<PhysFrame> {
         self.available.pop()
+    }
+}
+
+/// Page-aligned host backing for a finite number of simulated allocations.
+#[repr(C, align(4096))]
+pub struct ZeroedFrameBacking<const N: usize>([[u8; PAGE_SIZE]; N]);
+
+impl<const N: usize> Default for ZeroedFrameBacking<N> {
+    fn default() -> Self {
+        Self([[0; PAGE_SIZE]; N])
+    }
+}
+
+impl<const N: usize> ZeroedFrameBacking<N> {
+    /// Transfer the backing pages to a LIFO test provider.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a fixture page is not aligned to `PAGE_SIZE`.
+    /// The C layout, explicit alignment and array stride establish this
+    /// alignment for every page.
+    ///
+    /// # Safety
+    ///
+    /// Keep this storage alive and at a stable address while the provider or
+    /// any issued allocation is live, including installed fake tables. Do
+    /// not access, reborrow or issue any of these pages during that time.
+    #[must_use]
+    pub unsafe fn provider(&mut self) -> VecFrameProvider {
+        const { assert!(PAGE_SIZE == 4096) };
+        self.0.fill([0; PAGE_SIZE]);
+        let available = self
+            .0
+            .iter_mut()
+            .map(|page| {
+                PhysFrame::from_aligned(PhysAddr(page.as_mut_ptr().expose_provenance()))
+                    .expect("each fixture page is aligned to PAGE_SIZE")
+            })
+            .collect();
+        VecFrameProvider { available }
     }
 }
 
@@ -337,7 +356,7 @@ impl Mmu for FakeMmu {
 /// let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
 ///
 /// // A provider with zero frames → the first map fails with OutOfFrames.
-/// let mut empty = VecFrameProvider::new(vec![]);
+/// let mut empty = VecFrameProvider::default();
 /// let err = mmu
 ///     .map(&mut as_, VirtAddr(0x4000), frame(0x8000), MappingFlags::WRITE, &mut empty)
 ///     .unwrap_err();
@@ -468,7 +487,7 @@ impl Mmu for OutOfFramesMmu {
 /// // SAFETY: the inner FakeMmu never dereferences `root`.
 /// let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
 ///
-/// let mut frames = VecFrameProvider::new(vec![]);
+/// let mut frames = VecFrameProvider::default();
 /// let err = mmu.map(&mut as_, VirtAddr(0x4000), frame(0x8000), MappingFlags::WRITE, &mut frames).unwrap_err();
 /// assert_eq!(err, MmuError::AlreadyMapped);
 /// // unmap of a blocked VA surfaces BlockMapped, distinct from NotMapped.
@@ -674,7 +693,7 @@ impl FakeUserMem {
             mmu,
             as_,
         };
-        let mut fp = VecFrameProvider::new(Vec::new());
+        let mut fp = VecFrameProvider::default();
         for i in 0..npages {
             // `ptr as usize` exposes provenance; the page-aligned host address
             // doubles as the PhysFrame the rebase recovers.
@@ -766,7 +785,10 @@ impl Drop for FakeUserMem {
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockMappedMmu, FakeAddressSpace, FakeMmu, OutOfFramesMmu, VecFrameProvider};
+    use super::{
+        BlockMappedMmu, FakeAddressSpace, FakeMmu, OutOfFramesMmu, VecFrameProvider,
+        ZeroedFrameBacking,
+    };
     use tyrne_hal::{MapperFlush, MappingFlags, Mmu, MmuError, PhysAddr, PhysFrame, VirtAddr};
 
     fn frame(addr: usize) -> PhysFrame {
@@ -823,11 +845,14 @@ mod tests {
 
     #[test]
     fn map_unmap_round_trip() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         let mmu = FakeMmu::new();
         // SAFETY: FakeMmu::create_address_space does not dereference its
         // argument; `frame(0x1000)` is page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![frame(0x2000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut fp = unsafe { backing.provider() };
 
         let flush = mmu
             .map(
@@ -861,7 +886,7 @@ mod tests {
         // SAFETY: FakeMmu::create_address_space does not dereference its
         // argument; `frame(0x1000)` is page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         mmu.map(
             &mut as_,
@@ -949,7 +974,7 @@ mod tests {
                 va,
                 frame(0x8000),
                 MappingFlags::WRITE,
-                &mut VecFrameProvider::new(vec![]),
+                &mut VecFrameProvider::default(),
             )
             .unwrap();
 
@@ -984,7 +1009,7 @@ mod tests {
         // SAFETY: FakeMmu::create_address_space does not dereference its
         // argument; `frame(0x1000)` is page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         let flush = mmu
             .map(
@@ -1010,7 +1035,7 @@ mod tests {
         // SAFETY: FakeMmu::create_address_space does not dereference its
         // argument; `frame(0x1000)` is page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         mmu.map(
             &mut as_,
@@ -1040,7 +1065,7 @@ mod tests {
         let mmu = FakeMmu::new();
         // SAFETY: page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         for (i, &va) in [
             VirtAddr(0x10_0000),
@@ -1076,7 +1101,7 @@ mod tests {
         let mmu = FakeMmu::new();
         // SAFETY: page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         let err = mmu
             .map(
@@ -1112,7 +1137,7 @@ mod tests {
         let mmu = FakeMmu::new();
         // SAFETY: page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         let err = mmu
             .map(
@@ -1130,11 +1155,35 @@ mod tests {
     // ── Failure-injecting decorators ──────────────────────────────────────────
 
     #[test]
+    fn backed_provider_issues_distinct_zeroed_frames_once() {
+        use tyrne_hal::{FrameProvider, PAGE_SIZE};
+
+        let mut backing = ZeroedFrameBacking::<2>::default();
+        // SAFETY: the storage remains fixed through every allocation and
+        // those allocations are used only by this test.
+        let mut provider = unsafe { backing.provider() };
+        let first = provider.alloc_frame().unwrap();
+        let second = provider.alloc_frame().unwrap();
+        assert_ne!(first, second);
+        assert!(provider.alloc_frame().is_none());
+        for frame in [first, second] {
+            let ptr = core::ptr::with_exposed_provenance::<u8>(frame.as_usize());
+            // SAFETY: the provider issued this exclusive initialized page
+            // to this test, and the backing remains live during the read.
+            let bytes = unsafe { core::slice::from_raw_parts(ptr, PAGE_SIZE) };
+            assert!(bytes.iter().all(|byte| *byte == 0));
+        }
+    }
+
+    #[test]
     fn out_of_frames_mmu_maps_while_frames_available() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         let mmu = OutOfFramesMmu::new();
         // SAFETY: the inner FakeMmu never dereferences `root`.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![frame(0x2000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut fp = unsafe { backing.provider() };
 
         mmu.map(
             &mut as_,
@@ -1155,7 +1204,7 @@ mod tests {
         let mmu = OutOfFramesMmu::new();
         // SAFETY: the inner FakeMmu never dereferences `root`.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         let err = mmu
             .map(
@@ -1176,7 +1225,7 @@ mod tests {
         let mmu = BlockMappedMmu::with_blocked([VirtAddr(0x4000)]);
         // SAFETY: the inner FakeMmu never dereferences `root`.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         let map_err = mmu
             .map(
@@ -1198,10 +1247,13 @@ mod tests {
 
     #[test]
     fn block_mapped_mmu_validates_inputs_before_reporting_a_collision() {
+        let mut backing = ZeroedFrameBacking::<1>::default();
         let mmu = BlockMappedMmu::with_blocked([VirtAddr(0x4000), VirtAddr(0x4001)]);
         // SAFETY: the inner FakeMmu never dereferences `root`.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![frame(0x9000)]);
+        // SAFETY: the backing stays fixed and exclusive and outlives the
+        // provider and any simulated allocations recorded in this test.
+        let mut fp = unsafe { backing.provider() };
         let invalid_flags = MappingFlags::DEVICE | MappingFlags::EXECUTE;
 
         for (va, error) in [
@@ -1223,7 +1275,7 @@ mod tests {
         mmu.block(VirtAddr(0x4000));
         // SAFETY: the inner FakeMmu never dereferences `root`.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
 
         // An unblocked VA falls through to the inner FakeMmu: a successful
         // map, then unmap-missing → NotMapped (distinct from BlockMapped).
@@ -1255,7 +1307,7 @@ mod tests {
         let mmu = FakeMmu::new();
         // SAFETY: page-aligned by construction.
         let mut as_ = unsafe { mmu.create_address_space(frame(0x1000)) };
-        let mut fp = VecFrameProvider::new(vec![]);
+        let mut fp = VecFrameProvider::default();
         mmu.map(
             &mut as_,
             VirtAddr(0x4000),

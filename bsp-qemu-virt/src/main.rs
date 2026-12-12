@@ -1050,30 +1050,10 @@ extern "C" fn kernel_main_high() -> ! {
 
     // ── PMM init — T-017 / ADR-0035 ──────────────────────────────────────────
     //
-    // Activates the Physical Memory Manager over the 128 MiB QEMU virt
-    // RAM extent with two reserved ranges (firmware region + kernel
-    // image / .bss / .boot_pt / boot stack). After this call returns
-    // any future Mmu::map call (none in v1's cooperative demo; first
-    // caller is B3+ AddressSpace bring-up via T-018) can pull frames
-    // by passing `&mut PMM` as `&mut dyn FrameProvider`. The PMM stays
-    // unused at runtime in v1; init is verified end-to-end by the
-    // smoke trace's `tyrne: pmm initialized (...)` line and the
-    // host-test coverage of `Pmm::new` + `Pmm::stats`.
-    //
-    // `__stack_top` is 16-byte-aligned per linker.ld (post-`ALIGN(16); . = . + 64K`).
-    // Round up to 4 KiB so `PhysFrameRange::is_aligned` passes; the
-    // few-byte slack at the tail falls into the kernel-reserved range
-    // (already off-limits for the PMM) so the round-up cannot collide
-    // with a valid runtime allocation.
-    //
-    // SAFETY: `addr_of!(__stack_top)` reads the linker symbol's
-    // address without dereferencing the (zero-byte) extern static;
-    // single-core boot-time, no concurrent observer. Same discipline
-    // as the pre-existing `addr_of!(tyrne_vectors)` site.
-    // Audit: UNSAFE-2026-0001 (StaticCell pattern for `PMM`).
-    // `addr_of!` resolves HIGH here (kernel_main_high runs in the high half),
-    // so convert the symbol's high-half VA back to its PA for the PMM's
-    // physical-frame reservation (ADR-0033 §Negative — addr_of!-as-PA fix).
+    // The high-half direct map covers the full PMM extent. The linker
+    // places `__stack_top` after the loaded image, boot tables and stack.
+    // Convert its high-half address to the physical end of the reserved
+    // region, then round up so the final partial page stays reserved.
     let stack_top_addr =
         tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__stack_top) as usize));
     let stack_top_aligned_up = stack_top_addr.0.saturating_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
@@ -1086,7 +1066,12 @@ extern "C" fn kernel_main_high() -> ! {
         // (which contains .boot_pt) + boot-stack region.
         PhysFrameRange::new(PhysAddr(KERNEL_IMAGE_START), PhysAddr(stack_top_aligned_up)),
     ];
-    let pmm_value = BspPmm::new(pmm_extent, &pmm_reserved)
+    // SAFETY: the QEMU RAM extent is writable through the high-half direct
+    // map. The two reservations exclude firmware and the image through the
+    // boot stack. This boot path gives the remaining frames to the only PMM
+    // before any runtime allocation. Bounds checks alone cannot prove this
+    // RAM ownership. Audit: UNSAFE-2026-0026.
+    let pmm_value = unsafe { BspPmm::new(pmm_extent, &pmm_reserved) }
         .expect("Pmm::new — BSP-static config; reservation list is well-formed by construction");
 
     // SAFETY: single-core; no concurrent writer exists before `start()`.

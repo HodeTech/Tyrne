@@ -196,8 +196,24 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
     /// `extent.frame_count() <= N * 8` and reported as
     /// [`PmmError::OutOfRange`] (no kernel-static panic).
     ///
+    /// # Safety
+    ///
+    /// If construction succeeds, every unreserved frame must be real RAM
+    /// managed exclusively by this PMM. Its backing must be writable via
+    /// the kernel's physical-frame pointer conversion (host identity or
+    /// the hardware direct map). Keep it valid while the PMM or one of
+    /// its issued allocations is live. Exclude all firmware and live
+    /// kernel memory from allocation. The caller must prevent other
+    /// users or borrows from overlapping any frame when PMM claims it
+    /// or while ownership belongs to an allocation.
+    ///
+    /// Audit: UNSAFE-2026-0026.
+    ///
     /// [adr-0035]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0035-physical-memory-manager.md#simulation
-    pub fn new(extent: PhysFrameRange, reserved: &[PhysFrameRange]) -> Result<Self, PmmError> {
+    pub unsafe fn new(
+        extent: PhysFrameRange,
+        reserved: &[PhysFrameRange],
+    ) -> Result<Self, PmmError> {
         // Validation (i): extent page-aligned.
         if !extent.is_aligned() {
             return Err(PmmError::MisalignedAddress);
@@ -443,11 +459,11 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
         // (1) `pa_ptr` is page-aligned by construction (extent.start
         //     is page-aligned per Pmm::new validation (i); idx *
         //     PAGE_SIZE preserves alignment).
-        // (2) the BSP assigns the PMM exclusive management of the
-        //     mapped RAM extent, reserves its live regions, and only
-        //     returns frames that have no remaining users. Within
-        //     that discipline the just-set bitmap bit reserves this
-        //     region before its ownership passes to the caller.
+        // (2) Pmm::new's safety contract establishes exclusive management
+        //     of mapped RAM and excludes live regions. Pmm::free_frame
+        //     requires that reclaimed allocations no longer have users.
+        //     The just-set bitmap bit reserves this region before its
+        //     ownership passes to the caller.
         // (3) the region is reachable at the kernel VA
         //     `phys_to_kernel_va(pa)` — the high-half direct map the
         //     kernel runs through post-migration (ADR-0033 / T-022).
@@ -512,7 +528,17 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
     ///
     /// Per the validations above. Each error path leaves the bitmap
     /// state and counters byte-stable.
-    pub fn free_frame(&mut self, frame: PhysFrame) -> Result<(), PmmError> {
+    ///
+    /// # Safety
+    ///
+    /// For a frame accepted by the checks above, the caller must own
+    /// this PMM's outstanding allocation and end all use before freeing
+    /// it. Remove translations, complete required TLB invalidation and
+    /// release any other access or borrow before calling. No stale
+    /// frame identity may be used to free a later allocation.
+    ///
+    /// Audit: UNSAFE-2026-0026.
+    pub unsafe fn free_frame(&mut self, frame: PhysFrame) -> Result<(), PmmError> {
         let pa = frame.addr();
         if !pa.0.is_multiple_of(PAGE_SIZE) {
             return Err(PmmError::MisalignedAddress);
@@ -737,7 +763,12 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
 ///
 /// [adr-0009]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0009-mmu-trait.md
 /// [adr-0035]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0035-physical-memory-manager.md
-impl<const N: usize, const R: usize> FrameProvider for Pmm<N, R> {
+// SAFETY: construction assigns eligible mapped RAM exclusively to this PMM.
+// The allocator claims the bit before zeroing the whole frame and transferring
+// it. Reclamation requires the allocation's owner to end every use first.
+// A bitmap bit alone cannot prove either caller obligation.
+// Audit: UNSAFE-2026-0026.
+unsafe impl<const N: usize, const R: usize> FrameProvider for Pmm<N, R> {
     fn alloc_frame(&mut self) -> Option<PhysFrame> {
         Pmm::alloc_frame(self)
     }
@@ -818,16 +849,19 @@ mod tests {
 
     #[test]
     fn new_marks_reserved_ranges_and_initialises_counters() {
+        let (_backing, ptr) = aligned_backing(16);
+        let base = ptr as usize;
         // Extent: 16 frames at 0x4000_0000..0x4001_0000 (64 KiB).
-        let extent = PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4001_0000));
+        let extent = PhysFrameRange::new(PhysAddr(base), PhysAddr(base + 0x10000));
         let reserved = [
             // Frame 0 (kernel-image stand-in): 0x4000_0000..0x4000_1000.
-            PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4000_1000)),
+            PhysFrameRange::new(PhysAddr(base), PhysAddr(base + 0x1000)),
             // Frame 8 (boot-stack stand-in): 0x4000_8000..0x4000_9000.
-            PhysFrameRange::new(PhysAddr(0x4000_8000), PhysAddr(0x4000_9000)),
+            PhysFrameRange::new(PhysAddr(base + 0x8000), PhysAddr(base + 0x9000)),
         ];
 
-        let pmm: Pmm<2, 4> = Pmm::new(extent, &reserved).expect("new must succeed");
+        // SAFETY: The live backing is fully aligned and dedicated to this constructor.
+        let pmm: Pmm<2, 4> = unsafe { Pmm::new(extent, &reserved) }.expect("new must succeed");
 
         let stats = pmm.stats();
         assert_eq!(stats.total_frames, 16);
@@ -847,35 +881,48 @@ mod tests {
 
     #[test]
     fn new_rejects_too_many_reserved_ranges() {
-        let extent = PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4001_0000));
+        let (_backing, ptr) = aligned_backing(16);
+        let base = ptr as usize;
+        let extent = PhysFrameRange::new(PhysAddr(base), PhysAddr(base + 0x10000));
         // 5 ranges with R = 4 → TooManyReservedRanges.
         let reserved: [PhysFrameRange; 5] = [
-            PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4000_1000)),
-            PhysFrameRange::new(PhysAddr(0x4000_1000), PhysAddr(0x4000_2000)),
-            PhysFrameRange::new(PhysAddr(0x4000_2000), PhysAddr(0x4000_3000)),
-            PhysFrameRange::new(PhysAddr(0x4000_3000), PhysAddr(0x4000_4000)),
-            PhysFrameRange::new(PhysAddr(0x4000_4000), PhysAddr(0x4000_5000)),
+            PhysFrameRange::new(PhysAddr(base), PhysAddr(base + 0x1000)),
+            PhysFrameRange::new(PhysAddr(base + 0x1000), PhysAddr(base + 0x2000)),
+            PhysFrameRange::new(PhysAddr(base + 0x2000), PhysAddr(base + 0x3000)),
+            PhysFrameRange::new(PhysAddr(base + 0x3000), PhysAddr(base + 0x4000)),
+            PhysFrameRange::new(PhysAddr(base + 0x4000), PhysAddr(base + 0x5000)),
         ];
 
-        let result: Result<Pmm<2, 4>, _> = Pmm::new(extent, &reserved);
+        // SAFETY: The live backing is fully aligned and dedicated to this constructor.
+        let result: Result<Pmm<2, 4>, _> = unsafe { Pmm::new(extent, &reserved) };
         assert_eq!(result.err(), Some(PmmError::TooManyReservedRanges));
 
-        let pmm = Pmm::<2, 4>::new(extent, &reserved[..4]).expect("exact capacity fits");
+        // SAFETY: The live backing is fully aligned and dedicated to this constructor.
+        let pmm = unsafe { Pmm::<2, 4>::new(extent, &reserved[..4]) }.expect("exact capacity fits");
         assert_eq!(pmm.stats().reserved_frames, 4);
         assert_eq!(pmm.stats().free_frames, 12);
     }
 
     #[test]
     fn new_ignores_an_empty_reservation_inside_a_reserved_range() {
-        let extent = PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4000_4000));
-        let full = PhysFrameRange::new(PhysAddr(0x4000_1000), PhysAddr(0x4000_3000));
-        let empty = PhysFrameRange::new(PhysAddr(0x4000_2000), PhysAddr(0x4000_2000));
+        let (_backing, ptr) = aligned_backing(4);
+        let base = ptr as usize;
+        let extent = PhysFrameRange::new(PhysAddr(base), PhysAddr(base + 0x4000));
+        let full = PhysFrameRange::new(PhysAddr(base + 0x1000), PhysAddr(base + 0x3000));
+        let empty = PhysFrameRange::new(PhysAddr(base + 0x2000), PhysAddr(base + 0x2000));
 
-        let reference = Pmm::<1, 2>::new(extent, &[full]).expect("non-empty range fits");
+        let (expected_stats, expected_bitmap) = {
+            // SAFETY: this block exclusively manages the dedicated backing.
+            let reference =
+                unsafe { Pmm::<1, 2>::new(extent, &[full]) }.expect("non-empty range fits");
+            (reference.stats(), reference.bitmap)
+        };
         for reserved in [[full, empty], [empty, full]] {
-            let pmm = Pmm::<1, 2>::new(extent, &reserved).expect("empty reservation fits");
-            assert_eq!(pmm.stats(), reference.stats());
-            assert_eq!(pmm.bitmap, reference.bitmap);
+            // SAFETY: The dedicated fixture only checks metadata and never allocates.
+            let pmm =
+                unsafe { Pmm::<1, 2>::new(extent, &reserved) }.expect("empty reservation fits");
+            assert_eq!(pmm.stats(), expected_stats);
+            assert_eq!(pmm.bitmap, expected_bitmap);
         }
     }
 
@@ -884,47 +931,54 @@ mod tests {
         let start = PhysAddr(0x4000_1000);
         let inverted = PhysFrameRange::new(start, PhysAddr(0x4000_0000));
         assert_eq!(
-            Pmm::<1, 0>::new(inverted, &[]).err(),
+            // SAFETY: an inverted extent fails geometry validation.
+            unsafe { Pmm::<1, 0>::new(inverted, &[]) }.err(),
             Some(PmmError::OutOfRange)
         );
 
         let empty = PhysFrameRange::new(start, start);
-        let pmm = Pmm::<1, 0>::new(empty, &[]).expect("empty extent is valid");
+        // SAFETY: An empty extent has no allocatable frames.
+        let pmm = unsafe { Pmm::<1, 0>::new(empty, &[]) }.expect("empty extent is valid");
         assert_eq!(pmm.stats().total_frames, 0);
         assert_eq!(pmm.stats().free_frames, 0);
     }
 
     #[test]
     fn new_rejects_overlapping_reserved_ranges() {
+        let (_backing, ptr) = aligned_backing(16);
+        let base = ptr as usize;
         // PR #26 round-1 review: overlapping reserved ranges would
         // double-count `reserved_count` while sharing bitmap bits,
         // leaving stats() inconsistent with the bitmap.
-        let extent = PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4001_0000));
+        let extent = PhysFrameRange::new(PhysAddr(base), PhysAddr(base + 0x10000));
 
         // Two ranges that overlap on frame 2 (0x4000_2000).
         let overlapping = [
-            PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4000_3000)),
-            PhysFrameRange::new(PhysAddr(0x4000_2000), PhysAddr(0x4000_5000)),
+            PhysFrameRange::new(PhysAddr(base), PhysAddr(base + 0x3000)),
+            PhysFrameRange::new(PhysAddr(base + 0x2000), PhysAddr(base + 0x5000)),
         ];
-        let result: Result<Pmm<2, 4>, _> = Pmm::new(extent, &overlapping);
+        // SAFETY: The live backing is fully aligned and dedicated to this constructor.
+        let result: Result<Pmm<2, 4>, _> = unsafe { Pmm::new(extent, &overlapping) };
         assert_eq!(result.err(), Some(PmmError::OverlappingReservedRanges));
 
         // Duplicate ranges (a stricter overlap form).
         let duplicate = [
-            PhysFrameRange::new(PhysAddr(0x4000_1000), PhysAddr(0x4000_2000)),
-            PhysFrameRange::new(PhysAddr(0x4000_1000), PhysAddr(0x4000_2000)),
+            PhysFrameRange::new(PhysAddr(base + 0x1000), PhysAddr(base + 0x2000)),
+            PhysFrameRange::new(PhysAddr(base + 0x1000), PhysAddr(base + 0x2000)),
         ];
-        let result: Result<Pmm<2, 4>, _> = Pmm::new(extent, &duplicate);
+        // SAFETY: The live backing is fully aligned and dedicated to this constructor.
+        let result: Result<Pmm<2, 4>, _> = unsafe { Pmm::new(extent, &duplicate) };
         assert_eq!(result.err(), Some(PmmError::OverlappingReservedRanges));
 
         // Touching-but-not-overlapping ranges (`[a, b)` + `[b, c)`)
         // must NOT be rejected — half-open ranges don't overlap at
         // the boundary.
         let touching = [
-            PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4000_2000)),
-            PhysFrameRange::new(PhysAddr(0x4000_2000), PhysAddr(0x4000_4000)),
+            PhysFrameRange::new(PhysAddr(base), PhysAddr(base + 0x2000)),
+            PhysFrameRange::new(PhysAddr(base + 0x2000), PhysAddr(base + 0x4000)),
         ];
-        let result: Result<Pmm<2, 4>, _> = Pmm::new(extent, &touching);
+        // SAFETY: The live backing is fully aligned and dedicated to this constructor.
+        let result: Result<Pmm<2, 4>, _> = unsafe { Pmm::new(extent, &touching) };
         assert!(
             result.is_ok(),
             "touching half-open ranges must NOT trigger overlap rejection"
@@ -935,12 +989,14 @@ mod tests {
     fn new_rejects_unaligned_extent() {
         // Unaligned start.
         let extent_bad_start = PhysFrameRange::new(PhysAddr(0x4000_0001), PhysAddr(0x4001_0000));
-        let result: Result<Pmm<2, 4>, _> = Pmm::new(extent_bad_start, &[]);
+        // SAFETY: The malformed geometry is rejected before creating an allocator.
+        let result: Result<Pmm<2, 4>, _> = unsafe { Pmm::new(extent_bad_start, &[]) };
         assert_eq!(result.err(), Some(PmmError::MisalignedAddress));
 
         // Unaligned end.
         let extent_bad_end = PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4001_0001));
-        let result: Result<Pmm<2, 4>, _> = Pmm::new(extent_bad_end, &[]);
+        // SAFETY: The malformed geometry is rejected before creating an allocator.
+        let result: Result<Pmm<2, 4>, _> = unsafe { Pmm::new(extent_bad_end, &[]) };
         assert_eq!(result.err(), Some(PmmError::MisalignedAddress));
     }
 
@@ -953,7 +1009,8 @@ mod tests {
             PhysAddr(0x4002_0000),
             PhysAddr(0x4002_1000),
         )];
-        let result: Result<Pmm<2, 4>, _> = Pmm::new(extent, &reserved_above);
+        // SAFETY: The malformed geometry is rejected before creating an allocator.
+        let result: Result<Pmm<2, 4>, _> = unsafe { Pmm::new(extent, &reserved_above) };
         assert_eq!(result.err(), Some(PmmError::OutOfRange));
 
         // Range partially exceeding extent.end.
@@ -961,7 +1018,8 @@ mod tests {
             PhysAddr(0x4000_F000),
             PhysAddr(0x4001_2000),
         )];
-        let result: Result<Pmm<2, 4>, _> = Pmm::new(extent, &reserved_partial);
+        // SAFETY: The malformed geometry is rejected before creating an allocator.
+        let result: Result<Pmm<2, 4>, _> = unsafe { Pmm::new(extent, &reserved_partial) };
         assert_eq!(result.err(), Some(PmmError::OutOfRange));
 
         // Range below extent.start.
@@ -969,7 +1027,8 @@ mod tests {
             PhysAddr(0x3FFF_0000),
             PhysAddr(0x3FFF_1000),
         )];
-        let result: Result<Pmm<2, 4>, _> = Pmm::new(extent, &reserved_below);
+        // SAFETY: The malformed geometry is rejected before creating an allocator.
+        let result: Result<Pmm<2, 4>, _> = unsafe { Pmm::new(extent, &reserved_below) };
         assert_eq!(result.err(), Some(PmmError::OutOfRange));
 
         // Unaligned reserved-range bound (still within extent).
@@ -977,7 +1036,8 @@ mod tests {
             PhysAddr(0x4000_0001),
             PhysAddr(0x4000_1000),
         )];
-        let result: Result<Pmm<2, 4>, _> = Pmm::new(extent, &reserved_unaligned);
+        // SAFETY: The malformed geometry is rejected before creating an allocator.
+        let result: Result<Pmm<2, 4>, _> = unsafe { Pmm::new(extent, &reserved_unaligned) };
         assert_eq!(result.err(), Some(PmmError::MisalignedAddress));
     }
 
@@ -1017,7 +1077,11 @@ mod tests {
         (v, aligned)
     }
 
-    fn pmm_over_backing(
+    /// # Safety
+    ///
+    /// The aligned backing must stay live and exclusive until simulated
+    /// use of the allocator and all of its frames ends.
+    unsafe fn pmm_over_backing(
         backing_ptr: *mut u8,
         frames: usize,
         reserved: &[(usize, usize)],
@@ -1033,7 +1097,8 @@ mod tests {
                 )
             })
             .collect();
-        Pmm::new(extent, &reserved_ranges).expect("Pmm::new must succeed")
+        // SAFETY: The caller provides the aligned, exclusive backing extent.
+        unsafe { Pmm::new(extent, &reserved_ranges) }.expect("Pmm::new must succeed")
     }
 
     #[test]
@@ -1069,7 +1134,8 @@ mod tests {
             core::ptr::write_bytes(ptr, 0xA5u8, 16 * 4096);
         }
         // Reserve frame 0; alloc should return frame 1.
-        let mut pmm = pmm_over_backing(ptr, 16, &[(0, 1)]);
+        // SAFETY: the dedicated host buffer is held until the test finishes.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 16, &[(0, 1)]) };
 
         let frame = pmm.alloc_frame().expect("alloc must succeed");
         let expected_pa = PhysAddr(ptr as usize + 4096);
@@ -1105,7 +1171,8 @@ mod tests {
     #[test]
     fn free_frame_clears_bit_and_rewinds_hint() {
         let (_buf, ptr) = aligned_backing(16);
-        let mut pmm = pmm_over_backing(ptr, 16, &[]);
+        // SAFETY: the dedicated host buffer is held until the test finishes.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 16, &[]) };
 
         let f1 = pmm.alloc_frame().expect("alloc 1");
         let f2 = pmm.alloc_frame().expect("alloc 2");
@@ -1114,7 +1181,8 @@ mod tests {
         assert!(pmm.hint >= 3);
 
         // Free f1 (idx 0). Hint should rewind to 0.
-        pmm.free_frame(f1).expect("free f1");
+        // SAFETY: the test owns this frame and never installed a mapping.
+        unsafe { pmm.free_frame(f1) }.expect("free f1");
         assert_eq!(pmm.hint, 0);
 
         // Next alloc should return f1 again.
@@ -1122,8 +1190,10 @@ mod tests {
         assert_eq!(f1_again, f1);
 
         // Free f2 + f3 to clean up.
-        pmm.free_frame(f2).expect("free f2");
-        pmm.free_frame(f3).expect("free f3");
+        // SAFETY: the test owns this frame and never installed a mapping.
+        unsafe { pmm.free_frame(f2) }.expect("free f2");
+        // SAFETY: the test owns this frame and never installed a mapping.
+        unsafe { pmm.free_frame(f3) }.expect("free f3");
 
         let stats = pmm.stats();
         assert_eq!(stats.allocated_frames, 1);
@@ -1136,12 +1206,14 @@ mod tests {
         let base = ptr as usize;
 
         // Reserve frame 0.
-        let mut pmm = pmm_over_backing(ptr, 16, &[(0, 1)]);
+        // SAFETY: the dedicated host buffer is held until the test finishes.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 16, &[(0, 1)]) };
 
         // Reserved frame: free should reject.
         let reserved_frame = PhysFrame::from_aligned(PhysAddr(base)).expect("aligned");
         assert_eq!(
-            pmm.free_frame(reserved_frame),
+            // SAFETY: the frame is reserved or already free and will be rejected.
+            unsafe { pmm.free_frame(reserved_frame) },
             Err(PmmError::DoubleFree),
             "free of reserved frame must be DoubleFree"
         );
@@ -1149,7 +1221,8 @@ mod tests {
         // Already-free frame: free should reject.
         let already_free = PhysFrame::from_aligned(PhysAddr(base + 4096)).expect("aligned");
         assert_eq!(
-            pmm.free_frame(already_free),
+            // SAFETY: the frame is reserved or already free and will be rejected.
+            unsafe { pmm.free_frame(already_free) },
             Err(PmmError::DoubleFree),
             "free of never-allocated frame must be DoubleFree"
         );
@@ -1164,7 +1237,8 @@ mod tests {
     #[test]
     fn alloc_frame_returns_none_when_exhausted() {
         let (_buf, ptr) = aligned_backing(4);
-        let mut pmm = pmm_over_backing(ptr, 4, &[]);
+        // SAFETY: the dedicated host buffer is held until the test finishes.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 4, &[]) };
 
         // Allocate every frame.
         let _f0 = pmm.alloc_frame().expect("alloc 0");
@@ -1181,7 +1255,8 @@ mod tests {
     #[test]
     fn alloc_frame_recovers_after_free_under_exhaustion() {
         let (_buf, ptr) = aligned_backing(4);
-        let mut pmm = pmm_over_backing(ptr, 4, &[]);
+        // SAFETY: the dedicated host buffer is held until the test finishes.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 4, &[]) };
 
         let f0 = pmm.alloc_frame().expect("alloc 0");
         let _f1 = pmm.alloc_frame().expect("alloc 1");
@@ -1190,7 +1265,8 @@ mod tests {
         assert_eq!(pmm.alloc_frame(), None);
 
         // Free f0; alloc should return it.
-        pmm.free_frame(f0).expect("free f0");
+        // SAFETY: the test owns this frame and never installed a mapping.
+        unsafe { pmm.free_frame(f0) }.expect("free f0");
         let f0_again = pmm.alloc_frame().expect("alloc after free");
         assert_eq!(f0_again, f0);
     }
@@ -1198,12 +1274,14 @@ mod tests {
     #[test]
     fn stats_parity_with_bitmap_bit_count() {
         let (_buf, ptr) = aligned_backing(16);
-        let mut pmm = pmm_over_backing(ptr, 16, &[(0, 2)]);
+        // SAFETY: the dedicated host buffer is held until the test finishes.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 16, &[(0, 2)]) };
 
         let _f0 = pmm.alloc_frame().expect("alloc 0");
         let _f1 = pmm.alloc_frame().expect("alloc 1");
         let f2 = pmm.alloc_frame().expect("alloc 2");
-        pmm.free_frame(f2).expect("free f2");
+        // SAFETY: the test owns this frame and never installed a mapping.
+        unsafe { pmm.free_frame(f2) }.expect("free f2");
 
         // Count set bits in bitmap (16 bits / 2 bytes).
         let mut set_bits: usize = 0;
@@ -1230,14 +1308,16 @@ mod tests {
         // Only 1 reserved range out of R=4 slots; remaining 3 slots
         // are None. The defensive scan must skip None slots
         // (treating them as "no reservation"), not as wildcards.
-        let mut pmm = pmm_over_backing(ptr, 16, &[(0, 1)]);
+        // SAFETY: the dedicated host buffer is held until the test finishes.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 16, &[(0, 1)]) };
 
         // Allocate a non-reserved frame.
         let f = pmm.alloc_frame().expect("alloc");
         // Free should succeed (the None slots in reserved_ranges
         // must NOT cause the defensive scan to reject this PA).
         assert_eq!(
-            pmm.free_frame(f),
+            // SAFETY: the frame is reserved or already free and will be rejected.
+            unsafe { pmm.free_frame(f) },
             Ok(()),
             "non-reserved frame must free OK even when R=4 has None slots"
         );
@@ -1251,7 +1331,8 @@ mod tests {
         use tyrne_hal::FrameProvider;
 
         let (_buf, ptr) = aligned_backing(4);
-        let mut pmm = pmm_over_backing(ptr, 4, &[]);
+        // SAFETY: the dedicated host buffer is held until the test finishes.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 4, &[]) };
 
         let provider: &mut dyn FrameProvider = &mut pmm;
         let f0 = provider.alloc_frame().expect("alloc via dyn trait");
@@ -1281,7 +1362,8 @@ mod tests {
         // of allocation timing.
         let (_buf, ptr) = aligned_backing(4);
         let base = ptr as usize;
-        let mut pmm = pmm_over_backing(ptr, 4, &[]);
+        // SAFETY: the dedicated host buffer is held until the test finishes.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 4, &[]) };
 
         // Allocate frame 0; the bitmap bit at index 0 is now set,
         // so `alloc_frame()` cannot return frame 0 again until it is
@@ -1310,7 +1392,8 @@ mod tests {
         // and check the negative case.
         let (_buf2, ptr2) = aligned_backing(4);
         let base2 = ptr2 as usize;
-        let pmm2 = pmm_over_backing(ptr2, 4, &[(0, 1)]);
+        // SAFETY: the dedicated host buffer is held until the test finishes.
+        let pmm2 = unsafe { pmm_over_backing(ptr2, 4, &[(0, 1)]) };
         assert!(
             !pmm2.could_yield_pa_overlapping(PhysAddr(base2)..PhysAddr(base2.saturating_add(4096))),
             "helper must exclude reserved-range frames"
@@ -1321,15 +1404,18 @@ mod tests {
     fn free_frame_rejects_pa_outside_extent() {
         let (_buf, ptr) = aligned_backing(16);
         let base = ptr as usize;
-        let mut pmm = pmm_over_backing(ptr, 16, &[]);
+        // SAFETY: the dedicated host buffer is held until the test finishes.
+        let mut pmm = unsafe { pmm_over_backing(ptr, 16, &[]) };
 
         // PA below extent.start.
         let below = PhysFrame::from_aligned(PhysAddr(base.saturating_sub(4096))).expect("aligned");
-        assert_eq!(pmm.free_frame(below), Err(PmmError::OutOfRange));
+        // SAFETY: this frame is outside the extent and will be rejected.
+        assert_eq!(unsafe { pmm.free_frame(below) }, Err(PmmError::OutOfRange));
 
         // PA at/above extent.end.
         let above = PhysFrame::from_aligned(PhysAddr(base + 16 * 4096)).expect("aligned");
-        assert_eq!(pmm.free_frame(above), Err(PmmError::OutOfRange));
+        // SAFETY: this frame is outside the extent and will be rejected.
+        assert_eq!(unsafe { pmm.free_frame(above) }, Err(PmmError::OutOfRange));
 
         // Counters unchanged.
         let stats = pmm.stats();
@@ -1403,7 +1489,8 @@ mod tests {
         ];
 
         for layout in layouts {
-            let pmm = pmm_over_backing(ptr, 16, layout);
+            // SAFETY: the dedicated host buffer is held until the test finishes.
+            let pmm = unsafe { pmm_over_backing(ptr, 16, layout) };
 
             // A spread of query ranges, expressed as byte offsets from
             // `base` so the cases are layout-independent: empty,
@@ -1463,7 +1550,8 @@ mod tests {
         // OutOfRange (an init-time "BSP picked too small an N" error).
         let extent = PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4001_0000));
         assert_eq!(extent.frame_count(), 16);
-        let result: Result<Pmm<1, 4>, _> = Pmm::new(extent, &[]);
+        // SAFETY: The malformed geometry is rejected before creating an allocator.
+        let result: Result<Pmm<1, 4>, _> = unsafe { Pmm::new(extent, &[]) };
         assert_eq!(
             result.err(),
             Some(PmmError::OutOfRange),
@@ -1472,9 +1560,12 @@ mod tests {
 
         // Exact-fit boundary: an 8-frame extent fills `Pmm<1, _>`'s 8
         // bits exactly and must succeed.
-        let exact = PhysFrameRange::new(PhysAddr(0x4000_0000), PhysAddr(0x4000_8000));
+        let (_backing, ptr) = aligned_backing(8);
+        let base = ptr as usize;
+        let exact = PhysFrameRange::new(PhysAddr(base), PhysAddr(base + 0x8000));
         assert_eq!(exact.frame_count(), 8);
-        let ok: Result<Pmm<1, 4>, _> = Pmm::new(exact, &[]);
+        // SAFETY: The live backing is fully aligned and dedicated to this constructor.
+        let ok: Result<Pmm<1, 4>, _> = unsafe { Pmm::new(exact, &[]) };
         assert!(
             ok.is_ok(),
             "an extent of exactly N*8 frames must fit the bitmap"

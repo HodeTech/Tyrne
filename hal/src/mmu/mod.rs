@@ -371,7 +371,21 @@ pub enum MmuError {
 /// The kernel owns physical-frame allocation. The MMU never calls out to a
 /// global allocator; it only pulls frames from the provider the caller
 /// hands it.
-pub trait FrameProvider {
+///
+/// # Safety
+///
+/// Each successful allocation transfers exclusive ownership of one
+/// page-aligned, fully zero-initialized frame. It must have valid backing
+/// accessible to the consuming MMU for as long as the allocation is live.
+///
+/// A frame installed as an intermediate table belongs to the receiving
+/// address space until destruction. The provider must neither access
+/// transferred frames nor issue an outstanding allocation a second time.
+/// `None` transfers no ownership. See [ADR-0047][adr-0047].
+///
+/// [adr-0047]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0047-frame-provider-ownership-contract.md
+// Audit: UNSAFE-2026-0025.
+pub unsafe trait FrameProvider {
     /// Allocate a zero-initialized [`PhysFrame`].
     ///
     /// Returns `None` if no frame is available. The MMU will propagate this
@@ -507,8 +521,8 @@ pub trait Mmu: Send + Sync {
     ///    If the walk finds an occupied VA, `map` returns
     ///    [`MmuError::AlreadyMapped`].
     /// 2. **`pa` is not consumed.** The caller retains ownership of
-    ///    `pa` and may safely return it to its [`FrameProvider`] or
-    ///    install it at a different `va` without risk of double-use.
+    ///    `pa` and may return it to its allocator under that allocator's
+    ///    reclamation contract, or install it at a different `va`.
     ///    BSP implementations achieve this by performing the leaf
     ///    descriptor write *after* every fallible step (intermediate
     ///    table allocation, descriptor decoding, alignment checks)
@@ -523,7 +537,7 @@ pub trait Mmu: Send + Sync {
     ///    AS-internal (the BSP walker may legitimately keep partial
     ///    state for retry).
     ///
-    /// Safe kernel callers (e.g.
+    /// Kernel callers (e.g.
     /// [`crate::Mmu::map`][Self::map]-routing wrappers in
     /// `tyrne-kernel`'s `task_loader::load_image` rollback path) rely
     /// on **(2)** to free the failing iteration's leaf frame without
@@ -531,9 +545,7 @@ pub trait Mmu: Send + Sync {
     /// writing the leaf descriptor before checking flag validity —
     /// would create undefined behaviour through safe code (the
     /// rollback path `pmm.free_frame(pa)` would alias a still-mapped
-    /// frame). Per the [`Mmu`] trait's `unsafe`-free safety
-    /// contract, satisfying (2) is the impl's responsibility, not the
-    /// caller's.
+    /// frame). The implementation must satisfy (2).
     ///
     /// # Errors
     ///
