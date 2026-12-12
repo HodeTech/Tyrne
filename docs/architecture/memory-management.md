@@ -99,7 +99,7 @@ A low UART access already occurs before MMU enable. The boot timestamp occurs af
 
 ### Failure-mode inventory
 
-Bad translation registers/descriptors can fault instruction fetch, stack or MMIO. Non-SVC faults reach whole-kernel panic, and a missing vector/console mapping may make even that diagnosis unavailable. Fresh smoke validates the composed trusted boot path, not all descriptor failures, arbitrary PA grants or hardware break-before-make behavior.
+Bad translation registers/descriptors can fault instruction fetch, stack or MMIO. Compatibility non-SVC faults panic the kernel. Pinned execution requests terminal stop. Missing vector or console mappings can preclude diagnosis. Fresh smoke validates the composed trusted boot path, not all descriptor failures, arbitrary PA grants or hardware break-before-make behavior.
 
 ## Frame allocation discipline
 
@@ -119,7 +119,7 @@ After exclusive setup, [IrqLock](../../kernel/src/sync.rs) masks local interrupt
 
 `cap_map`/`cap_unmap` resolve kind/live AS and call the HAL. They do not check MAP/UNMAP rights or PA ownership. These trusted internal helpers are absent from v1 EL0 dispatch; [Phase E](../roadmap/phases/phase-e.md) must harden them with the relevant untrusted exposure.
 
-Task creation stores an AS handle; scheduler registration separately records it and invokes activation before switching. [Task loader](task-loader.md) validates span/budget/source overlap, uses fresh image RX/stack RW-NX frames and frees committed leaves on failure. Root/intermediate-table/AS-slot leaks remain, and task exit does not destroy these resources. High-half helpers solve addressing, not lifecycle reclamation.
+Task creation stores an AS handle; scheduler registration separately records it and invokes activation before switching. [Task loader](task-loader.md) validates span/budget/source overlap, uses fresh image RX/stack RW-NX frames and returns a committed leaf on rollback only after successful unmap and invalidation. A failed unmap retains its mapped leaf. Root/intermediate-table/AS-slot leaks remain, and task exit does not destroy these resources. High-half helpers solve addressing, not lifecycle reclamation.
 
 ## TLB-invalidation scope
 

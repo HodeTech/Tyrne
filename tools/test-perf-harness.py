@@ -96,6 +96,8 @@ esac
         self.assertIn("| Host OS / release / machine | `Darwin 27.0.0 arm64` |", report)
         self.assertIn("| Active toolchain | `nightly-fixture-aarch64-host` |", report)
         self.assertNotIn(self.env["PERF_PRIVATE_PATH"], report)
+        self.assertIn("does not enable `-icount`", report)
+        self.assertNotIn("based on emulated instructions", report)
         self.assertNotIn("overridden by", report)
 
     def test_unavailable_metadata_does_not_discard_measurements(self):

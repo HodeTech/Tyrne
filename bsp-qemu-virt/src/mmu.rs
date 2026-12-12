@@ -137,10 +137,8 @@ pub(crate) fn idle_installed() -> bool {
 }
 
 fn switch_failure() -> ! {
-    #[cfg(feature = "memory-check")]
-    if crate::run::started() {
-        crate::run::fail();
-    }
+    // The common park path publishes failure after run release in
+    // every run image. Before release it parks without touching peers.
     crate::cpu::park()
 }
 

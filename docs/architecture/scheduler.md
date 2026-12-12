@@ -121,7 +121,7 @@ In actual boot, B is registered before A, followed by EL0 hello and the separate
 
 ## Trade-offs
 
-A non-yielding task starves the cooperative FIFO. The [pinned path](#pinned-preemptive-mode) rotates eligible EL0 tasks on each owner. Fixed arrays and scans bound metadata work but limit scale. Raw-pointer bridges avoid a borrow spanning a context switch and require disciplined trusted callers. Per-slot registration is simple, but lifecycle reuse and atomic identity need additional work before hostile loading/preemption/SMP.
+A non-yielding task starves the cooperative FIFO. The [pinned path](#pinned-preemptive-mode) rotates eligible EL0 tasks on each owner. Fixed arrays and scans bound metadata work but limit scale. Raw-pointer bridges avoid a borrow spanning a context switch and require disciplined trusted callers. The pinned scheduler validates each frozen identity. General loading and slot reuse require a separate lifecycle protocol.
 
 ## Open questions
 

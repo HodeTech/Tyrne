@@ -872,7 +872,7 @@ mod tests {
             assert_eq!(mmu.tlb_all_count(), before + 1);
             store.retire(id).unwrap();
             let fresh = store.register(fake_inner(&mmu, root)).unwrap();
-            assert_ne!(fresh, id);
+            assert!(fresh != id, "retired registration reused");
             assert!(store.resolve(id).is_err());
             assert!(store.unmap(id, &mmu, pages[1]).is_err());
             assert!(store.retire(id).is_err());

@@ -608,10 +608,10 @@ if [[ -n "$REPORT_CONTEXT" ]]; then
         echo
         echo "Counter source: the kernel's \`now_ns()\` (\`hal::Timer\`) reads the EL1"
         echo "virtual generic-timer counter and converts to nanoseconds via the"
-        echo "cached \`CNTFRQ_EL0\` resolution. Under QEMU TCG the counter advances"
-        echo "based on emulated instructions rather than wall-clock time, so"
-        echo "variance reflects translation-cache behaviour and host scheduler"
-        echo "jitter, not real hardware performance."
+        echo "cached \`CNTFRQ_EL0\` resolution. The runner does not enable \`-icount\`."
+        echo "QEMU virtual time follows host time while the VM runs. Translation"
+        echo "and host scheduling can affect the samples. These measurements"
+        echo "cannot predict timings on physical hardware."
         echo
         echo "Statistics are computed across the valid samples only. Percentile"
         echo "convention is *nearest-rank* (1-indexed; \`idx = ceil(p/100 * n)\`)."

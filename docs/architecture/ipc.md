@@ -103,7 +103,7 @@ The cooperative EL0 dispatcher instead returns the bare primitive outcome in ABI
 
 ### BSP-side discipline
 
-[`task_a`/`task_b`](../../bsp-qemu-virt/src/main.rs) pass distinct, live scheduler/arena/queue/table pointers acquired through the BSP primary and per-owner storage helpers. Callers must not create conflicting references or reuse pointers invalidated by intervening exclusive reborrows. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) record the contracts; host tests/Miri exercise portions of the discipline, not assembly execution or a universal aliasing proof. IRQ handling currently does not mutate the scheduler. Preemption/SMP require a new ownership/concurrency argument.
+[`task_a`/`task_b`](../../bsp-qemu-virt/src/main.rs) pass distinct, live scheduler/arena/queue/table pointers acquired through the BSP primary and per-owner storage helpers. Callers must not create conflicting references or reuse pointers invalidated by intervening exclusive reborrows. [UNSAFE-2026-0013/0014](../audits/unsafe-log.md) record the contracts; host tests/Miri exercise portions of the discipline, not assembly execution or a universal aliasing proof. IRQs stay masked through the cooperative bridge. The [pinned scheduler](scheduler.md#pinned-preemptive-mode) rotates local eligibility on timer delivery under a separate ownership contract.
 
 The [retained debug/release traces](../analysis/reports/2026-10-13-t045-architecture-verification.md) show the EL1 request/reply demo interleaved with trusted EL0 hello/exit. They do not exercise all error states, optional cap transfer, notify wake-up or future service protocols. No fresh test count or coverage percentage is claimed by this prose refresh.
 

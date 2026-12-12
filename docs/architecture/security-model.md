@@ -125,7 +125,7 @@ Compatibility panics reconstruct the console, print PanicInfo and park. Unhandle
 
 Current capacities are 64 capability slots per table; 16 Task, Endpoint and Notification arena slots each; eight AS slots; and 32,768 4-KiB frames for the configured 128-MiB PMM span, including reserved frames. Endpoint rendezvous depth is one; Notification is an OR-bit u64 word, not an event queue. These bounds simplify metadata validation, but no implemented quotas, priority donation or complete resource-reclamation policy makes arbitrary task churn safe.
 
-Library operations return typed allocation/capacity errors where specified. Trusted one-shot BSP boot uses fail-stop expect/checks. Loader rollback frees committed leaf frames but leaks roots/intermediate tables/AS slots; exit does not reclaim. A universal recoverable-exhaustion guarantee would be false.
+Library operations return typed allocation/capacity errors where specified. Trusted one-shot BSP boot uses fail-stop expect/checks. Loader rollback returns a committed leaf only after successful unmap and invalidation. Failed unmap quarantines that backing. Roots, intermediate tables and AS slots remain allocated after rollback. Task exit also retains resources. A universal recoverable-exhaustion guarantee would be false.
 
 ### Side channels
 
@@ -149,11 +149,11 @@ Reset, firmware handoff and the BSP are trusted before the kernel's protections 
 - Console copies validate the entire range and USER translations before output; feature-disabled builds reject syscall 5 during decode.
 - Table copy/derive do not widen rights; generic derive still trusts new_object correlation.
 - Transfer moves one leaf value and full receiver tables preserve pending authority.
-- User/kernel translation permissions and initial entry scrub implement specific boundaries; fault supervision, complete teardown, DMA/SMP and full trap-state isolation are not implied.
+- User/kernel permissions, initial register scrub and asynchronous restoration cover the fixed QEMU membership. Fault supervision, complete teardown, DMA isolation and general SMP workload isolation remain open.
 
 ## Trade-offs
 
-Capability tables keep authority explicit while trusted constructors/mapping helpers still require kernel discipline. Cooperative scheduling and bounded arrays simplify review but lack hostile-workload availability and scalable lifecycle. No IOMMU means no demonstrated DMA isolation. Debug diagnostics aid bring-up without establishing production redaction or side-channel guarantees. Honest pre-alpha limits are part of the security model.
+Capability tables keep authority explicit while trusted constructors/mapping helpers still require kernel discipline. The cooperative FIFO and pinned rotation use bounded storage. Neither provides hostile-workload availability or a scalable object lifecycle. No IOMMU means no demonstrated DMA isolation. Debug diagnostics aid bring-up without establishing production redaction or side-channel guarantees. Honest pre-alpha limits are part of the security model.
 
 ## Open questions
 

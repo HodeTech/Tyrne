@@ -146,7 +146,7 @@ A run aborts non-zero if fewer than ⌈n/2⌉ of the `n` iterations produced a v
 
 ### Counter caveat
 
-The harness measures the kernel's `now_ns()` delta. Under QEMU TCG that counter advances based on emulated instructions, so the band reflects translation-cache variance plus host-scheduler jitter rather than wall-clock time on real hardware. The numbers are useful for *relative* regression detection across a tight window of commits on the same host; they are not predictive of boot-time on real ARM silicon. When that question becomes load-bearing the harness gains a `--hardware` mode or the measurement moves to a self-hosted Pi runner — neither is in scope for v1.
+The harness measures the kernel's `now_ns()` delta. The [runner](../../tools/run-qemu.sh) does not request [instruction counting](https://www.qemu.org/docs/master/devel/tcg-icount.html). With the default QEMU virtual clock, time advances with the host clock while the VM runs. Host scheduling and translation can affect the band. The numbers are useful for *relative* regression detection across a tight window of commits on the same host; they are not predictive of boot-time on real ARM silicon. When that question becomes load-bearing the harness gains a `--hardware` mode or the measurement moves to a self-hosted Pi runner — neither is in scope for v1.
 
 ## Supply-chain security
 

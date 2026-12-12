@@ -102,3 +102,7 @@ Single-run boot-to-end claims in PR bodies should be replaced with a
 fresh harness run when a non-trivial perf-relevant change lands; see
 [`docs/standards/infrastructure.md`](../../standards/infrastructure.md)
 §"Performance harness".
+
+## Methodology correction on 2026-12-12
+
+The original counter explanation above was incorrect. This run used the default virtual clock with no `-icount`. Host time while the VM runs affects the samples. See the [counter caveat](../../standards/infrastructure.md#counter-caveat). The original report in the archive and all recorded samples are unchanged.

@@ -10,7 +10,8 @@ use super::{
 use crate::cap::Capability;
 
 /// Relative to this management domain, including both generations.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Deliberately omit Debug to keep both management handles private.
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub struct Registration {
     cap: CapHandle,
     handle: AddressSpaceHandle,

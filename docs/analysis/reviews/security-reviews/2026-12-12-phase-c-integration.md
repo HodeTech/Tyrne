@@ -27,7 +27,7 @@ No cryptographic protocol, randomness or verified-boot claim. Artifact hashes co
 
 ## 6. Secrets and logging
 
-Boot diagnostics include privileged addresses, and debug output is opt-in. Retain monitor and trace access on trusted hosts. Do not expose these diagnostics as a service. A missed observation fails verification.
+Boot UART includes privileged PC, SP and translation addresses in all ordinary profiles. Only the EL0 console syscall requires opt-in. Retain monitor and trace access on trusted hosts. Do not expose these diagnostics as a service. A missed observation fails verification.
 
 ## 7. Dependencies
 

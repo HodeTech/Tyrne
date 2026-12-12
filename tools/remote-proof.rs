@@ -18,7 +18,7 @@ fn wait(here: &Local, ready: impl Fn() -> bool) {
 }
 
 pub(super) fn disable(here: &Local, state: &Running) {
-    if !(1..=5).contains(&case())
+    if !matches!(case(), 1..=5 | 11)
         || here.id() != 1
         || state.deferred[0].is_none()
         || TYRNE_REMOTE[1][6].load(Acquire) != 1
@@ -60,18 +60,31 @@ fn on_busy(here: &Local) -> bool {
     false
 }
 
+// Arm the common readback witness just before the first client root.
+// CPU 1 must already be waiting for that client with its timer off.
+pub(super) fn before_activation(here: &Local, slot: usize) {
+    if case() == 11 && here.id() == 0 && slot == CLIENT_SLOT {
+        wait_for_sleep(here);
+        crate::mmu::TYRNE_READBACK.store(1, Release);
+    }
+}
+
+fn wait_for_sleep(here: &Local) {
+    wait(here, || TYRNE_PROOF[0].load(Acquire) != 0);
+    // Leave a bounded observation window outside all shared locks.
+    let start = super::super::count();
+    wait(here, || {
+        super::super::count().wrapping_sub(start) >= CPU.get(here).frequency_hz() / 3
+    });
+    TYRNE_PROOF[1].store(1, Release);
+}
+
 fn before_send(here: &Local) {
     if case() == 9 && here.id() == 0 {
         wait(here, || TYRNE_REMOTE[1][4].load(Acquire) == 1);
     }
     if here.id() == 0 && (1..=5).contains(&case()) && TYRNE_PROOF[1].load(Relaxed) == 0 {
-        wait(here, || TYRNE_PROOF[0].load(Acquire) != 0);
-        // Leave a bounded observation window outside all shared locks.
-        let start = super::super::count();
-        wait(here, || {
-            super::super::count().wrapping_sub(start) >= CPU.get(here).frequency_hz() / 3
-        });
-        TYRNE_PROOF[1].store(1, Release);
+        wait_for_sleep(here);
     }
 }
 

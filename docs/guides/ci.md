@@ -8,7 +8,7 @@ This guide describes the GitHub Actions pipeline configured in [`.github/workflo
 |-----|-----------|----------------------|----------|
 | `lint-and-host-test` | pinned nightly + `rustfmt` + `clippy` | ~2 min | `cargo fmt --check` diff, clippy warning, debug/release host test failure, absent feature-disabled release syscall tests, tooling ShellCheck finding, expected-failure probe mismatch, stubbed QEMU argument regression, or smoke/protection/performance/ARM fixture failure |
 | `kernel-build` | pinned nightly + `aarch64-unknown-none` + `clippy` | ~1 min | Debug/release kernel or debug perf-bench build error, kernel/userland/perf-bench clippy warning or expected-failure probe mismatch |
-| `qemu-smoke` | pinned nightly + `llvm-tools-preview` + QEMU | ~2–4 min; 10 min bound | Missing debug/release EL0 markers, release greeting, panic/CPU-fault trace, build failure or expected-failure probe mismatch |
+| `qemu-smoke` | pinned nightly + `llvm-tools-preview` + QEMU | 10 min bound | Boot, linked state, IRQ, preemption, cross-core IPC, memory completion, stack or rejection mismatch |
 | `arm64-host-check` | pinned nightly + `clippy` + `miri`, `ubuntu-24.04-arm` | 101 s first hosted run; 15 min bound | Native workspace check/clippy/test/Miri failure, wrong host or arch-only regression probe mismatch |
 | `host-stable-check` | stable (no extra components) | ~2 min | host crates failing to build or test on stable Rust |
 | `miri` | pinned nightly + `miri` component | ~1–2 min observed; historically budgeted ~10–15 min | Any Stacked Borrows violation in `cargo miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console` |
@@ -79,11 +79,12 @@ The CI matrix mirrors what a contributor should run locally before opening a PR:
 | Bare-metal build and Clippy with `--features perf-bench,debug-console` | `kernel-build`, with the matching image in each profile |
 | `tools/smoke.sh --debug-console --int` + `tools/smoke.sh --release --int` (matching images) | `qemu-smoke` |
 | `tools/check-el0-boundary-tests.sh` (named host rejection tests) | `lint-and-host-test` |
-| `python3 tools/test-core-bindings.py` (private debug/release yield, wrong-root, table-conflict and failed load guests) | `qemu-smoke` |
+| `python3 tools/test-core-bindings.py` (private debug/release yield, wrong-root, table-conflict, failed load and quarantine guests) | `qemu-smoke` |
 | `python3 tools/check-smp.py --smp 4 <elf>` (linked/QMP boot, match console flags) and token, EL and count controls | `qemu-smoke` |
 | `python3 tools/test-smp.py` (synthetic parser controls) | `qemu-smoke` |
 | `tools/test-smoke-gates.sh` (synthetic traces) | `lint-and-host-test` and `qemu-smoke` |
 | `tools/test-smoke-gates.sh --real` (also private kernel variants) | `qemu-smoke` |
+| [Timer qualification](#local-timer-controls), [EL0 rejection, preemption, remote IPC, memory and matching stack checks](#pinned-execution-checks) | `qemu-smoke` |
 | Native workspace check/clippy/test/Miri and `tools/test-ci-gates.sh --arm-host` (commands above) | `arm64-host-check` |
 | `cargo +stable build` + `cargo +stable host-test` (host crates) | `host-stable-check` |
 | `cargo miri test --workspace --exclude tyrne-bsp-qemu-virt --features tyrne-kernel/debug-console` | `miri` |

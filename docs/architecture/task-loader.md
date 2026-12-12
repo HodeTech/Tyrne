@@ -39,7 +39,7 @@ flowchart TB
     D --> E["Allocate, copy and map image pages"]
     E --> F["Allocate and map stack pages"]
     F --> G["Return LoadedImage"]
-    E -->|failure| R["Remove committed leaves and AS cap"]
+    E -->|failure| R["Attempt leaf removal and drop AS cap"]
     F -->|failure| R
 ```
 
@@ -123,7 +123,7 @@ Mid-loop tests use `FailingMapMmu` and the test-only `Pmm::force_alloc_failure_a
 - The one-past VA end may equal `1 << 48`; an overflowing span is rejected.
 - Image leaf pages are USER/read/execute; stack leaf pages are USER/read/write and non-executable.
 - Source image PA cannot overlap PMM-allocatable frames at the copy site.
-- Partial loader rollback removes committed leaves and the AS cap; root/intermediate/arena reclamation is explicitly outside that contract.
+- Partial rollback withdraws the AS cap. Only successfully removed and invalidated leaves can return to the allocator. Failed removal retains the leaf alongside the root, intermediate tables and arena slot.
 - Task creation and scheduler registration are distinct from loading; cap-table exhaustion during Task creation deallocates the newly created Task slot.
 
 ## Trade-offs

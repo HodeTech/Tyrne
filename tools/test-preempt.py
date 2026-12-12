@@ -26,7 +26,8 @@ irq = module("check-irq")
 guest, require = irq.guest, irq.require
 replace = module("test-core-bindings").replace
 WIDTH = 16
-FAILURES = ("fault", "panic", "spurious", "no-window", "no-table", "wrong-window", "cutoff")
+TRAP_CASES = ("fault", "panic", "no-window", "no-table")
+FAILURES = (*TRAP_CASES, "spurious", "wrong-window", "cutoff", "readback")
 CASES = (*FAILURES, "sleep", "no-timer", "missing")
 
 
@@ -68,9 +69,12 @@ def inspect(request, symbols, args, version):
     symbols["terminal"] = final
     if args.failure == "sleep":
         check_sleep(args.samples, final)
-    if args.failure in FAILURES and args.failure not in ("spurious", "wrong-window", "cutoff"):
+    if args.failure in TRAP_CASES:
         symbols["irq_returns"] = words(request, symbols, "TYRNE_IRQ_RETURNS", 4)
         print("IRQ restore counts", symbols["irq_returns"])
+    if args.failure == "readback":
+        symbols["readback"] = words(request, symbols, "TYRNE_READBACK")
+        print("readback witness", symbols["readback"])
     if args.failure in ("panic", "spurious"):
         symbols["probe"] = words(request, symbols, "TYRNE_PROBE")
         print("fault probe", symbols["probe"])
@@ -82,7 +86,7 @@ def verify(log, trace, count, console, symbols, cpus, case):
     require(state["SETUP"] == [count] and state["FAILED"] == [int(case in FAILURES)]
             and state["STOP"] == [int(case not in FAILURES)], "wrong terminal decision")
     cause = {"panic": 3, "fault": 2, "no-table": 2, "no-window": 2,
-             "spurious": 1, "wrong-window": 1}.get(case, 0)
+             "spurious": 1, "wrong-window": 1, "readback": 1}.get(case, 0)
     causes = [0, 1, 0, 0] if case == "cutoff" else [cause, 0, 0, 0]
     require(state["CAUSE"] == causes, "incorrect failure owner or cause")
     expected = [int(i < count) for i in range(4)]
@@ -118,6 +122,10 @@ def verify(log, trace, count, console, symbols, cpus, case):
     if case == "cutoff":
         require(not events[calls:] and not any(state["OBS"]) and "Exception return" not in trace,
                 "user entry after cutoff failure")
+        return
+    if case == "readback":
+        require(symbols["readback"] == [2] and not events and not any(state["OBS"])
+                and "Exception return" not in trace, "failed TTBR0 check allowed first entry")
         return
     if case == "wrong-window":
         require(not events and not any(state["OBS"]) and "Exception return" not in trace,
@@ -274,11 +282,33 @@ def check_sleep(samples, final):
             and stopped["STOPPED"][1] == 0, "missing timer wake after stop")
 
 
+def inject_readback(directory, armed):
+    # The private image changes only the expected value after a real
+    # register readback. The common rejection path must stop the run.
+    mmu = directory / "mmu.rs"
+    replace(mmu, "fn switch_failure() -> ! {", """#[unsafe(no_mangle)]
+pub(crate) static TYRNE_READBACK: core::sync::atomic::AtomicU32 =
+    core::sync::atomic::AtomicU32::new(""" + str(int(armed)) + """);
+
+fn switch_failure() -> ! {""")
+    replace(mmu, "    if !installed(next) {", """    let next = if crate::run::started()
+        && crate::cpu::affinity() == 0
+        && TYRNE_READBACK.load(Ordering::Acquire) == 1
+        && installed(next)
+    {
+        TYRNE_READBACK.store(2, Ordering::Release);
+        next ^ 1
+    } else {
+        next
+    };
+    if !installed(next) {""")
+
+
 def private(tree, case):
     mode = tree / "bsp-qemu-virt/src/preempt.rs"
     vectors = tree / "bsp-qemu-virt/src/run_vectors.s"
     run = mode.with_name("run.rs")
-    if case in ("fault", "panic", "no-table", "no-window"):
+    if case in TRAP_CASES:
         anchor = "    mode::interrupt(&here, frame, timer);"
         replace(run, anchor, anchor + """
     #[unsafe(no_mangle)]
@@ -303,7 +333,9 @@ def private(tree, case):
         replace(mode, "const SLOTS: usize = 3;", """const SLOTS: usize = 3;
 #[unsafe(no_mangle)]
 pub(crate) static TYRNE_PROBE: AtomicU32 = AtomicU32::new(0);""")
-    if case == "cutoff":
+    if case == "readback":
+        inject_readback(mode.parent, armed=True)
+    elif case == "cutoff":
         # CPU 1 fails after publishing readiness. CPU 0 may see the
         # sticky word before or after deciding, but never enters EL0.
         anchor = "    match SETUP.acquire(&TYRNE_FAILED, budget(hz)) {"
@@ -365,7 +397,7 @@ def exercise(elf, n, console, case):
                               timeout=30, failure=case, samples={})
     def check(log, trace, count, enabled, symbols, cpus, failure):
         verify(log, trace, count, enabled, symbols, cpus, failure)
-        if failure in FAILURES and failure not in ("spurious", "wrong-window", "cutoff"):
+        if failure in TRAP_CASES:
             irq.reject(verify, log, trace + "Exception return from AArch64 EL1 to AArch64 EL0 PC 0x800000\n",
                        count, enabled, symbols, cpus, failure)
             corrupted = re.sub(r"(\.\.\.with ELR 0x[0-9a-f]+)\n", r"\g<1>0\n", trace)
@@ -422,7 +454,7 @@ def main():
                         dis = subprocess.check_output([llvm / "llvm-objdump", "-d", "--no-show-raw-insn",
                                                        "--print-imm-hex", elf], text=True)
                         irq.check_frame(dis, preempt=True)
-                    counts = (1,) if case in ("no-timer", "spurious", "wrong-window") else (2,)
+                    counts = (1,) if case in ("no-timer", "spurious", "wrong-window", "readback") else (2,)
                     for n in ((1, 2, 4) if matrix else counts):
                         exercise(elf, n, console, case)
 

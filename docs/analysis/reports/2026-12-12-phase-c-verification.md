@@ -4,7 +4,7 @@
 
 ## Review map
 
-Compare the [B.2 merge](2026-12-12-pr50-merged-source.md) `ad62fcad9c2e32721e55745b757413b25b05d5e3` to `ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03`, tree `ad139ff7481636e3a4ed330710f70cc3b472e093`. Only the latter was used for the integrated runs. The [task index](../tasks/phase-c/README.md) carries the full acceptance checklists and simulation mappings. The [phase ledger](../../roadmap/phases/phase-c.md#adr-ledger-for-phase-c) resolves the five Accepted records. The [59 dispositions](../../roadmap/phases/phase-c.md#phase-c-readiness-index) preserve the differences from historical proposals.
+Compare the [B.2 merge](2026-12-12-pr50-merged-source.md) `ad62fcad9c2e32721e55745b757413b25b05d5e3` to `ad9b8f630fedd63fbb4d43252e69a5e3d5e4dd03`, tree `ad139ff7481636e3a4ed330710f70cc3b472e093`. Only the latter was used for the integrated runs. The [task index](../tasks/phase-c/README.md) carries the full acceptance checklists and simulation mappings. The [phase ledger](../../roadmap/phases/phase-c.md#adr-ledger-for-phase-c) resolves the five decisions accepted before implementation. ADR-0053 and ADR-0054 later superseded only the admitted SGIR and isolated shared-tree clauses of ADR-0051. The [59 dispositions](../../roadmap/phases/phase-c.md#phase-c-readiness-index) preserve the differences from historical proposals.
 
 | Milestone and review | Task | Decision or implementation commits, inclusive | Integrated disposition |
 |---|---|---|---|
@@ -20,7 +20,7 @@ Compare the [B.2 merge](2026-12-12-pr50-merged-source.md) `ad62fcad9c2e32721e557
 
 ## Source and local gates
 
-Clean start at 11:33:31 UTC, finished 11:38:16 UTC on Darwin 27 arm64. Rust nightly-2026-01-15 (`86a49fd71`), stable 1.98.0, LLVM 21.1.8 on nightly, ShellCheck 0.11.0, actionlint 1.7.12, QEMU 11.1.1 TCG virt Cortex-A72, 128 MiB. No hosted runner, timeout or QEMU 8.2 compatibility claim. The clean tracked tree at measurement time is recorded in the [boot baseline](perf-baseline-2026-12-12-phase-c-ad9b8f6.md). The untracked report in the final archive status is the generated output. `paired/boot-after.md` is byte-identical.
+Clean start at 11:33:31 UTC, finished 11:38:16 UTC on Darwin 27 arm64. Rust nightly-2026-01-15 (`86a49fd71`), stable 1.98.0, LLVM 21.1.8 on nightly, ShellCheck 0.11.0, actionlint 1.7.12, QEMU 11.1.1 TCG virt Cortex-A72, 128 MiB. No hosted runner, timeout or QEMU 8.2 compatibility claim. The clean tracked tree at measurement time is recorded in the [boot baseline](perf-baseline-2026-12-12-phase-c-ad9b8f6.md). The untracked report in the final archive status is the generated output. `paired/boot-after.md` preserves the original before its append-only counter clarification.
 
 | Local check | Passed, excluding doctests | Passed doctests | Opening result where comparable |
 |---|---:|---:|---|
@@ -31,7 +31,7 @@ Clean start at 11:33:31 UTC, finished 11:38:16 UTC on Darwin 27 arm64. Rust nigh
 | Workspace native excluding BSP | 444 | 8 | Includes userland |
 | ARM64 Miri excluding BSP, default / console | 444 / 456 | 8 each | 402 / 414 + 5 each |
 
-Totals include integration tests. HAL retains two ignored doctests where included. The extra 42 tests in the default set and three passing doctests extend coverage of ownership, admission, IRQ state, wake and memory contracts. The two pinned contention fixtures also passed eight Miri seeds at a 0.85 weak reservation failure rate. See the [C5 record](../reviews/code-reviews/2026-12-12-phase-c-memory.md) for the earlier test-only failure and correction.
+Totals include integration tests. HAL retains two ignored doctests where included. Miri reports exposed-provenance warnings for integer-to-pointer casts. Its passing host checks cannot establish physical pointer provenance. The extra 42 tests in the default set and three passing doctests extend coverage of ownership, admission, IRQ state, wake and memory contracts. The two pinned contention fixtures also passed eight Miri seeds at a 0.85 weak reservation failure rate. See the [C5 record](../reviews/code-reviews/2026-12-12-phase-c-memory.md) for the earlier test-only failure and correction.
 
 | Local cargo-llvm-cov 0.9.0 | Regions | Functions | Lines | B.2 regions / functions / lines |
 |---|---:|---:|---:|---|
@@ -75,7 +75,7 @@ The [stack tool](../../../tools/reproduce-svc-stack-budget.py) compared executab
 | release-memory | `01bccbfd931b3053ab627105f0c53983fdcd219d28d242a671ebb3d48bdfed72` |
 | release-memory-console | `f467e84a81e76e460add72f48fdc86832fa6bd1bcd7d0f4d0263348904b3e3b4` |
 
-The [nine chapters](../../architecture/README.md) were rechecked together against startup and linker reservations, caller authority, context assembly and IRQ ownership, pinned scheduler and IPC, MMU retirement and loader cleanup. The [unsafe log](../../audits/unsafe-log.md) contains 49 identifiers. `audit-report.py` matched 458 source references in both directions with no unmatched ID across Rust, assembly, linker, shell and Python sources. It excludes documentation and the deliberately invalid metadata fixture. Occurrences include tests and comments. The [security assessment](../reviews/security-reviews/2026-12-12-phase-c-integration.md) and milestone reviews supply the invariant checks beyond this inventory.
+The [nine chapters](../../architecture/README.md) were rechecked together against startup and linker reservations, caller authority, context assembly and IRQ ownership, pinned scheduler and IPC, MMU retirement and loader cleanup. The [unsafe log](../../audits/unsafe-log.md) contains 49 identifiers. `audit-report.py` matched 458 source references in both directions with no unmatched ID across Rust, assembly, linker, shell and Python sources. It excludes documentation and the deliberately invalid metadata fixture. Occurrences include tests and comments. The separate docs checker reconciles active annotations with 48 Active entries and rejects live references to the single Removed entry (0012). The [security assessment](../reviews/security-reviews/2026-12-12-phase-c-integration.md) and milestone reviews supply the invariant checks beyond this inventory.
 
 ## Evidence recovery
 

@@ -15,14 +15,15 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 pre = runpy.run_path(str(ROOT / "tools/test-preempt.py"))
 irq, guest, replace, require, words = (pre[k] for k in ("irq", "guest", "replace", "require", "words"))
-CASES = ("normal", "sleep", "no-work", "panic", "fault", "no-stop", "late", "missing", "retry", "early", "setup")
-DORMANT = ("sleep", "no-work", "panic", "fault", "no-stop")
-FAULTS = ("panic", "fault", "no-stop", "late", "early", "setup")
+CASES = ("normal", "sleep", "no-work", "panic", "fault", "no-stop", "late", "missing", "retry", "early", "setup", "readback")
+DORMANT = ("sleep", "no-work", "panic", "fault", "no-stop", "readback")
+FAULTS = ("panic", "fault", "no-stop", "late", "early", "setup", "readback")
 MARKER = b"TYRNE_IPC_PROOF\0"
 
 
 def private(tree):
     directory = tree / "bsp-qemu-virt/src"
+    pre["inject_readback"](directory, armed=False)
     mode = directory / "remote.rs"
     vectors = directory / "run_vectors.s"
     run = directory / "run.rs"
@@ -72,6 +73,8 @@ def private(tree):
     replace(mode, "if target.cpu != here.id() {", "if target.cpu != here.id() && after_commit(here) {")
     replace(sched, "        remote::poll(&here, &mut state, false);",
             "        remote::disable(&here, &state);\n        remote::poll(&here, &mut state, false);")
+    activation = "        mmu::activate_run(here, Some(&b.root));"
+    replace(sched, activation, "        remote::before_activation(here, i);\n" + activation)
     replace(sched, "mod remote;", "pub(super) mod remote;")
     sample = "    require(matches!(service(&here), Delivery::Empty));"
     replace(run, sample, "    mode::remote::setup_signal(&here, false);\n" + sample
@@ -94,6 +97,8 @@ def snapshot(req, symbols, case):
     state = pre["snapshot"](req, symbols)
     for label, size in (("REMOTE", 32), ("COMPLETE", 4), ("BUSY", 4)):
         state[label] = words(req, symbols, "TYRNE_" + label, size)
+    if case == "readback":
+        state["READBACK"] = words(req, symbols, "TYRNE_READBACK")
     if case != "normal":
         state["PROOF"] = words(req, symbols, "TYRNE_PROOF", 6)
     return state
@@ -188,7 +193,7 @@ def verify(log, trace, n, console, symbols, cpus, case):
     require(success(state, n) == normal, "unexpected normal verdict")
     require(state["FAILED"] == [int(case in FAULTS)]
             and state["STOP"] == [int(normal or case in ("missing", "late"))], "wrong outcome")
-    cause = {"panic": 3, "no-stop": 3, "fault": 2, "early": 1}.get(case, 0)
+    cause = {"panic": 3, "no-stop": 3, "fault": 2, "early": 1, "readback": 1}.get(case, 0)
     require(state["CAUSE"] == [cause, int(case in ("late", "setup")), 0, 0], "wrong initiating CPU")
     records = [line for line in log.splitlines() if line.startswith("tyrne: core ")]
     require(len(records) == n and all(x not in log for x in
@@ -250,7 +255,11 @@ def verify(log, trace, n, console, symbols, cpus, case):
         else:
             require(state["REMOTE"][8:15] == before["REMOTE"][8:15] and
                     stats[1][0] == before["OBS"][16], "receiver made unexpected progress")
-        if case in ("panic", "fault"):
+        if case == "readback":
+            require(state["READBACK"] == [2] and not any(state["COMPLETE"])
+                    and not any(rows[0][:5]) and guest.SVC not in events,
+                    "missing root rejection or resumed client")
+        if case in ("panic", "fault", "readback"):
             require(pairs[1][2] == 1, "stop was not an SGI wake")
     if case == "retry":
         require(state["PROOF"] == [1, 1, 1, 0, 0, 0], "missing healthy retry")
