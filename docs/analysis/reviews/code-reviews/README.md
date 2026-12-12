@@ -67,6 +67,7 @@ The ADR-0040 approval follow-up in this index is explicitly an independent appro
 | 2026-12-12 | B.2 Step 2: T-039 and T-043, console bounds and user-copy hardening | [2026-12-12-phase-b2-step2.md](2026-12-12-phase-b2-step2.md) |
 | 2026-12-12 | B.2 Step 3: T-040, translation root identity for flush tokens | [2026-12-12-phase-b2-step3.md](2026-12-12-phase-b2-step3.md) |
 | 2026-12-12 | B.2 Step 4: typed addresses, boot link guards and trap-frame layout | [2026-12-12-phase-b2-step4.md](2026-12-12-phase-b2-step4.md) |
+| 2026-12-12 | B.2 Step 5: T-058 capability arena rebase | [2026-12-12-phase-b2-step5.md](2026-12-12-phase-b2-step5.md) |
 
 ## Companion plans
 
