@@ -237,6 +237,8 @@ Each of these is a future ADR; the `Mmu` trait is expected to grow.
 
 - **2026-12-12 — Require an unsafe MMU implementation contract (Accepted; [ADR-0047](0047-frame-provider-ownership-contract.md)).** Map failure effects, unmap identity, translation accuracy and completed local invalidation are proof obligations on each `Mmu` implementation. The Rust trait requires an audited `unsafe impl`. The remaining method API and page geometry continue to apply.
 
+- **2026-12-12 — Shared completion scope (Accepted, [ADR-0054](0054-shared-translation-completion.md)).** Retain the live root check and local minimum. A shared edit uses one restricted driver for the mutation and token discharge. Both exact and conservative full invalidation paths cover the domain. Closed admission, software quiescence and the matching post-maintenance reports remain additional conditions for reuse.
+
 ## References
 
 - [ADR-0006: Workspace layout](0006-workspace-layout.md).

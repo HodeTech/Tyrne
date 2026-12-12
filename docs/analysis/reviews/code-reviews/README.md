@@ -24,6 +24,7 @@ The ADR-0040 approval follow-up in this index is explicitly an independent appro
 
 | Date | Scope | File |
 |------|-------|------|
+| 2026-12-12 | Phase C memory design, both independent rounds | [2026-12-12-phase-c-memory-design.md](2026-12-12-phase-c-memory-design.md) |
 | 2026-12-12 | Phase C remote, both independent rounds | [2026-12-12-phase-c-remote.md](2026-12-12-phase-c-remote.md) |
 | 2026-12-12 | Phase C wake design, both independent rounds | [2026-12-12-phase-c-wake-design.md](2026-12-12-phase-c-wake-design.md) |
 | 2026-12-12 | Phase C preempt, both independent rounds | [2026-12-12-phase-c-preempt.md](2026-12-12-phase-c-preempt.md) |

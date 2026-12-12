@@ -1,10 +1,12 @@
 # 0051 — Pinned core state and retained task ownership
 
-- **Status:** Superseded by 0053 (admitted SGIR writes only)
+- **Status:** Superseded by 0054 (isolated shared trees only, 0053 for admitted SGIR writes)
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik (Phase C technical decision delegated to Codex)
 
 > **Partially superseded by [ADR-0053](0053-cross-core-ipc.md) (2026-12-12).** The reviewed QEMU IPC transport may issue a directed SGIR write from an admitted peer. Global controller setup and all other global distributor operations remain primary-only. The original decision is preserved below.
+
+> **Partially superseded by [ADR-0054](0054-shared-translation-completion.md) (2026-12-12).** All admitted CPUs may enter the isolated memory domain. Only its authorized closed writer may change or reclaim these trees. This exception does not relax the sealed task contract or the earlier SGIR amendment.
 
 ## Context
 

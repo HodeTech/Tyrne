@@ -1,6 +1,6 @@
 # 0054 — Shared translation completion and backing lifetime
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** @cemililik (Phase C technical decision delegated to Codex)
 
