@@ -58,6 +58,21 @@ The [NIST IoT capability catalog](https://pages.nist.gov/IoT-Device-Cybersecurit
 - [ ] At each connected or update gate, tie the required G evidence to the actual target and chosen protocol. Repeat affected checks on change.
 - [ ] At each later port or feature, state what must be reproduced before extending a device claim. Update the navigation and public scope.
 
+### Follow-through after the review — 2026-12-13
+
+`8d7043d` incorporated the four adjustments into the plan, the D1 and E0 drafts and the [README](../../../../README.md#roadmap). The checkboxes track future execution. The [pilot criteria](../../../roadmap/phases/phase-f.md) and the [operator decision table](../../../roadmap/execution.md#decide-where-the-device-can-run) describe a proposed experiment. No board, hub, protocol or update design has been qualified.
+
+Two fresh reviewers per pass examined the cumulative documentation from `0068cb5`. The passes covered phase dependencies, supporting source claims, operator experience and what each result permits.
+
+| Pass | Reviewed through | Verified changes |
+|---|---|---|
+| 1 | `8d7043d` | `879453d` separates documented protocol support from lab interoperability, allows independent bench updates where applicable, and separates site setup from measurement. It also defines loss accounting and scopes future ports separately. |
+| 2 | `879453d` | `bf3b41d` requires connection evidence for each networked update service and bounded automatic recovery when a valid candidate stalls before confirming health. The reviewer rechecked both changes. F5 observes local progress and the integrated F4 rehearsal verifies a fresh hub reading. |
+
+**Consistency checks.** The 11 phase files retain all 63 milestone and track identifiers and 33 decision-purpose anchors. Closed A through C plans, including B.2, are unchanged. No task changed status. The four README diagrams rendered locally. The field window depends on both hub integration and update recovery, and supplies observations for the final G5 review.
+
+**Local test record.** The host and QEMU outputs cited above are retained outside Git under `2026-12-13-device-readiness/0068cb5.tar.gz` in the maintainer's local review archive. SHA-256 `212bf6a71a5174cf341d4504ab4789d8b3599ffad3d7b6cbc47f5ee8f61651df`. A separate extraction passed the included checksum list and byte comparison with both logs. This is a local reader check on a single machine. The commands and source above allow a fresh run.
+
 ## Next
 
 - **Active phase** — D, planning.
