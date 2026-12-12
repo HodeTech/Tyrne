@@ -36,3 +36,7 @@ No external dependency, repository setting or hardware claim was added. Review t
 ## Verdict
 
 **Approve** the local Phase C integration scope. The maintainer retains PR review and completion authority.
+
+## Second corrective review, 2026-12-12
+
+The [review history and measurements](../../reports/2026-12-12-pr51-second-review.md) bind the latest local result to `ff81d4f5bcef4ec37104597507031d8abfa8c1ef`. The first round requested a fresh-root witness, parity for device mappings, counter checks for the benchmark, tighter control-flow checks and reliable observer cleanup. The second round required cancellation between fork and PID capture and complete assembly declaration coverage. Both sets of fixes were rechecked. Production and host now share the notification boundary after the transaction lock is released. The terminal setup path reads the admission phase without mask arithmetic. The approved actionlint scope covers workflow validation only.

@@ -2,7 +2,7 @@
 
 Tyrne uses capability authority, typed kernel objects and separate user translations. On [QEMU virt](../decisions/0050-qemu-secondary-start.md) the trusted base includes the PSCI conduit and up to four CPUs. Compatibility peers park under masks. Selected run images execute fixed EL0 programs under independently verified owner state. This pre-alpha does not support arbitrary workloads.
 
-> **Last verified against:** 2026-12-12; source 35bd4e610b34194a928a155ecab2bee84c5cc20f; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
+> **Last verified against:** 2026-12-12; source ff81d4f5bcef4ec37104597507031d8abfa8c1ef; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 

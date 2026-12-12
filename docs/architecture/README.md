@@ -8,7 +8,7 @@ Nine indexed chapters are Accepted. Two planned chapters cover drivers and servi
 
 ## Index
 
-The nine chapters were rechecked together for [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md) on source `35bd4e610b34194a928a155ecab2bee84c5cc20f`. The [integration evidence](../analysis/reports/2026-12-12-phase-c-verification.md) records the paths and checks behind this refresh. Phase C still requires maintainer integration.
+The nine chapters were rechecked together for [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md) on source `ff81d4f5bcef4ec37104597507031d8abfa8c1ef`. The [integration evidence](../analysis/reports/2026-12-12-phase-c-verification.md) and [corrective review](../analysis/reports/2026-12-12-pr51-second-review.md) record the checks and their scope. Phase C still requires maintainer integration.
 
 The last column records **document editing**, while the middle column records **implementation described**. Previous edit commits were verified at T-045's source baseline and retained in its evidence metadata; the refresh owner is recorded separately below. Covering T-024 or T-028 does not imply those tasks edited the loader chapter.
 

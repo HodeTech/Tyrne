@@ -25,6 +25,8 @@ Follow [ADR-0049](../decisions/0049-phase-c-reviewed-delivery.md) for local exec
 
 ### Last reviews
 
+[PR 51 second review](../analysis/reports/2026-12-12-pr51-second-review.md) covers the updated executable, [ADR-0057](../decisions/0057-phase-c-isolated-owner.md), the independent rounds and the two scoped T-085 decisions. The maintainer review and closure gates remain open.
+
 T-085 completed both local [code and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-integration.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-c-integration.md) rounds. See the [phase summary](../analysis/reviews/business-reviews/2026-12-12-phase-c-integration.md) and [performance review](../analysis/reviews/performance-optimization-reviews/2026-12-12-phase-c-integration.md).
 
 [C5 milestone](../analysis/reviews/business-reviews/2026-12-12-phase-c5.md), [implementation and evidence](../analysis/reviews/code-reviews/2026-12-12-phase-c-memory.md) and [security](../analysis/reviews/security-reviews/2026-12-12-phase-c-memory.md) cover T-084.

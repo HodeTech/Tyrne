@@ -46,3 +46,7 @@ Fresh R2 approved the reviewed source and the tooling recheck at `41d1697`. CPU 
 **Checklist recheck (2026-12-12).** See the [itemized scope and dispositions](../../reports/2026-12-12-phase-c-checklist.md#phase-c-integration). Production source is pinned to `35bd4e6` and the focused tooling recheck to `41d1697`.
 
 **PR 51 delta scope (2026-12-12).** The subsequent corrective rounds reached executable source `b95bf3f` and reviewed the pinned CPU and local GIC-bank timer update contract separately. The original integration verdict above remains bound to `35bd4e6`, with the focused tooling recheck at `41d1697`. [Corrective review and scope](../../reports/2026-12-12-pr51-recheck.md#independent-review-record) and [ADR-0056 timer evidence](../../../decisions/0056-pinned-timer-handles.md#verification-mapping)
+
+## Second corrective review, 2026-12-12
+
+The [review history and measurements](../../reports/2026-12-12-pr51-second-review.md) bind the latest local result to `ff81d4f5bcef4ec37104597507031d8abfa8c1ef`. The [source-bound matrix](../../reports/2026-12-12-phase-c-checklist.md#second-corrective-candidate) records 25 OK, seven N/A and K5 flagged. The reviewers checked the declarations introduced by the PR and agreed with the documented caller, ownership and assembly obligations after correction. The raw local evidence stays private under the scoped recovery exception. The workflow-only lint tool is outside guest binaries. K5 requires a new disposition before dynamic admission or recovery.

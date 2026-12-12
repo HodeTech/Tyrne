@@ -2,6 +2,8 @@
 
 On 2026-12-12, a dedicated Codex records reviewer rechecked the Phase C security checklist in response to PR #51 finding P1-02. This addendum records explicit control dispositions for the 13 security reviews added by the PR and for the inherited advisory preflight. It preserves their original scopes and verdicts, including where the candidate review identifies a gap.
 
+The original findings and verdicts below refer to `b853420`. See the [second corrective candidate](#second-corrective-candidate) for a separate source-bound result.
+
 ## Scope and provenance
 
 The candidate comparison is `ad62fcad9c2e32721e55745b757413b25b05d5e3..b853420b7df03abb731e84dff0ae047da84fb5ab`. The recheck used Git objects for the pinned source and design deltas, the original security records and their paired code and evidence records, and the documented integration results. It was separate from implementation and ordinary code review. No new guest execution backs this addendum. The matrix uses the 32 controls from the [security standard](../../standards/security-review.md#security-review-checklist) and marks the additional typed-exhaustion control from the [security master plan](../reviews/security-reviews/master-plan.md#4-kernel-mode-discipline) as K5.
@@ -203,3 +205,45 @@ Planning at `72875ee` with source corroboration through `82333e6`. The initial *
 ## Recheck disposition
 
 **Checklist record complete. Candidate changes requested.** The dated addendum supplies the itemized security-record evidence requested by P1-02 and records the exact C1 design follow-up which the historical R2 trailer did not name. The candidate flags above belong to `b853420`. Keep the original local approvals and separate them from any later fix review, durable archive delivery, maintainer decision or closure authorization. The [T-085 closure gates](../tasks/phase-c/T-085-verify-phase-c-integration.md#acceptance-criteria) still apply.
+
+## Second corrective candidate
+
+On 2026-12-12, `pr51_second_r1_assurance` reviewed `8e75cdc` and rechecked `efefcbe`. Fresh reviewer `pr51_second_r2_assurance` requested changes at `3be30af` and approved the scoped reasoning at `ff81d4f5bcef4ec37104597507031d8abfa8c1ef`. Both considered the original `43a62aa` tooling change. These are agent attestations. The [second review](2026-12-12-pr51-second-review.md), [audit register](../../audits/unsafe-log.md#pr-51-second-corrective-scope-2026-12-12), [acceptance boundary](../tasks/phase-c/T-085-verify-phase-c-integration.md#pr-51-scope-decisions-2026-12-12) and [ADR-0057](../../decisions/0057-phase-c-isolated-owner.md) identify the evidence and limits.
+
+| Control | Verdict | Evidence and scope |
+|---|---|---|
+| C1. Require capability authority for privileged operations | OK | Dispatch binds each caller to its private table and live address space before effects. |
+| C2. Use the narrowest sufficient capability | OK | Send and receive use distinct leaf rights. The management capability stays private. |
+| C3. Check before effects and avoid failed-check state disclosure | OK | Noncanonical handle words and wrong table identities fail before privileged work. |
+| C4. Move transferred authority without cloning | OK | The committed send moves the offered leaf. Collection consumes the pending handoff. |
+| C5. Require explicit authority for intended duplication | N/A | The corrective series grants no capability duplication operation. |
+| C6. Make applicable revocation atomic | OK | Receiver retirement seals its endpoints under the transaction lock. Undrained state cannot count as completion. |
+| T1. Validate userspace inputs before use | OK | The compatibility path validates EL0t, SVC zero and all masks. Dedicated run frames require their interruptible state. |
+| T2. Dereference userspace pointers only through validated mappings | OK | The mapped range, normal USER permission and direct-map fit are checked on both passes. |
+| T3. Check actual mapped buffer lengths | OK | Each page run is bounded by the mapped extent, buffer size and remaining length. |
+| T4. Decode userspace messages into typed structures | OK | The register decoder rejects high handle bits and unsupported syscall forms. |
+| T5. Transfer only sender-held and explicitly offered authority | OK | Only the offered sender-held leaf can enter the transfer path. |
+| M1. Justify and audit every new `unsafe` | OK | The second review checked 34 changed declarations, the linked exports and the private proof. See the audit amendments. |
+| M2. Verify `# Safety` invariants at call sites | OK | The entry sites name the assembly caller, live private stack and exclusive frame. The proof call carries its own justification. |
+| M3. Keep uninitialized memory private | OK | New roots are exclusively owned and zero-checked before registration. The candidate is consumed once. |
+| M4. Retain backing through every reference | OK | Owners hold backing through access drain, detach and synchronized sweep. A registration alone cannot free it. |
+| M5. Exclude simultaneous conflicting access | OK | Pinned storage and bounded lock scopes exclude conflicting access. Release precedes notification. |
+| K1. Avoid allocation in ISRs | OK | Interrupt service uses fixed banks, frames and counters without dynamic allocation. |
+| K2. Document loop termination and bound progress waits | OK | Boot claim and expiry arbitration have 16 weak attempts. Linked boot claim controls exclude retry edges. Terminal parks are intentional. |
+| K3. Minimize critical sections | OK | The PMM guard ends before allocator rejection stops the run. Notification follows lock release and local IRQ restoration. |
+| K4. Avoid introducing hot-path panic | OK | The post-release panic path reads the admitted phase without checked mask arithmetic. Reproduced stack paths remain bounded. |
+| K5. Return typed exhaustion errors (master plan) | flagged | The reusable claim returns typed exhaustion. The fixed boot and qualification wrappers stop on resource exhaustion. There is no recoverable workload or restart protocol at this boundary. |
+| X1. Use reviewed primitives | N/A | No cryptographic primitive was added to the workload. |
+| X2. Keep keys out of output | N/A | The workload handles no cryptographic keys. |
+| X3. Use constant-time comparisons where needed | N/A | No secret-dependent cryptographic comparison is in scope. |
+| X4. Use suitable randomness | N/A | No randomness source or randomized primitive was added. |
+| X5. Respect nonce, IV and salt contracts | N/A | The change has no nonce, IV or salt lifecycle. |
+| L1. Exclude secrets from diagnostics and errors | OK | Diagnostics use fixed causes within trusted QEMU. Private local paths and raw evidence stay outside published reports. |
+| L2. Omit or redact secret-bearing `Debug` output | OK | Management registrations omit Debug. Hardware identity remains an internal check. |
+| D1. Evaluate additions under dependency policy | OK | Both review rounds checked workflow-only actionlint and the limited T-085 approval. |
+| D2. Identify dependency trust model | OK | CI verifies the fixed Linux archive digest before extraction. No downloaded code enters a guest. |
+| D3. Update `cargo-vet` trust decisions | N/A | No Cargo dependency or cargo-vet trust change. |
+| H1. Reconcile against the documented threat model | OK | Both cooperative profiles and each run bank check timer and PMU access policy before dispatch. The fixed workload remains trusted. |
+| H2. Update or schedule a change to the threat model | OK | The architecture records the one-manager boundary, two execution modes and physical validation owed at D8. |
+
+**25 OK, seven N/A, one flagged.** K5 is a deliberate limitation for terminal fixed-image failure. Reopen it before introducing user-controlled resource allocation, dynamic workload admission or recovery. No claim extends to hardware, general workloads or phase closure.

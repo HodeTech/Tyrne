@@ -2,7 +2,7 @@
 
 The QEMU virt BSP enters at a low physical address, migrates to a shared high-half EL1 kernel and constructs the workload before dispatch. The ordinary image runs EL1 IPC and EL0 hello on CPU 0. The run images add a separate release and per-CPU task stacks as described below.
 
-> **Last verified against:** 2026-12-12; source 35bd4e610b34194a928a155ecab2bee84c5cc20f; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
+> **Last verified against:** 2026-12-12; source ff81d4f5bcef4ec37104597507031d8abfa8c1ef; owner [T-085](../analysis/tasks/phase-c/T-085-verify-phase-c-integration.md).
 
 ## Context
 

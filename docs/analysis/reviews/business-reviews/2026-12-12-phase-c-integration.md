@@ -74,3 +74,7 @@ A successful hello trace says little about peer progress. Terminal state alone c
 - Active milestone: C5
 - Active task: None. All nine tasks are In Review.
 - Next review trigger: maintainer PR review, then merged-source and first-main verification before explicit closure authorization.
+
+## Second corrective review, 2026-12-12
+
+The [review history and measurements](../../reports/2026-12-12-pr51-second-review.md) bind the latest local result to `ff81d4f5bcef4ec37104597507031d8abfa8c1ef`. The fixed workload now requires an empty delivery queue for normal completion. A failed start identifies the affected boot stage. The documented debug and release images can coexist, cancellation reaps active guests and diagnostics retain the selected executable and source identity. No graphical interface or new application ABI is part of this step. Scope remains the trusted QEMU workload. The maintainer retains integration and closure authority.

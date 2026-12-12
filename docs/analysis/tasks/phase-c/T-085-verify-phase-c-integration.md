@@ -74,3 +74,7 @@ The maintainer explicitly approved two limited decisions during the second PR re
 - For PR 51 alone retain the raw evidence in two owner-only directories on this machine under the [local recovery procedure](../../reports/2026-12-12-pr51-recheck.md#evidence-access-and-recovery). The maintainer accepts loss of both copies on machine failure. This is a scoped exception to independent recovery, with no public upload, history rewrite or payload deletion. A fresh clone has the catalog and reproduction procedures only. Later deliveries retain their ordinary storage requirements.
 
 The [delivery rider](../../../decisions/0049-phase-c-reviewed-delivery.md#delivery-record-for-pr-51-2026-12-12) preserves the earlier sequencing exception record. These decisions grant no phase completion or merge approval.
+
+## PR 51 second review, 2026-12-12
+
+The [second corrective review](../../reports/2026-12-12-pr51-second-review.md) binds the two rounds to their source revisions and records the outcomes of the approved scope checks. The [current 33 controls](../../reports/2026-12-12-phase-c-checklist.md#second-corrective-candidate) retain the fixed-workload exhaustion limitation. All nine tasks stay In Review through maintainer integration.

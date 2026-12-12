@@ -129,3 +129,7 @@ Read `git-candidate`, `execution-source`, `ci/local`, `phase85`, `phase84` throu
 ## Integration still required
 
 Review the actual PR, rerun affected checks for every material change, compare the merged source and verify the first main run. Preserve actual links, verdicts and explicit maintainer completion authorization in T-085 before closure. Reconcile all nine tasks and refresh the architecture and review indexes against any source delta. No Phase D implementation was started.
+
+## Corrective evidence after integration review
+
+The [first correction record](2026-12-12-pr51-recheck.md) and [second correction record](2026-12-12-pr51-second-review.md) supersede the pre-PR results only for their respective source revisions. D8 must check data-cache cleaning to the point of unification and instruction-cache invalidation and synchronization on each relevant CPU before executing newly copied code on real hardware. A QEMU instruction fetch cannot establish that property.

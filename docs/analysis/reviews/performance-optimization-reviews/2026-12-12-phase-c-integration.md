@@ -91,3 +91,7 @@ The [host and guest gates](../../reports/2026-12-12-phase-c-verification.md#sour
 **Measurement qualification, 2026-12-12.** The supplied review found roughly 45–59% higher debug boot medians over the B.2 baseline in several runs. Only the controlled historical comparison at `41d1697` supports the recorded +58.9% with an explicit one-CPU configuration. Earlier attempts cannot establish topology. Do not pool those percentages into an estimated median or project TCG nanoseconds onto hardware.
 
 **Corrective series recheck, 2026-12-12.** The [new paired series](../../reports/2026-12-12-pr51-recheck.md#paired-measurements) supersedes the preliminary C2-neutrality hypothesis for the new candidate. Both switch and IPC medians crossed the 10% diagnostic threshold. The report records the inspection, cost decision, scope limits and [grouped C5 counters](../../reports/2026-12-12-pr51-recheck.md#c5-grouped-counters).
+
+## Second corrective review, 2026-12-12
+
+The [review history and measurements](../../reports/2026-12-12-pr51-second-review.md) bind the latest local result to `ff81d4f5bcef4ec37104597507031d8abfa8c1ef`. The [historical replay](../../reports/2026-12-12-pr51-recheck.md#paired-measurements) identifies the former initial-PR control as the `35bd4e6` image. Its C2 comparisons remain material. The corrected release benchmark checks local counters before dispatch and outside the timed loops. Compare only equal profiles and topologies. Retain the fixed-workload checks and repeat on physical hardware before drawing latency conclusions.
