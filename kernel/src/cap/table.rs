@@ -237,8 +237,7 @@ impl CapabilityTable {
         // u8::MAX. The const-assert (C1-009) converts a future ADR that
         // raises the cap above 255 — which the `depth: u8` field and
         // this cast would otherwise silently truncate — into a hard
-        // build error, matching the `const { assert!(...) }` idiom in
-        // `CapabilityTable::new`.
+        // build error.
         const { assert!(MAX_DERIVATION_DEPTH <= u8::MAX as usize) };
         #[allow(
             clippy::cast_possible_truncation,
