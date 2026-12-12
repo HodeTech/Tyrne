@@ -449,17 +449,7 @@ pub const fn descriptor_bits_to_flags(desc: u64) -> MappingFlags {
 /// for alignment (C6-004).
 #[must_use]
 pub const fn block_descriptor(pa: u64, bits: DescriptorBits) -> u64 {
-    DESC_VALID_BIT
-        // bit 1 = 0 (block, not table)
-        | ((bits.attr_idx as u64) & 0x7) << 2
-        // bit 5 (NS) = 0
-        | ((bits.ap as u64) & 0x3) << 6
-        | ((bits.sh as u64) & 0x3) << 8
-        | DESC_AF_BIT
-        | (if bits.ng { DESC_NG_BIT } else { 0 })
-        | (pa & BLOCK_OA_MASK_L2)
-        | (if bits.pxn { DESC_PXN_BIT } else { 0 })
-        | (if bits.uxn { DESC_UXN_BIT } else { 0 })
+    leaf_descriptor(pa, bits, false, BLOCK_OA_MASK_L2)
 }
 
 /// Encode an L3 page descriptor (4 KiB page) per ARM ARM §D5.3.
@@ -477,14 +467,18 @@ pub const fn block_descriptor(pa: u64, bits: DescriptorBits) -> u64 {
 /// caller must validate 4 KiB alignment before calling (C6-004).
 #[must_use]
 pub const fn page_descriptor(pa: u64, bits: DescriptorBits) -> u64 {
+    leaf_descriptor(pa, bits, true, PAGE_OA_MASK_L3)
+}
+
+const fn leaf_descriptor(pa: u64, bits: DescriptorBits, is_page: bool, oa_mask: u64) -> u64 {
     DESC_VALID_BIT
-        | DESC_TABLE_OR_PAGE_BIT
+        | (if is_page { DESC_TABLE_OR_PAGE_BIT } else { 0 })
         | ((bits.attr_idx as u64) & 0x7) << 2
         | ((bits.ap as u64) & 0x3) << 6
         | ((bits.sh as u64) & 0x3) << 8
         | DESC_AF_BIT
         | (if bits.ng { DESC_NG_BIT } else { 0 })
-        | (pa & PAGE_OA_MASK_L3)
+        | (pa & oa_mask)
         | (if bits.pxn { DESC_PXN_BIT } else { 0 })
         | (if bits.uxn { DESC_UXN_BIT } else { 0 })
 }
@@ -514,6 +508,62 @@ mod tests {
     use crate::MappingFlags;
 
     // ── Translation-table-format constants ────────────────────────────────────
+
+    #[test]
+    fn leaf_descriptors_match_previous_encoders_for_every_field_combination() {
+        use super::{
+            DescriptorBits, BLOCK_OA_MASK_L2, DESC_AF_BIT, DESC_NG_BIT, DESC_PXN_BIT,
+            DESC_TABLE_OR_PAGE_BIT, DESC_UXN_BIT, DESC_VALID_BIT, PAGE_OA_MASK_L3,
+        };
+
+        const fn previous_block(pa: u64, bits: DescriptorBits) -> u64 {
+            DESC_VALID_BIT
+            // bit 1 = 0 (block, not table)
+            | ((bits.attr_idx as u64) & 0x7) << 2
+            // bit 5 (NS) = 0
+            | ((bits.ap as u64) & 0x3) << 6
+            | ((bits.sh as u64) & 0x3) << 8
+            | DESC_AF_BIT
+            | (if bits.ng { DESC_NG_BIT } else { 0 })
+            | (pa & BLOCK_OA_MASK_L2)
+            | (if bits.pxn { DESC_PXN_BIT } else { 0 })
+            | (if bits.uxn { DESC_UXN_BIT } else { 0 })
+        }
+
+        const fn previous_page(pa: u64, bits: DescriptorBits) -> u64 {
+            DESC_VALID_BIT
+                | DESC_TABLE_OR_PAGE_BIT
+                | ((bits.attr_idx as u64) & 0x7) << 2
+                | ((bits.ap as u64) & 0x3) << 6
+                | ((bits.sh as u64) & 0x3) << 8
+                | DESC_AF_BIT
+                | (if bits.ng { DESC_NG_BIT } else { 0 })
+                | (pa & PAGE_OA_MASK_L3)
+                | (if bits.pxn { DESC_PXN_BIT } else { 0 })
+                | (if bits.uxn { DESC_UXN_BIT } else { 0 })
+        }
+
+        for attr_idx in 0..8 {
+            for ap in 0..4 {
+                for sh in 0..4 {
+                    for signs in 0..8 {
+                        let bits = DescriptorBits {
+                            attr_idx,
+                            ap,
+                            sh,
+                            ng: signs & 1 != 0,
+                            pxn: signs & 2 != 0,
+                            uxn: signs & 4 != 0,
+                        };
+                        for pa in [0, 1, 0x4000_0000, 0x1234_5678_9abc, u64::MAX] {
+                            assert_eq!(block_descriptor(pa, bits), previous_block(pa, bits));
+                            assert_eq!(page_descriptor(pa, bits), previous_page(pa, bits));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn mair_value_attr0_device_attr1_normal_others_zero() {
