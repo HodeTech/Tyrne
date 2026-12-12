@@ -579,16 +579,16 @@ unsafe extern "C" fn enter_el0() -> ! {
 impl ContextSwitch for QemuVirtCpu {
     type TaskContext = Aarch64TaskContext;
 
-    unsafe fn context_switch(&self, current: &mut Self::TaskContext, next: &Self::TaskContext) {
-        // SAFETY: caller guarantees interrupts are disabled and both contexts
-        // are valid. We forward directly to the assembly stub which upholds
-        // the AAPCS64 callee-save contract. Audit: UNSAFE-2026-0008.
-        unsafe {
-            context_switch_asm(
-                core::ptr::from_mut::<Aarch64TaskContext>(current),
-                core::ptr::from_ref::<Aarch64TaskContext>(next),
-            );
-        }
+    unsafe fn context_switch(
+        &self,
+        current: *mut Self::TaskContext,
+        next: *const Self::TaskContext,
+    ) {
+        // SAFETY: IRQs are masked and these are distinct, live slots
+        // with exclusive save and initialized restore access. The naked
+        // routine finishes both accesses before transfer. A reference
+        // argument could outlive this turn. Audit: UNSAFE-2026-0008.
+        unsafe { context_switch_asm(current, next) };
     }
 
     unsafe fn init_context(

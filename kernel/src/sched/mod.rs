@@ -699,7 +699,7 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
 //   `cpu.context_switch`, and its own bridge call re-derives raw pointers
 //   from the same `UnsafeCell` interiors without ever materialising an
 //   overlapping `&mut`.
-// - **Distinct task indices.** The internal split-borrow on
+// - **Distinct task indices.** The raw projection of
 //   `(*sched).contexts[current_idx]` vs `contexts[next_idx]` is sound because
 //   the scheduler never enqueues the running task twice; the two indices are
 //   therefore distinct, as already audited under UNSAFE-2026-0008.
@@ -1053,8 +1053,8 @@ unsafe fn run_dispatched<C: ContextSwitch + Cpu>(
     // UNSAFE-2026-0008's audit entry), and `&mut` to `contexts[next_idx]` is
     // avoided by using raw-pointer arithmetic. Audit: UNSAFE-2026-0008.
     unsafe {
-        let ctx_ptr = (*sched).contexts.as_ptr();
-        cpu.context_switch(&mut throwaway, &*ctx_ptr.add(next_idx));
+        let slots = core::ptr::addr_of!((*sched).contexts).cast::<C::TaskContext>();
+        cpu.context_switch(&raw mut throwaway, slots.add(next_idx));
     }
 
     // `cpu.context_switch` does not return on this path — the caller frame is
@@ -1196,14 +1196,12 @@ pub unsafe fn yield_now<C: ContextSwitch + Cpu>(
     // indices). Both indices are within [0, TASK_ARENA_CAPACITY). Interrupts
     // are disabled by `disable_irqs`. Rejected alternatives: context-switch is
     // register-save assembly with no safe-Rust equivalent (see
-    // UNSAFE-2026-0008); the split borrow uses raw-pointer arithmetic
+    // UNSAFE-2026-0008); the slot projection uses raw-pointer arithmetic
     // because `&mut Scheduler` spanning the switch would violate the
     // Shared safety contract's non-aliasing rule. Audit: UNSAFE-2026-0008.
     unsafe {
-        let ctx_ptr = (*sched).contexts.as_mut_ptr();
-        let cur_ctx = &mut *ctx_ptr.add(current_idx);
-        let nxt_ctx = &*ctx_ptr.add(next_idx);
-        cpu.context_switch(cur_ctx, nxt_ctx);
+        let slots = core::ptr::addr_of_mut!((*sched).contexts).cast::<C::TaskContext>();
+        cpu.context_switch(slots.add(current_idx), slots.add(next_idx));
     }
     cpu.restore_irq_state(prior_mask);
 
@@ -1559,14 +1557,12 @@ pub unsafe fn ipc_recv_and_yield<C: ContextSwitch + Cpu>(
         // SAFETY: `current_idx != next_idx` (running task was removed from
         // the ready queue before dequeue); both indices in range. Rejected
         // alternatives: context-switch is register-save assembly, no safe
-        // Rust equivalent (UNSAFE-2026-0008); the split borrow uses
+        // Rust equivalent (UNSAFE-2026-0008); the slot projection uses
         // raw-pointer arithmetic to avoid two `&mut` into `contexts` per
         // the Shared safety contract. Audit: UNSAFE-2026-0008.
         unsafe {
-            let ctx_ptr = (*sched).contexts.as_mut_ptr();
-            let cur_ctx = &mut *ctx_ptr.add(current_idx);
-            let nxt_ctx = &*ctx_ptr.add(next_idx);
-            cpu.context_switch(cur_ctx, nxt_ctx);
+            let slots = core::ptr::addr_of_mut!((*sched).contexts).cast::<C::TaskContext>();
+            cpu.context_switch(slots.add(current_idx), slots.add(next_idx));
         }
         cpu.restore_irq_state(prior_mask);
     }
@@ -1684,7 +1680,11 @@ mod tests {
     impl ContextSwitch for FakeCpu {
         type TaskContext = FakeCtx;
 
-        unsafe fn context_switch(&self, current: &mut Self::TaskContext, next: &Self::TaskContext) {
+        unsafe fn context_switch(
+            &self,
+            current: *mut Self::TaskContext,
+            next: *const Self::TaskContext,
+        ) {
             // SAFETY: delegates to the shared `FakeContextSwitch`, which
             // performs no real register save/restore — it only records. The
             // trait contract is inherited; the fake never dereferences a real
@@ -2785,10 +2785,12 @@ mod tests {
         type TaskContext = FakeCtx;
         unsafe fn context_switch(
             &self,
-            current: &mut Self::TaskContext,
-            _next: &Self::TaskContext,
+            current: *mut Self::TaskContext,
+            _next: *const Self::TaskContext,
         ) {
-            current.switched = true;
+            // SAFETY: The trait caller supplies an exclusive live save
+            // slot. Simulate the save through the exact raw HAL boundary.
+            unsafe { (*current).switched = true };
             // Reset all endpoint states to Idle so the resume-path
             // ipc_recv observes Pending (RecvWaiting would yield QueueFull
             // instead, which is covered by the existing IPC tests).

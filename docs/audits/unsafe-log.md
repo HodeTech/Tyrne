@@ -142,6 +142,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, T-078): Bootstrap ownership.** In `kernel/src/sched/mod.rs`, start, yield and receive mask directly before activation. Only the returning task restores its saved value on its pinned CPU. Keeping an owning guard on a suspended or abandoned stack would extend exclusion across a switch.
 
+**Amendment (2026-12-12, following 539ced1): Context pointer lifetime.** The HAL trait, QEMU implementation, scheduler first/exit dispatch, yield and receive paths now pass raw slot pointers through to the naked stub. The recording fake in `test-hal/src/context_switch.rs` writes only the outgoing flag while it owns that slot. CPU 0 keeps storage stable and IRQs masked during transfer. The caller ensures distinct, aligned, live slots, an exclusive save and an initialized restore. No pointer is dereferenced on return. Reference parameters could overlap a later switch before a suspended call returns. A split borrow within one call cannot establish this lifetime.
+
 ### UNSAFE-2026-0009 — context initialisation in `QemuVirtCpu::init_context` and callers
 
 - **Introduced:** 2026-04-21, T-004 / A5 context-switch implementation.

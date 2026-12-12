@@ -24,7 +24,7 @@
 //! [`AddressSpaceError`] (`OutOfFrames`, `CapError(CapError)`,
 //! `MmuMapError(MmuError)`, `MmuUnmapError(MmuError)`) land in T-018
 //! commit 3. The activation-on-context-switch hook lands in T-018
-//! commit 4. The bootstrap-AS wrap + arena `StaticCell` publication
+//! commit 4. The bootstrap-AS wrap + arena publication
 //! land in T-018 commit 5.
 //!
 //! [adr-0028]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0028-address-space-data-structure.md

@@ -50,6 +50,13 @@ pub trait ContextSwitch: Send + Sync {
     ///
     /// - Interrupts must be disabled before this call. An IRQ firing
     ///   mid-switch would observe a partially saved state.
+    /// - Both pointers must be non-null, aligned and point to distinct
+    ///   live slots. Provide exclusive write access during save and read
+    ///   access during restore. Pass raw addresses all the way through
+    ///   the transfer. No context reference can span suspension, because
+    ///   a later switch reuses these slots before this call returns.
+    ///   The implementation must finish both accesses before transfer
+    ///   and never dereference these arguments upon resumption.
     /// - `current` must be valid for the entire time this task is
     ///   suspended; the caller is responsible for keeping the context
     ///   array alive.
@@ -62,7 +69,11 @@ pub trait ContextSwitch: Send + Sync {
     ///   callee-saved registers `d8`–`d15` (lower 64 bits of `v8`–`v15`)
     ///   whenever FP is enabled (`CPACR_EL1.FPEN ≠ 0`), not only the
     ///   general-purpose `x19`–`x28` / `x29` / `x30` / `sp`.
-    unsafe fn context_switch(&self, current: &mut Self::TaskContext, next: &Self::TaskContext);
+    unsafe fn context_switch(
+        &self,
+        current: *mut Self::TaskContext,
+        next: *const Self::TaskContext,
+    );
 
     /// Write an initial register state into `ctx` so that the first
     /// restore begins executing `entry` with `stack_top` as the initial

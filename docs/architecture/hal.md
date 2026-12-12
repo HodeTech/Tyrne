@@ -55,7 +55,7 @@ These are implemented interfaces, not provisional Phase-A sketches. Their exact 
 
 | Operation | Contract |
 |-----------|----------|
-| `context_switch(current, next)` | Save current callee-saved state and restore an initialized next context while IRQs are masked. The saving call returns when that original task is later resumed. |
+| `context_switch(current, next)` | Use distinct raw slot addresses to save callee-saved state and restore an initialized next context with IRQs masked. The saving call returns when that original task is later resumed. |
 | `init_context(ctx, entry, stack_top)` | Seed a non-returning EL1 entry on a live, aligned stack. |
 | `init_user_context(ctx, user_entry, user_sp, kernel_stack_top)` | Seed first entry to EL0 from three `VirtAddr` values. The caller supplies valid user mappings and an adequate live kernel trap stack, and activates the task AS before dispatch. |
 

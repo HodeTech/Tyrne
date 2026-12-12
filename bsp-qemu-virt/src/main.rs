@@ -1021,13 +1021,6 @@ extern "C" fn kernel_main_high() -> ! {
     // RAM ownership. Audit: UNSAFE-2026-0026.
     let pmm_value = unsafe { BspPmm::new(pmm_extent, &pmm_reserved) }
         .expect("Pmm::new — BSP-static config; reservation list is well-formed by construction");
-    #[cfg(feature = "mmu-range-test")]
-    let pmm_value = {
-        let mut pmm = pmm_value;
-        mmu_range_test::run(&mut pmm, console);
-        pmm
-    };
-
     // Verify the actual PMM exclusion, including the two shared L2s and
     // all stacks. Ownership transfers once, after exclusive scratch use.
     let tables =
@@ -1048,6 +1041,13 @@ extern "C" fn kernel_main_high() -> ! {
             && stack_top_addr.0 <= PMM_EXTENT_END
             && !pmm_value.could_yield_pa_overlapping(tables..stack_top_addr)
     );
+    #[cfg(feature = "mmu-range-test")]
+    let pmm_value = {
+        let mut pmm = pmm_value;
+        mmu_range_test::run(&mut pmm, console);
+        pmm
+    };
+
     let pmm_stats = pmm_value.stats();
     PMM.init(IrqLock::new(pmm_value));
     {

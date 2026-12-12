@@ -213,7 +213,7 @@ pub unsafe extern "C" fn syscall_entry(frame: *mut SyscallTrapFrame) {
     // bench EL0 task (handing off to the ctx/IPC benches). Feature-gated, so
     // production `syscall_entry` is byte-identical. See `perf_bench`.
     #[cfg(feature = "perf-bench")]
-    let effect = crate::perf_bench::el0_roundtrip_tick(effect, bench_is_bound);
+    let effect = crate::perf_bench::el0_roundtrip_tick(effect, bench_is_bound, &here);
 
     match effect {
         SyscallEffect::Resume(r) => {

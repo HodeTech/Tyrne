@@ -35,8 +35,14 @@ impl<T: 'static> Primary<T> {
         assert!(self.0.set(value).is_ok(), "duplicate boot publication");
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "missing primary boot publication is a fatal invariant"
+    )]
     pub(crate) fn get(&'static self, _here: &Access) -> &'static T {
-        self.0.get().unwrap_or_else(|| park())
+        self.0
+            .get()
+            .expect("primary slot accessed before initialization")
     }
 }
 
@@ -71,9 +77,10 @@ impl<T: 'static> Owned<T> {
         // The slot is initialized and unborrowed here. Only the caller can
         // ensure uniqueness at each later dereference. Audit: UNSAFE-2026-0013.
         let cell = self.0.get(here);
-        if cell.try_borrow_mut().is_err() {
-            park();
-        }
+        assert!(
+            cell.try_borrow_mut().is_ok(),
+            "conflicting primary switch borrow"
+        );
         cell.as_ptr()
     }
 }

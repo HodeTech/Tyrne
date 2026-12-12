@@ -375,11 +375,11 @@ fn bench_driver() -> ! {
 
     // ── Context-switch micro-bench ────────────────────────────────────────────
     for _ in 0..WARMUP {
-        driver_yield(cpu);
+        driver_yield(cpu, &here);
     }
     let t0 = cpu.now_ns();
     for _ in 0..N_CTX_ROUNDTRIPS {
-        driver_yield(cpu);
+        driver_yield(cpu, &here);
     }
     let elapsed = cpu.now_ns().saturating_sub(t0);
     let switches = 2 * N_CTX_ROUNDTRIPS;
@@ -397,13 +397,13 @@ fn bench_driver() -> ! {
     PHASE.store(PHASE_IPC, Ordering::Relaxed);
     // Prime: yield once so the partner observes PHASE_IPC, enters its receive
     // loop, and blocks (RecvWaiting) — so the first timed send is Delivered.
-    driver_yield(cpu);
+    driver_yield(cpu, &here);
     for _ in 0..WARMUP {
-        driver_send(cpu);
+        driver_send(cpu, &here);
     }
     let t0 = cpu.now_ns();
     for _ in 0..N_IPC_CYCLES {
-        driver_send(cpu);
+        driver_send(cpu, &here);
     }
     let elapsed = cpu.now_ns().saturating_sub(t0);
     {
@@ -439,8 +439,8 @@ fn bench_partner() -> ! {
     let cpu = crate::CPU.get(&here);
     loop {
         match PHASE.load(Ordering::Relaxed) {
-            PHASE_CTX => driver_yield(cpu),
-            PHASE_IPC => partner_recv(cpu),
+            PHASE_CTX => driver_yield(cpu, &here),
+            PHASE_IPC => partner_recv(cpu, &here),
             // Done — low-power WFI park (see `bench_driver`). In practice the
             // partner is blocked in its last `ipc_recv_and_yield` when the
             // driver finishes, so this arm is a defensive park, not the hot path.
@@ -455,15 +455,14 @@ fn bench_partner() -> ! {
     clippy::expect_used,
     reason = "trusted benchmark tasks yield only after scheduler start; NoCurrentTask is an invariant violation"
 )]
-fn driver_yield(cpu: &QemuVirtCpu) {
-    let here = crate::primary::require_primary();
+fn driver_yield(cpu: &QemuVirtCpu, here: &crate::primary::Access) {
     // SAFETY: per [ADR-0021] — `SCHED.as_mut_ptr()` is a checked raw access
     // (UNSAFE-2026-0013); no `&mut` to shared kernel state is live across the
     // cooperative switch. `yield_now` can only error with `NoCurrentTask`,
     // impossible once the scheduler has started. Audit: UNSAFE-2026-0014.
     unsafe {
         yield_now(
-            crate::SCHED.as_mut_ptr(&here),
+            crate::SCHED.as_mut_ptr(here),
             cpu,
             crate::activate_address_space,
         )
@@ -477,8 +476,7 @@ fn driver_yield(cpu: &QemuVirtCpu) {
     clippy::expect_used,
     reason = "trusted benchmark driver uses a statically provisioned SEND cap and a fixed ping-pong protocol"
 )]
-fn driver_send(cpu: &QemuVirtCpu) {
-    let here = crate::primary::require_primary();
+fn driver_send(cpu: &QemuVirtCpu, here: &crate::primary::Access) {
     let msg = Message {
         label: 0xBE0C,
         params: [0; 3],
@@ -491,11 +489,11 @@ fn driver_send(cpu: &QemuVirtCpu) {
     // crosses the switch. Audit: UNSAFE-2026-0014.
     unsafe {
         ipc_send_and_yield(
-            crate::SCHED.as_mut_ptr(&here),
+            crate::SCHED.as_mut_ptr(here),
             cpu,
-            crate::EP_ARENA.as_mut_ptr(&here),
-            crate::IPC_QUEUES.as_mut_ptr(&here),
-            crate::TABLE_A.as_mut_ptr(&here),
+            crate::EP_ARENA.as_mut_ptr(here),
+            crate::IPC_QUEUES.as_mut_ptr(here),
+            crate::TABLE_A.as_mut_ptr(here),
             BENCH_EP_CAP,
             msg,
             None,
@@ -511,17 +509,16 @@ fn driver_send(cpu: &QemuVirtCpu) {
     clippy::expect_used,
     reason = "trusted benchmark partner uses a statically provisioned RECV cap and a fixed ping-pong protocol"
 )]
-fn partner_recv(cpu: &QemuVirtCpu) {
-    let here = crate::primary::require_primary();
+fn partner_recv(cpu: &QemuVirtCpu, here: &crate::primary::Access) {
     // SAFETY: per [ADR-0021] — same raw-pointer discipline as `driver_send`;
     // `TABLE_B` is the partner's own table. Audit: UNSAFE-2026-0014.
     unsafe {
         ipc_recv_and_yield(
-            crate::SCHED.as_mut_ptr(&here),
+            crate::SCHED.as_mut_ptr(here),
             cpu,
-            crate::EP_ARENA.as_mut_ptr(&here),
-            crate::IPC_QUEUES.as_mut_ptr(&here),
-            crate::TABLE_B.as_mut_ptr(&here),
+            crate::EP_ARENA.as_mut_ptr(here),
+            crate::IPC_QUEUES.as_mut_ptr(here),
+            crate::TABLE_B.as_mut_ptr(here),
             BENCH_EP_CAP,
             crate::activate_address_space,
         )
@@ -543,11 +540,14 @@ fn partner_recv(cpu: &QemuVirtCpu) {
 /// `Relaxed` atomics: single-core and `syscall_entry` runs with IRQs masked, so
 /// entries are strictly serial — there is no concurrent access to order.
 #[inline]
-pub fn el0_roundtrip_tick(effect: SyscallEffect, is_bound: bool) -> SyscallEffect {
-    let here = crate::primary::require_primary();
+pub(crate) fn el0_roundtrip_tick(
+    effect: SyscallEffect,
+    is_bound: bool,
+    here: &crate::primary::Access,
+) -> SyscallEffect {
     // SAFETY: `CPU` / `CONSOLE` are initialised before `start()`; single-core
     // cooperative, IRQs masked in the SVC handler. Audit: UNSAFE-2026-0010.
-    let cpu = crate::CPU.get(&here);
+    let cpu = crate::CPU.get(here);
     let now = cpu.now_ns();
     let prev = EL0_PREV_NS.swap(now, Ordering::Relaxed);
     let n = EL0_ENTRY_COUNT.fetch_add(1, Ordering::Relaxed);
@@ -570,7 +570,7 @@ pub fn el0_roundtrip_tick(effect: SyscallEffect, is_bound: bool) -> SyscallEffec
     if n >= EL0_WARMUP + N_EL0_ROUNDTRIPS {
         let total = EL0_ACCUM_NS.load(Ordering::Relaxed);
         // SAFETY: as above — `CONSOLE` initialised before `start()`. UNSAFE-2026-0010.
-        let console = crate::CONSOLE.get(&here);
+        let console = crate::CONSOLE.get(here);
         let mut w = FmtWriter(console);
         let _ = writeln!(
             w,
