@@ -127,23 +127,32 @@ SECTIONS {
         "kernel: .bss load address must match the high-half offset")
     ASSERT(KERNEL_IMAGE_PHYS_BASE >= PMM_EXTENT_START,
         "kernel: image starts below the PMM RAM window")
-    /* All loaded sections belong to the physical reservation before the stack. */
+    /* The kernel sections must fit in the physical reservation before the stack. */
     KERNEL_IMAGE_PHYS_LIMIT = __stack_bottom - KERNEL_HH_OFFSET;
+    BOOT_STACK_PHYS_END = __stack_top - KERNEL_HH_OFFSET;
+    ASSERT(KERNEL_IMAGE_PHYS_LIMIT >= KERNEL_IMAGE_PHYS_BASE &&
+        BOOT_STACK_PHYS_END >= KERNEL_IMAGE_PHYS_LIMIT,
+        "kernel: boot stack must follow the reserved image")
     ASSERT(LOADADDR(.text) == KERNEL_IMAGE_PHYS_BASE &&
-        LOADADDR(.text) + SIZEOF(.text) <= KERNEL_IMAGE_PHYS_LIMIT,
+        LOADADDR(.text) <= KERNEL_IMAGE_PHYS_LIMIT &&
+        SIZEOF(.text) <= KERNEL_IMAGE_PHYS_LIMIT - LOADADDR(.text),
         "kernel: .text must fit in the reserved image before the boot stack")
     ASSERT(SIZEOF(.rodata) == 0 ||
         (LOADADDR(.rodata) >= KERNEL_IMAGE_PHYS_BASE &&
-         LOADADDR(.rodata) + SIZEOF(.rodata) <= KERNEL_IMAGE_PHYS_LIMIT),
+         LOADADDR(.rodata) <= KERNEL_IMAGE_PHYS_LIMIT &&
+         SIZEOF(.rodata) <= KERNEL_IMAGE_PHYS_LIMIT - LOADADDR(.rodata)),
         "kernel: .rodata must fit in the reserved image before the boot stack")
     ASSERT(SIZEOF(.data) == 0 ||
         (LOADADDR(.data) >= KERNEL_IMAGE_PHYS_BASE &&
-         LOADADDR(.data) + SIZEOF(.data) <= KERNEL_IMAGE_PHYS_LIMIT),
+         LOADADDR(.data) <= KERNEL_IMAGE_PHYS_LIMIT &&
+         SIZEOF(.data) <= KERNEL_IMAGE_PHYS_LIMIT - LOADADDR(.data)),
         "kernel: .data must fit in the reserved image before the boot stack")
     ASSERT(LOADADDR(.bss) >= KERNEL_IMAGE_PHYS_BASE &&
-        LOADADDR(.bss) + SIZEOF(.bss) <= KERNEL_IMAGE_PHYS_LIMIT,
+        LOADADDR(.bss) <= KERNEL_IMAGE_PHYS_LIMIT &&
+        SIZEOF(.bss) <= KERNEL_IMAGE_PHYS_LIMIT - LOADADDR(.bss),
         "kernel: .bss must fit in the reserved image before the boot stack")
-    ASSERT(ALIGN(__stack_top - KERNEL_HH_OFFSET, 4096) <= PMM_EXTENT_END,
+    ASSERT(BOOT_STACK_PHYS_END <= PMM_EXTENT_END &&
+        ALIGN(BOOT_STACK_PHYS_END, 4096) <= PMM_EXTENT_END,
         "kernel: image and page-rounded boot stack exceed the PMM RAM window")
 
     /DISCARD/ : {
