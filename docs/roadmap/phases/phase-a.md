@@ -1,5 +1,9 @@
 # Phase A — Kernel core on QEMU `virt`
 
+**Closed 2026-04-21.** [A6 review](../../analysis/reviews/business-reviews/2026-04-21-A6-completion.md) · [Five recorded tasks](../../analysis/tasks/phase-a/README.md)
+
+This is the original single-core plan. Use the request and reply as the portable regression at [D8](phase-d.md#milestone-d8--qemu-parity-on-pi-4) and [H](phase-h.md). The MMU-off scope and opening questions describe the original milestone. [B0](phase-b.md) took up the exit hygiene.
+
 **Exit bar:** Two kernel tasks exchange IPC messages under capability control, scheduled cooperatively, running on QEMU `virt` aarch64.
 
 **Scope:** Single-core. MMU-off. No userspace. Everything runs in the kernel crate. The BSP is only [`bsp-qemu-virt`](../../../bsp-qemu-virt/). The goal is to get the *kernel's internal structure* right before adding the address-space / userspace / multi-core complexity that later phases layer on.

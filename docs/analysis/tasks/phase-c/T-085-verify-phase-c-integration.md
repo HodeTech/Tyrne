@@ -7,7 +7,7 @@
 - **date_done:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-084](T-084-complete-cross-core-memory-protocol.md)
-- **Informs:** [Phase C closure](../../../roadmap/phases/phase-c.md#phase-c-closure), [T-086](../phase-d/T-086-decide-pi4-boot-flow.md) as a comparison baseline and [D8 hardware parity](../../../roadmap/phases/phase-d.md#milestone-d8--qemu-parity-on-pi-4)
+- **Informs:** [Phase C closure](../../../roadmap/phases/phase-c.md#phase-c-closure), [T-086](../phase-d/T-086-decide-pi4-boot-flow.md) as a comparison baseline and [D8 hardware parity](../../../roadmap/phases/phase-d.md#milestone-d8--qemu-parity-on-pi-4), [T-090](../phase-e/T-090-decide-fixed-services.md) as the service baseline
 - **ADRs required:** none beyond the Accepted milestone decisions; changed designs require their own decision
 
 ---

@@ -1,65 +1,32 @@
 # Phase I — Mobile
 
-**Exit bar:** First prototype boot on phone-class hardware with a display and minimal input, demonstrating that Tyrne can host a phone-style device shell.
-
-**Scope:** The long-horizon stretch. Years away. This file is a sketch; detail grows as Phase I approaches.
-
-**Out of scope:** A shippable phone OS (that is a project in itself); app ecosystem; cellular (heavily blob-dependent).
-
----
+**Stretch goal.** After F, G and H, demonstrate a physical phone-class prototype that displays a useful screen, responds to touch and reports battery state across sleep and wake. The first prototype excludes cellular, app distribution and a consumer release. The [port contract](phase-h.md#common-port-contract) supplies the starting point.
 
 ## Milestone I1 — ARM64 mobile SoC evaluation and target choice
 
-Pick a target SoC that is approachable (community-supported, documented) and commit to a specific device model.
+Accept [the target decision](#adr-i1-mobile-target). Compare candidate devices using documented boot access, recovery, availability, power controls, display and touch information, firmware provenance and prior port experience. Select an exact model with a compliant path and spare recovery media. A development board can retire individual risks. Final credit requires the declared mobile device.
 
-### Candidates
-
-- **PinePhone / PinePhone Pro** — Allwinner / Rockchip SoCs; good Linux community support; well-documented.
-- **Volla / Murena** phones — generally Qualcomm Snapdragon; blob-heavy for Wi-Fi / modem.
-- **Experimental / developer boards** with mobile-class CPUs (Rockchip RK3588, MediaTek MT8195).
-
-### Sub-breakdown
-
-1. **[ADR-I1-mobile-target](#adr-i1-mobile-target) — Mobile target.** Specific device, specific SoC, exhaustive list of required peripherals, policy on required blobs.
-2. **Availability survey** — prices, lead times, reliability of the supply.
-3. **Prior-art survey** — who else has built non-Linux kernels on this SoC family; what they learned.
+Require an observable cold boot, isolated service exchange and a working recovery method before panel integration. Stop if a required proprietary component would violate the project [principles](../../standards/architectural-principles.md#p7--no-proprietary-blobs).
 
 ## Milestone I2 — Display + touch stack
 
-A display panel writes pixels; a touch panel reports events; these compose into a minimal interactive surface.
+Accept [the display decision](#adr-i2-display-stack). Choose the smallest appropriate display path and explicitly assign panel, input and composition access. Reuse F2 bus contracts where applicable. Deliver display and touch drivers and a typed input service.
 
-### Sub-breakdown
-
-1. **[ADR-I2-display-stack](#adr-i2-display-stack) — Display stack architecture.** Framebuffer vs. compositor vs. direct-panel. Probably direct-panel + a tiny software compositor for Phase I.
-2. **Display driver** for the chosen panel.
-3. **Touch driver** (often I2C-attached; reuses F2 work).
-4. **Input service** mapping raw touch events to typed events.
+Show a readable local status view with visible touch feedback. Check edge targets, orientation, cancellation, repeated input, a missing input service and response time under load. Verify contrast, legible text, touch target size and a state indicator that does not rely on color alone. Record display memory and latency.
 
 ## Milestone I3 — Power management
 
-Mobile requires battery-aware CPU scaling, suspend / resume, screen blanking, aggressive idle. This is large and cross-cutting.
+Accept [the power decision](#adr-i3-power-management). Define allowed sleep states, wake sources, timer behavior, device quiescence, battery measurement and any frequency or scheduler changes. Revisit capability and buffer lifetimes over suspend.
 
-### Sub-breakdown
-
-1. **[ADR-I3-power-management](#adr-i3-power-management) — Power management scope.** What levels (idle, suspend-to-RAM, hibernate) and what invariants.
-2. **Scheduler integration** — CPU-frequency hints, big.LITTLE awareness if the SoC has it.
-3. **Battery service** — SoC-specific PMIC driver + SOC / voltage monitoring.
-4. **Wake sources** — timer, touch, modem (if applicable).
+Record idle and active consumption with a named method. Exercise repeated screen blank, sleep, timer and touch wake, low battery indication and unavailable battery data. Verify time continuity, service state, input responsiveness and bounded resource use after each cycle. Document recovery from a failed resume.
 
 ## Milestone I4 — First prototype boot
 
-The device runs Tyrne, shows a screen, responds to touch, reports battery status. It is not a product; it is a demonstration that the kernel can host such a product.
-
-### Sub-breakdown
-
-1. **Integration** of I1–I3 into one image.
-2. **Demonstration application** — something simple (clock, battery monitor).
-3. **Photographs / video** for record.
-4. **Business review** — honest assessment of what remains to go from prototype to device.
+Combine I1–I3 into one reproducible image. From power-off, show the status view, respond visibly to input, report battery state, sleep and return to service. Compare observed latency and energy with predeclared budgets. Repeat on the recorded configuration and retain a trace plus photographs or video with private information removed.
 
 ### Phase I closure
 
-The mobile milestone is explicitly a stretch goal. Reaching I4 makes Tyrne a credible mobile-capable kernel, not a consumer product.
+Review the operator journey, failures, accessibility observations, power evidence, restoration guide and remaining product gaps. Report exactly which device and features were demonstrated. [J](phase-j.md) is independently optional.
 
 ## ADR ledger for Phase I
 
@@ -73,7 +40,6 @@ The mobile milestone is explicitly a stretch goal. Reaching I4 makes Tyrne a cre
 
 ## Open questions carried into Phase I
 
-- Whether "mobile" for Tyrne is a phone, a tablet, or both.
-- Cellular modem support (likely never in this project; use devices without built-in modems or with open modems).
-- Audio stack (not covered in I1–I4; a separate ADR or a future phase).
-- Long-term positioning: is Tyrne a security-first *phone OS*, or does the smart-home deployment remain the primary face?
+- **I1** decides whether a handset or equivalent phone-class development device can meet the demonstration. Recheck availability when work is selected.
+- **I2 and I3** set measurable touch, readability, power and wake budgets against that device.
+- **I4 review** decides whether further mobile work serves the home-device goal. Audio, cellular and broader packaging require separate scope decisions.

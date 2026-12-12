@@ -1,5 +1,7 @@
 # Phase C — Multi-core
 
+**Handoff.** Use the [integrated source](../../analysis/reports/2026-12-12-pr51-merged-source.md#hardware-handoff) for [D8](phase-d.md#milestone-d8--qemu-parity-on-pi-4) and the [service gate](phase-e.md). The ordinary cooperative demo and the dedicated multicore guests provide different evidence. Retained ownership, a fixed CPU set and terminal exhaustion must be reconsidered before dynamic use. [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md) preserves the physical comparison requirement.
+
 Phase C extends the reviewed single-core kernel to concurrent execution on QEMU `virt`. This plan separates secondary rendezvous, shared-state ownership, asynchronous execution, remote IPC and memory reclamation so each new exposure has a prerequisite and observable verification.
 
 > **Closed 2026-12-12.** The maintainer merged [PR 51](https://github.com/HodeTech/Tyrne/pull/51) and authorized completion. [All nine tasks](../../analysis/tasks/phase-c/README.md) are Done. The [merged-source verification](../../analysis/reports/2026-12-12-pr51-merged-source.md) records the exit evidence, limits and handoff to [Phase D](phase-d.md). See [current focus](../current.md).

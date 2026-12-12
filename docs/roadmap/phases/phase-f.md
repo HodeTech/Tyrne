@@ -1,98 +1,50 @@
 # Phase F — Smart-home deployment
 
-**Exit bar:** A real physical device in the maintainer's smart-home setup runs Tyrne as its firmware, communicating with a hub (Matter controller or MQTT broker) and reacting to real events.
+**Exit bar.** One physical Tyrne device exchanges state and authorized commands with the maintainer's local hub and runs for seven uninterrupted days. Prove update and recovery first. Keep the first use case local, reversible and observable. Cloud services, voice control and a general consumer product remain outside this phase.
 
-**Scope:** The project's reason to exist. The plumbing from Phase E gets specialized drivers; one or more smart-home protocols are selected; the first deployable device is built.
+## Execution order
 
-**Out of scope:** A generic smart-home platform for others to use (possible long-term but not in this phase); voice assistants; cloud connectivity.
+Enter after [Phase E](phase-e.md). Start with a disconnected bench. Prefer a sensor with a visible status indicator and a reversible command such as a sampling interval change. Decide the actual device, power source, expected event rate, failure behavior and hub during planning. Do the mechanical and software assembly for F4 in the lab. Under [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md), **F5 precedes F4 field use**.
 
----
+| Checkpoint | Required before proceeding |
+|---|---|
+| Disconnected prototype | F1 and F2 observations, defined safe state, bounded resource use and repeatable recovery by the operator |
+| First hub trial | Offline F3 selection, E6 board link, preliminary G5 review, reviewed G2 primitives, protected channel including G3 when applicable and any relied-on G1 evidence |
+| Installation | Successful F3 lab trial, F5 recovery on the target configuration, reviewed release and restoration instructions, explicit operator go-ahead |
+| Closure | F4 field record and G5 feedback handoff. Final G5 review follows the observation period. |
 
 ## Milestone F1 — GPIO driver on Pi 4
 
-GPIO control on BCM2711. Fundamental because most smart-home peripherals (sensors, relays, LEDs) sit on GPIO pins.
-
-### Sub-breakdown
-
-1. **[ADR-F1-gpio-service](#adr-f1-gpio-service) — GPIO service interface.** Pin granularity, capability per pin vs. per bank; direction / pull-up / drive-strength configuration.
-2. **`tyrne-driver-gpio-bcm2711`** driver task.
-3. **Client library** `tyrne-gpio` with typed pin handles.
-
-### Acceptance criteria
-
-- The filed record for [ADR-F1-gpio-service](#adr-f1-gpio-service) is Accepted.
-- Driver toggles a GPIO pin observable externally (an LED, a scope).
+Accept [the GPIO service interface](#adr-f1-gpio-service). Allocate pins explicitly and account for the serial console and other owners. Deliver a userspace driver and typed client. Verify an externally observable state change, refusal outside the granted range and the documented initial and failure states after restart.
 
 ## Milestone F2 — I2C and SPI drivers
 
-Most smart-home sensors use one of these. Covers the BCM2711 peripherals.
-
-### Sub-breakdown
-
-1. **[ADR-F2-i2c-service](#adr-f2-i2c-service) — I2C service interface.**
-2. **[ADR-F2-spi-service](#adr-f2-spi-service) — SPI service interface.** (Separate ADR because of different capability semantics — SPI has chip-select per device, I2C has addresses.)
-3. **Drivers** `tyrne-driver-i2c-bcm2711`, `tyrne-driver-spi-bcm2711`.
-4. **Test clients** that read a known sensor (e.g., BME280 on I2C, an MCP SPI flash) to verify end-to-end.
-
-### Acceptance criteria
-
-- ADRs Accepted.
-- One real I2C sensor read returns plausible values.
-- One real SPI device read returns plausible values.
+Accept separate [I2C](#adr-f2-i2c-service) and [SPI](#adr-f2-spi-service) decisions. Specify address and chip-select authority, transaction limits and timeout recovery. Read a known I2C sensor and a known SPI device on real hardware. Compare each with a reference value or documented tolerance. Exercise a missing peripheral and demonstrate that a healthy client can still progress.
 
 ## Milestone F3 — Protocol choice (Matter / MQTT / both)
 
-The smart-home communication protocol. Matter is the modern open standard; MQTT is the lightweight alternative.
+**Offline selection.** Accept [the smart-home protocol](#adr-f3-smart-home-protocol) against actual hub interoperability, available libraries, dependency review, memory and power budgets, commissioning and device removal. Pick the smallest supported protocol set. Record the required [G evidence](phase-g.md#deployment-prerequisites) before connecting.
 
-### Sub-breakdown
-
-1. **[ADR-F3-smart-home-protocol](#adr-f3-smart-home-protocol) — Smart-home protocol.** Weighed by: open-source library availability, power profile, interop with the maintainer's existing hub, security posture.
-2. **Implementation** — either a port of an existing Rust crate (preferred) or a minimal subset implementation from scratch (accepted cost).
-3. **Security review** of the protocol implementation per [`analysis/reviews/security-reviews/`](../../analysis/reviews/security-reviews/).
-
-### Acceptance criteria
-
-- The filed record for [ADR-F3-smart-home-protocol](#adr-f3-smart-home-protocol) is Accepted.
-- End-to-end: Tyrne device sends a heartbeat / state update to a real hub.
-
-## Milestone F4 — First smart-home device
-
-A chosen device — e.g., a temperature sensor node, a smart plug, an environmental monitor — running Tyrne as its full firmware.
-
-### Sub-breakdown
-
-1. **Device choice** — specific hardware with power and mechanical suitability.
-2. **Integration** — wiring F1–F3 together into a coherent application running on Pi 4 hardware.
-3. **Reliability test** — 7-day uptime under realistic load without crashes or memory growth.
-4. **Guide** `docs/guides/first-smart-home-device.md`.
-5. **Business review** — the first real "production" deployment.
-
-### Acceptance criteria
-
-- Device runs 7 days uninterrupted.
-- Its state is reflected in the hub and reacts to commands.
-- Guide reproducible.
+**Isolated hub trial.** After the prerequisites pass, use a lab peer with the chosen protocol. Show a heartbeat and actual sensor state on a real hub. Observe a permitted command, an unavailable peer, reconnection, duplicate events and stale-state indication. Document identity and authorization checks, expected operator feedback and a separate review of the protocol implementation. A successful TCP exchange alone leaves F3 open.
 
 ## Milestone F5 — Secure field update
 
-A deployed device runs Tyrne as its firmware (F4) with a 7-day-uptime expectation; there must be a way to deliver a new kernel/userspace image to an already-running device without a physical re-flash. This milestone establishes that path. Scope is sketched at a high level here; the detailed mechanism is deferred to its own ADR.
+Use a bench device matching the intended deployment, including firmware, storage, layout, keys appropriate to the test environment and the actual boot chain. No installed F4 system is needed. Accept [the field update decision](#adr-f5-field-update) covering delivery, update authority, protected metadata, trust root, version policy, activation and recovery. Reconcile storage with E4 and E5. D5's RAM layout does not select the persistent slot format.
 
-### Sub-breakdown (high level — detail deferred to ADR)
+- Deliver a candidate to a running device without a physical reflash. Authenticate it with reviewed primitives before activation. Verify rejected candidates leave the active image unchanged.
+- Stage in the inactive A/B slot. Confirm a valid new image only after defined health checks and a successful reboot. Demonstrate automatic return to the known-good slot after a failed boot.
+- Rehearse interrupted delivery and activation, loss of power during a controlled lab test, and operator restoration. Record booted versions, retained state, attempt limits and time to recovery. Resolve the difference between authorized recovery and unacceptable version rollback.
+- Preserve a repeatable record for the release configuration. Recheck any deployment differences before installation. Keep the trial on the bench if any required trust or recovery assumption is unresolved.
 
-1. **[ADR-F5-field-update](#adr-f5-field-update) — Field-update / OTA scheme.** High-level scope only at plan time; the design is deferred to the ADR itself. It must cover, at minimum:
-   - **Image transport** — how a new image reaches the device (pulled over the network service from E6, or staged via the storage service from E4; the choice and its trust assumptions).
-   - **Image verification before activation** — signature and/or measurement verification of the candidate image against a trusted key/manifest before it is allowed to become the active image. Ties directly into the cryptographic primitives (Phase G's crypto ADR, [ADR-G2-crypto-crate](phase-g.md#adr-g2-crypto-crate)) and measured-boot work in Phase G (G1 / G2); F5 may have to pull those forward or ship a minimal verifier and harden it in G.
-   - **A/B (dual-bank) image layout with automatic rollback** — two image slots so an update is written to the inactive slot and only made active after it boots and passes a health check; a failed boot rolls back to the last-known-good slot automatically (boot-counter / watchdog discipline).
-   - **Update-authority capability model** — which capability authorizes triggering an update and writing the inactive slot, so "who may push an image to this device" is an explicit, capability-gated decision rather than ambient authority.
+## Milestone F4 — First smart-home device
 
-### Acceptance criteria (provisional)
+Install the qualified device after the preceding checkpoints. Record the configuration, placement, telemetry interval, expected readings, permitted commands, outage behavior, operating budgets and removal path in `docs/guides/first-smart-home-device.md`.
 
-- The filed record for [ADR-F5-field-update](#adr-f5-field-update) is Accepted.
-- A new image can be delivered to a running device, verified, activated on the next boot, and automatically rolled back if it fails to come up — demonstrated end-to-end on Pi 4 hardware.
+Run for **seven uninterrupted days** under representative load. Record boot continuity, memory use, drops, latency, disconnects and recovery. Require no crash, unplanned restart or unexplained memory growth. Confirm that real events reach the hub and approved commands produce the expected change. A gap in continuity evidence, changed candidate or restart requires a new measured window. Preserve failed attempts. Rehearse disruptive tests separately on the bench.
 
 ### Phase F closure
 
-Milestone F4 is a genuine milestone: Tyrne becomes real when this ships. Subsequent phases tighten the security story (Phase G) and expand the platform base (Phase H).
+Review the physical installation, reproducible guide, field record and rollback evidence. Pass observed failures, operator experience and corrected assumptions to G5. Record the limits of the specific device and environment. A successful trial makes no general product claim.
 
 ## ADR ledger for Phase F
 
@@ -110,7 +62,6 @@ The former tentative-number workflow is superseded by the dated identity workflo
 
 ## Open questions carried into Phase F
 
-- **Wi-Fi on Pi 4.** The Broadcom Wi-Fi chip requires proprietary firmware; Tyrne's policy rejects blobs. Options: use Ethernet instead on Pi 4 (simplest), use USB Wi-Fi dongles with open-source firmware, or accept a documented exception for firmware that lives outside the kernel (in-scope for an ADR).
-- **Battery operation.** Power-management is substantial; may belong in Phase I alongside mobile.
-- **Encryption at rest** on device storage — crosses into Phase G.
-- **Field update / OTA (F5).** How much of the verification stack (signatures, measured boot) must land in F5 versus being pulled forward from Phase G (G1 / G2). Whether the A/B dual-bank layout is decided here or in the Pi 4 memory-layout ADR ([ADR-D5-pi4-memory-layout](phase-d.md#adr-d5-pi4-memory-layout)). What the trust root for the update-signing key is, and where it lives on-device. Whether the update path reuses the E6 network service or the E4 storage service for transport.
+- **F1–F2** choose the sensor, power budget and enclosure. Battery operation needs separate power evidence. Keep wired networking for the first installation.
+- **F3 and preliminary G5** decide what must persist, whether storage protection is needed and how an operator removes the device.
+- **F5** decides the transport, persistent A/B layout, update authority, key lifecycle and recovery policy. Reopen E storage or G primitives if their guarantees are insufficient.

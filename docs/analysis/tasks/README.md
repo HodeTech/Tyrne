@@ -19,6 +19,10 @@ tasks/
 
 Task IDs (`T-NNN`) are sequential **across the whole project**, not restarted per phase. The phase folder structure is for reading convenience, not for namespacing IDs.
 
+**Selection · 2026-12-13.** [D1](phase-d/README.md) remains selected. D3 and D7 are the next board drafts. [E0](phase-e/README.md) is the conditional QEMU path. See [current focus](../../roadmap/current.md) and the [selection rules](../../roadmap/execution.md#choose-the-next-experiment).
+
+## Historical checkpoints
+
 **Phase B.2 Track B.2-1 (2026-10-12):** The [approved eight-step sequence](phase-b2/README.md) is merged in [PR #48](https://github.com/HodeTech/Tyrne/pull/48), including optional T-036 and prerequisite T-037. T-030–T-037 are Done with date_done 2026-10-12 and explicit maintainer authorization. Each step has two fresh rounds and verified corrections; first-main CI and default-branch performance dispatch passed. The [post-merge retrospective](../reviews/business-reviews/2026-10-12-phase-b2-track1-completion.md) records completion and remaining scope. Phase B.2 stays Active with 38 tasks remaining; HIGH T-038 is the next Ready candidate, not started.
 
 **Phase B.2 Track B.2-2 (2026-10-16):** Track B.2-2 / T-045–T-056 is Done after maintainer-authorized [PR49](https://github.com/HodeTech/Tyrne/pull/49) merge and verified first-main gates. The [completion retrospective](../reviews/business-reviews/2026-10-16-phase-b2-track2-completion.md) records all twelve delivered tasks, 161 checked criteria, completed evidence-retention maintenance and source-bound validation. Phase B.2 has 20 Done / 19 Ready / 7 Draft tasks; 26 remain unimplemented. HIGH T-038 is next, Ready and unstarted. Track B.2-1 remains Done; Phase B.2 stays Active and continues to gate C/D.

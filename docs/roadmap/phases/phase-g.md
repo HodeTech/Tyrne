@@ -1,117 +1,53 @@
 # Phase G — Security maturation
 
-**Exit bar:** Measured boot where hardware permits, cryptographic primitives available, TLS usable by network services, and a formal-verification pilot on a core primitive. Security posture becomes demonstrable rather than aspirational.
+**Exit bar.** Demonstrate measured boot on supported hardware, a reviewed TEE interface and implementation, reviewed cryptographic services, protected networking, a machine-checked invariant and a revised threat model grounded in the deployment. Keep evidence specific to the implementation and target. Whole-kernel proof and certification are outside this phase.
 
-**Scope:** The "high assurance" claim of [ADR-0001](../../decisions/0001-microkernel-architecture.md) turns into shipped features. May overlap with Phase F if Phase F needs crypto before this phase formally starts.
+## Deployment prerequisites
 
-**Out of scope:** Verifying the whole kernel (far horizon); hardware security modules (depends on hardware choice); certification.
+After [E](phase-e.md), prepare assurance alongside the [F lab work](phase-f.md#execution-order). The first G5 assessment uses the proposed deployment. Its final revision uses what actually happened. [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md) makes the distinction explicit.
 
----
+| Before | Evidence to record |
+|---|---|
+| Connected F3 trial | Preliminary G5 review of the device, operators, data, identities, retention, recovery and dependencies. Approved G2 subset including randomness and key handling. Validate the selected protected channel with its actual peer. Require G3 for TLS or DTLS, plus G1 wherever relied on. |
+| F5 activation | Review update authority, signature verification, version and recovery policy, the actual root of trust and the evidence available at boot. Repeat relied-on G1 checks. No temporary unreviewed verifier. |
+| F4 installation | Repeat applicable checks for the installation, reconcile lab differences and rehearse removal and recovery. An unresolved required primitive or platform guarantee blocks the trial. |
+| G closure | Require all milestones below, including the G4 pilot and the final G5 assessment with field observations. A smaller deployment subset cannot close G. |
 
 ## Milestone G1 — Measured boot
 
-On hardware that supports it (Pi 4 via its secure-boot chain, or a future board with TPM / secure element), extend the boot flow to measure each stage.
+Accept [the boot measurement decision](#adr-g1-boot-measurement). Establish the actual chain of custody, trusted starting point, measurement scope, storage, verifier and unsupported stages. Distinguish verifying an image before use from recording what was loaded. Neither a firmware setting nor a digest printed by an already running kernel suffices.
 
-### Sub-breakdown
-
-1. **[ADR-G1-boot-measurement](#adr-g1-boot-measurement) — Boot measurement scheme.** PCR-like registers, event log, chaining algorithm (SHA-256 vs. -384), where measurements are stored.
-2. **BSP integration** — measurement computed for the kernel image before `kernel_entry`; recorded somewhere the kernel can query.
-3. **Verification path** — a post-boot service that reads the measurement log and compares against expected values (signed manifest).
-
-### Acceptance criteria
-
-- The filed record for [ADR-G1-boot-measurement](#adr-g1-boot-measurement) is Accepted.
-- Measurement log produced on a supported board and inspectable from userspace.
+On a supported physical target, produce an ordered measurement log including the kernel before entry. Make the log available to an authorized userspace verifier, compare it with a trusted manifest and demonstrate a detectable mismatch. If Pi 4 cannot support the claim, document that limit and use a qualified target. Report the gap on Pi 4 explicitly.
 
 ## Milestone G1.5 — TEE support in the HAL
 
-Introduce a Trusted Execution Environment trait in `tyrne-hal` and a BSP implementation where the hardware offers ARM TrustZone or an equivalent. This is one of the four "AI-readiness" hooks mandated by [ADR-0015](../../decisions/0015-ai-integration-stance.md); it also stands on its own for non-AI use (secrets protection, boot attestation, high-assurance crypto containment).
-
-### Sub-breakdown
-
-1. **ADR — TEE trait surface.** What operations (enter / exit, attested message exchange, key sealing), what errors, what capability model for granting TEE access.
-2. **BSP implementation** for whichever target is chosen first (Pi 4 TrustZone via Pi firmware is plausible; QEMU has `-machine virt,secure=on`; Jetson has its own chain).
-3. **Integration with G1** — boot measurements can be sealed to the TEE for attestation.
-4. **Security review** per [`analysis/reviews/security-reviews/`](../../analysis/reviews/security-reviews/).
-
-### Acceptance criteria
-
-- TEE trait in `tyrne-hal` with at least one BSP impl.
-- Security review recorded; attestation flow documented.
-- Usable independently by Phase G2 (crypto) and — later — by Phase J6 (confidential inference).
-
-### Why this pairs with G1
-
-Measured boot and TEE are complementary: measured boot proves what was loaded, TEE protects what runs. Doing them together lets both land with a single security review and a consistent attestation model.
+Under [ADR-0015](../../decisions/0015-ai-integration-stance.md), decide the TEE trait, capability surface, provider, failure model and attestation scope in a separate ADR. Review the firmware boundary and any relationship to G1. Require at least one supported BSP implementation, an independent security review and a documented, reproducible attestation flow. Show a useful non-AI operation and an unavailable-provider outcome. Emulation may test the interface. Hardware-backed claims need physical evidence.
 
 ## Milestone G2 — Cryptographic primitives
 
-A crypto crate with audited implementations: hash (SHA-2, SHA-3), AEAD (ChaCha20-Poly1305, AES-GCM), signature (Ed25519, ECDSA P-256), random-bytes source.
+Accept [the crypto selection](#adr-g2-crypto-crate). Inventory the required hashes, authenticated encryption, signatures and randomness. Document dependency provenance, review scope, timing assumptions, initialization, key ownership, rotation and failure behavior. Avoid new hand-written primitives without explicit justification.
 
-### Sub-breakdown
-
-1. **[ADR-G2-crypto-crate](#adr-g2-crypto-crate) — Crypto crate choice.** RustCrypto crates vs. one curated alternative vs. in-tree impls. Auditability, formal guarantees where applicable, no-std support.
-2. **`tyrne-crypto`** — the crate that wraps the chosen primitives with Tyrne-native types (`Hash`, `Key`, `Signature`, `Nonce`).
-3. **Security review** per [`analysis/reviews/security-reviews/`](../../analysis/reviews/security-reviews/) — mandatory for every primitive.
-4. **Constant-time audit** — where timing side channels matter, document which paths are constant-time and which are not.
-
-### Acceptance criteria
-
-- The filed record for [ADR-G2-crypto-crate](#adr-g2-crypto-crate) is Accepted.
-- Each primitive's security review recorded.
-- No primitive is in-tree hand-rolled without explicit justification.
+Require independent review per primitive, reference vectors, rejection cases and unavailable-randomness behavior for each supported build. Expose the reviewed subset to the relevant services. Publish which use cases each result covers.
 
 ## Milestone G3 — TLS / DTLS
 
-For network services (Phase E6) to talk securely. Probably `rustls` if `no_std + alloc` works; otherwise a curated alternative.
+Accept [the library and placement decision](#adr-g3-tls-library) against E6, G2 and the F3 protocol. Record service isolation, credential handling, time assumptions, peer identity, version policy, dependency maintenance and memory limits.
 
-### Sub-breakdown
-
-1. **[ADR-G3-tls-library](#adr-g3-tls-library) — TLS library choice.** rustls (preferred), mbedtls, in-tree. Covers version-pinning, maintenance, supply-chain posture.
-2. **Integration** with the network service from E6.
-3. **Test** — TLS 1.3 handshake with a known server.
-
-### Acceptance criteria
-
-- The filed record for [ADR-G3-tls-library](#adr-g3-tls-library) is Accepted.
-- Network service completes a TLS handshake and exchanges encrypted data.
+Demonstrate a TLS 1.3 handshake and encrypted data exchange with a known peer, identity rejection and bounded recovery after disconnect. Verify any selected datagram mode separately. F3 may use a reviewed protocol-specific protected channel. G3 remains required for G closure.
 
 ## Milestone G4 — Formal verification pilot
 
-Pick one kernel primitive — probably the capability table's derivation/revocation logic — and specify-and-verify it with Kani / Creusot / some tool suited to Rust.
-
-### Sub-breakdown
-
-1. **[ADR-G4-verification-tool](#adr-g4-verification-tool) — Verification tool choice.** What tool for what scope; how it interacts with the build.
-2. **Specification** of the chosen primitive's invariants in machine-checkable form.
-3. **Proof** (or counterexamples that correct the implementation).
-4. **CI integration** — verification runs per-commit on the verified subset.
-
-### Acceptance criteria
-
-- The filed record for [ADR-G4-verification-tool](#adr-g4-verification-tool) is Accepted.
-- At least one invariant proved on a real kernel primitive.
-- CI fails if the verification breaks.
+Accept [the verification tool decision](#adr-g4-verification-tool). Choose one real primitive and a precise invariant. Pin the tool and assumptions, document bounds and exclusions, review counterexamples and retain the reproducible proof. Exercise a failing fixture and make CI fail on a broken invariant. Report exactly which property and implementation are covered. Required tooling or CI changes need their own approvals.
 
 ## Milestone G5 — Threat model v2
 
-Revisit the threat model from [`security-model.md`](../../architecture/security-model.md) with the experience accumulated through Phases A–F. Some threats will have moved from "out of scope" to "in scope"; some will be deprecated.
+**Before connected use**, record a provisional assessment and decisions for [the prerequisites](#deployment-prerequisites). Identify the consequences of losing a peer, storage, power or update support. Assign an owner to every open requirement. Repeat the assessment on relevant changes.
 
-### Sub-breakdown
-
-1. **Review of the existing threat model** against Phase F deployment learnings.
-2. **[ADR-G5-threat-model-v2](#adr-g5-threat-model-v2) — Threat model v2.** Explicit supersession of security-model's Phase-1 threat statements where warranted.
-3. **`security-model.md` update** to reflect v2 (standards-update skill + ADR-first discipline).
-
-### Acceptance criteria
-
-- The filed record for [ADR-G5-threat-model-v2](#adr-g5-threat-model-v2) is Accepted.
-- `security-model.md` updated.
-- Business review captures "what the deployment taught us about the model."
+**After the field window**, reconcile the assessment with F4 observations and F5 recovery results. Accept [the threat model revision](#adr-g5-threat-model-v2), identify any decisions that need formal supersession and update the [security model](../../architecture/security-model.md). Record lessons, residual limitations and release implications in the business review.
 
 ### Phase G closure
 
-Business review. Tyrne now has the security engineering to back the "high assurance" claim at a level beyond process.
+Check every milestone against the final source and qualified hardware. Attach the service and platform applicability matrix, the proof scope and the revised model. Retain unsupported configurations as explicit limitations. Revisit exposure-specific requirements whenever an earlier phase changes a trust boundary.
 
 ## ADR ledger for Phase G
 
@@ -129,11 +65,13 @@ The former tentative-number workflow is superseded by the dated identity workflo
 
 ## Open questions carried into Phase G
 
-- Whether verification is a standing practice after G4 or a one-off pilot.
-- How deeply to audit crypto dependencies we do not own.
-- Whether TLS lives in the network service or in its own crypto service (likely its own service for capability-scope reasons).
+- **G1 and G1.5** identify genuine measurement and isolation providers with acceptable firmware dependencies.
+- **G2 and G3** decide primitive coverage, review depth and where peer credentials live. Recheck when a provider changes.
+- **G4** sets the pilot's ongoing maintenance and criteria for extending proof coverage.
 
----
+## Reading the July inventory
+
+Reconcile the historical invariant and verification candidates at G4, the policy questions at preliminary G5 and the platform documentation at G1 or the first affected port. Earlier exposures still trigger the appropriate review immediately. Record the outcome against the current source before repeating any old action.
 
 ## Review-derived work items (2026-07-15 full-repository review)
 

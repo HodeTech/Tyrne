@@ -1,60 +1,75 @@
 # Phase plan
 
-Ten phases plus a short consolidation bridge ([Phase B.2](phase-b2.md)), in rough execution order. Each phase is a separate file so detail can grow without any single document becoming unnavigable.
+[Current focus](../current.md) · [How to choose and verify work](../execution.md) · [Task index](../../analysis/tasks/README.md) · [Strategic review](../../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md)
 
-The plan is a **sequence**, not a schedule: there are no dates. Later phases are sketched at lower resolution than earlier ones; detail appears as its turn approaches. The *why* behind the whole system lives in [ADR-0013](../../decisions/0013-roadmap-and-planning.md).
+Tyrne aims to run a useful device in a real home. The next two questions are whether a Pi 4 can reliably enter our code and whether small userspace services can work together. The plan keeps these results independently testable.
 
 ## Phase index
 
-| Phase | Title | Detail level | Exit bar |
-|-------|-------|--------------|----------|
-| [A](phase-a.md) | Kernel core on QEMU `virt` | Detailed | Two kernel tasks exchange IPC messages under capability control on QEMU. |
-| [B](phase-b.md) | Real userspace | Detailed | A userspace task runs in its own address space and makes syscalls. |
-| [B.2](phase-b2.md) | Consolidation & hardening (bridge) | Detailed | CI enforces every claimed gate; docs reflect Phase B's closure; the review-surfaced correctness/robustness/quality defects are fixed. **Mandatory gate before Phase C** (and D), per [ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md); the gate passed on 2026-12-12. |
-| [C](phase-c.md) | Multi-core | Detailed | Preemptive execution on two or more cores with cross-core IPC, translation completion and safe backing reuse. |
-| [D](phase-d.md) | Raspberry Pi 4 (first real hardware) | Detailed | `bsp-pi4` boots on a real Pi 4 at feature parity with QEMU virt. |
-| [E](phase-e.md) | Driver model and essential services | Medium | Userspace drivers + log + storage + filesystem + network services composed. |
-| [F](phase-f.md) | Smart-home deployment | Medium | A real Tyrne-firmware device running in the maintainer's smart home. |
-| [G](phase-g.md) | Security maturation | Medium | Measured boot, cryptography primitives, TLS, first formal-verification pilot. |
-| [H](phase-h.md) | Platform expansion | Light | `bsp-pi5`, `bsp-jetson` (CPU-only), first RISC-V BSP. |
-| [I](phase-i.md) | Mobile | Light | First prototype boot on phone-class hardware. |
-| [J](phase-j.md) | AI-native userspace layer (opt-in) | Sketch | Optional AI-integrated features running entirely in userspace above the kernel's trust boundary. Per [ADR-0015](../../decisions/0015-ai-integration-stance.md). |
-
-**Where we are (2026-12-12).** [Phase B.2 closed](../../analysis/reports/2026-12-12-pr50-merged-source.md) at `ad62fca`. [Phase C closed](../../analysis/reports/2026-12-12-pr51-merged-source.md) at `c9f97e2`. [Phase D](phase-d.md) is in planning for Pi 4. See [current work](../current.md).
+| Phase | State at 2026-12-13 | Outcome and evidence |
+|---|---|---|
+| [A · Kernel](phase-a.md) | Closed | Cooperative, capability-gated IPC on QEMU. [A6 review](../../analysis/reviews/business-reviews/2026-04-21-A6-completion.md) |
+| [B · Userspace](phase-b.md) | Closed | Separate EL0 image, address space and syscalls. [B review](../../analysis/reviews/business-reviews/2026-06-01-phase-b-closure.md) |
+| [B.2 · Consolidation](phase-b2.md) | Closed | Six tracks and 47 tasks. [PR 50](../../analysis/reports/2026-12-12-pr50-merged-source.md) |
+| [C · Multicore](phase-c.md) | Closed on QEMU | Fixed workloads exercise preemption, remote IPC and memory completion. [PR 51](../../analysis/reports/2026-12-12-pr51-merged-source.md) |
+| [D · Pi 4](phase-d.md) | D1 planning | An identifiable serial boot first. Physical A6, B6 and C1–C5 parity at D8. |
+| [E · Services](phase-e.md) | Early drafts | Fixed request and reply, diagnostics and recovery on `virt`. Then a combined board run, storage, filesystem and wired network. |
+| [F · Home device](phase-f.md) | Planned | Protected hub interaction, rehearsed update and rollback, seven days on the actual installation. |
+| [G · Assurance](phase-g.md) | Planned | Deployment prerequisites first. Measurement, TEE, crypto, TLS, proof pilot and a field-informed assessment for closure. |
+| [H · Ports](phase-h.md) | Planned | Pi 5, CPU-only Jetson and MMU-capable RISC-V each run a common physical service scenario. |
+| [I · Mobile](phase-i.md) | Stretch | A physical display, touch and battery demonstration across sleep and wake. |
+| [J · Userspace AI](phase-j.md) | Optional | Explicit opt-in, feature-specific prerequisites and a working system with the layer removed. |
 
 ## Dependency sketch
 
+The solid edges below are normal prerequisites. Read incoming solid edges together. The dashed edge marks the normal D1 prerequisite for E0. Only the reviewed D1 exception can waive it. C still applies. Only one milestone is selected at a time.
+
 ```mermaid
-flowchart LR
-    A[Phase A<br/>kernel core] --> B[Phase B<br/>real userspace]
-    B --> B2[Phase B.2<br/>consolidation & hardening]
-    B2 --> C[Phase C<br/>multi-core]
-    B2 --> D[Phase D<br/>Pi 4]
-    D --> E[Phase E<br/>drivers + services]
-    E --> F[Phase F<br/>smart home]
-    E --> G[Phase G<br/>security maturation]
-    D --> H[Phase H<br/>platforms]
-    F --> I[Phase I<br/>mobile]
-    G --> I
-    G -. opt-in .-> J[Phase J<br/>AI-native userspace]
-    E -. opt-in .-> J
-    H --> I
+flowchart TD
+    A["A · IPC"] --> B["B · EL0"] --> B2["B.2 · Consolidation"]
+    B2 --> C["C · Multicore"]
+    B2 --> D1["D1 · Boot contract and ELF"]
+    D1 --> D7["D3 → D7 · Serial cold boot"]
+    D7 --> DS["D2 → D4 → D6 → D5 · Board foundations"]
+    DS --> D8["D8 · Physical parity"]
+    C --> D8
+    D1 -. "normally" .-> E0["E0 · Fixed services"]
+    C --> E0
+    E0 --> E3["E1 → E3 · Template, logs, recovery"]
+    E3 --> Join["Replay early services on Pi 4"]
+    D8 --> Join
+    Join --> E6["E4 → E6 · Storage, files, network"]
 ```
 
-The edges `B2 --> C` and `B2 --> D` are **binding gates** ([ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md)): no Phase C or Phase D milestone opens and no Phase C or Phase D implementation task leaves `Draft` while Phase B.2 is open.
+[ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md) requires B.2 before either C or D. That gate passed. D can start independently of C. Its final hardware comparison includes the completed C contract. Under [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md), prioritize D3 and the short D7 run when ready. See [blocked and resumption cases](../execution.md#choose-the-next-experiment).
 
-After the whole B.2 exit bar is met, Phases C and D may overlap; D does not wait for C to finish. Pi 4 directly depends on the corrected shared kernel/HAL, MMU and syscall foundations, as ADR-0040 specifies. This is why the sketch draws both binding edges from B.2 and no finish-before-start edge from C to D.
+### Deployment and expansion
+
+```mermaid
+flowchart TD
+    E["E complete"] --> Lab["F1, F2 and offline F3 selection"]
+    Lab --> Prep
+    E --> Prep["G5 initial review and required G evidence"]
+    Lab --> Hub["F3 · Protected lab trial"]
+    Prep --> Hub
+    Hub --> Recover["F5 · Update and rollback on target"]
+    Recover --> Field["F4 · Seven days in service"]
+    Field --> G["G · Closed with field results"]
+    D["D8"] --> H["H · Three ports qualified"]
+    Sub["E0–E3 tested subset"] --> H
+    Field --> I["I · Mobile prototype"]
+    G --> I
+    H --> I
+    E --> J["J · Only on request"]
+    G --> J
+```
+
+The second diagram shows handoffs across phases. F4 assembly can precede F5. F4 field operation follows F5. G closure also needs the independent G milestones. H can begin bring-up after D8 and needs the service subset for credit. J has no outgoing prerequisite edge. Its [four hooks](phase-j.md#prerequisites-and-hooks) are individually conditional.
 
 ## Why split by file
 
-A single `phases.md` with full detail for ten phases and a bridge would run well over a thousand lines. Splitting lets:
-
-- Each phase accumulate detail as its turn approaches without bloating the others.
-- Diffs that touch one phase not noise-pollute PRs that touch another.
-- The plan index stay one page long.
-
-Detail grows as the phase approaches its turn: the active phase and the next few carry the most detail; later phases are sketches.
+Each phase owns its milestones, exit criteria, decision ledger and applicable historical findings. The [roadmap](../README.md) explains stable identifiers. Dates identify observations and reviews. They do not set delivery deadlines.
 
 ## Living-document note
 
-Commits that touch phase files describe what changed — a milestone added, a task reordered, a sub-breakdown expanded — with a brief rationale. Structural changes (adding or dropping a phase) require an ADR per [ADR-0013](../../decisions/0013-roadmap-and-planning.md).
+Update the relevant phase and its task index together. Record structural changes under [ADR-0013](../../decisions/0013-roadmap-and-planning.md). Revisit downstream claims when an input changes. A dependency being eligible never changes a task's status automatically.

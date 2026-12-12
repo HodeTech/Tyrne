@@ -1,11 +1,10 @@
 # Tyrne roadmap
 
-The roadmap is **the plan** — what we intend to build and in what order. It answers two questions:
+[Current selection](current.md) · [All phases and dependencies](phases/README.md) · [Execution and evidence](execution.md) · [Task records](../analysis/tasks/README.md)
 
-1. **Where are we going?** — [`phases/`](phases/) (Phase A through Phase J, plus the bridge Phase B.2).
-2. **Where are we now?** — [`current.md`](current.md).
+Start with the current selection for the next decision. Use the phase index to see what it unlocks and the execution guide to interpret a result or work through a delay. [ADR-0013](../decisions/0013-roadmap-and-planning.md) defines the document structure.
 
-The plan is separate from the work. Individual tasks and reviews live under [`../analysis/`](../analysis/) and are cross-linked from here. See [ADR-0013](../decisions/0013-roadmap-and-planning.md) for the rationale behind this split.
+**2026-12-13 · D1 planning.** [ADR-0058](../decisions/0058-hardware-and-service-milestones.md) brings a small serial boot forward, lets fixed services progress on QEMU and requires recovery before a field trial. The [strategic review](../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md) records the research and earlier assumptions.
 
 **Phase C closed on 2026-12-12.** [PR 51 verification](../analysis/reports/2026-12-12-pr51-merged-source.md) sets the [D8 hardware baseline](phases/phase-d.md#milestone-d8--qemu-parity-on-pi-4). [T-086](../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md) is the first D1 draft.
 
@@ -22,8 +21,9 @@ The plan is separate from the work. Individual tasks and reviews live under [`..
 | Path | Purpose |
 |------|---------|
 | [`README.md`](README.md) | This file. |
-| [`phases/README.md`](phases/README.md) | Index of phase files with a one-paragraph summary each. |
+| [`phases/README.md`](phases/README.md) | Phase outcomes and dependency diagrams. |
 | [`phases/phase-<id>.md`](phases/) | Detailed breakdown of one phase, with its milestones and acceptance criteria. |
+| [`execution.md`](execution.md) | Selection, cold-boot procedure, failure handling and evidence. |
 | [`current.md`](current.md) | Short pointer to the active phase, milestone, and task. Updated often. |
 
 ## What does **not** live here
@@ -42,8 +42,8 @@ The plan is separate from the work. Individual tasks and reviews live under [`..
 
 ## Conventions
 
-- **Phase IDs** are letters (A, B, C, …), in execution order, stable once published. A **bridge phase** inserted after publication carries a dotted ID so later letters are not renumbered (`B.2`, between B and C; see [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md)).
-- **Milestone IDs** are `<phase><N>` (A1, A2, …), stable once the milestone becomes active. A bridge phase's sub-units are **Tracks** (`B.2-1` … `B.2-6`), not milestones, so they cannot collide with `B0`–`B6`.
+- **Phase IDs** are letters (A, B, C, …), in broad execution order, stable once published. The dependency diagrams govern overlap. A **bridge phase** inserted after publication carries a dotted ID so later letters are not renumbered (`B.2`, between B and C; see [ADR-0040](../decisions/0040-phase-b2-consolidation-bridge.md)).
+- **Milestone IDs** are `<phase><N>` (A1, A2, …), stable once the milestone becomes active. Read the phase order explicitly when numeric IDs differ from the sequence. A bridge phase's sub-units are **Tracks** (`B.2-1` … `B.2-6`), not milestones, so they cannot collide with `B0`–`B6`.
 - **Task IDs** (`T-NNN`) are stable across the whole project and live under [`../analysis/tasks/`](../analysis/tasks/).
 - **Path IDs** are lowercase without dots: phase C maps to `phase-c` / `phase-c.md`; bridge B.2 maps to `phase-b2` / `phase-b2.md`. The `phase-<id>` templates above cover both.
 

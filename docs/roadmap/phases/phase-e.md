@@ -1,106 +1,80 @@
 # Phase E — Driver model and essential services
 
-**Exit bar:** A set of real userspace services composes into a working system — log service, service supervisor, storage driver, simple filesystem, userspace network stack — with the driver template documented so new drivers can be written consistently.
+**Exit bar.** Compose userspace drivers, logging, supervision, block storage, a filesystem and networking. Demonstrate them on QEMU and the declared Pi configuration. A documented template must let another author build and test a driver. Wireless, cloud services and end-user applications are outside this phase.
 
-**Scope:** Establishes "userspace drivers as first-class tasks" as a working pattern, not just an architectural claim. Lands the minimum set of services any real-world deployment will need.
+[ADR-0058](../../decisions/0058-hardware-and-service-milestones.md) separates **E0–E3 on QEMU** from **device integration after D8**. The [execution guide](../execution.md) covers the normal D1 review and the recorded exception for a blocked D1. No task here is active.
 
-**Out of scope:** Specific end-user applications (Phase F); cryptographic services (Phase G); wireless (blob-dependent).
+**Across E0–E6**, apply the [C exposure gates](phase-c.md#execution-order-and-exposure-gates) at the first relevant change. Before broader image trust, user buffers or authority, repeat [T-067](../../analysis/tasks/phase-b2/T-067-adversarial-el0-smoke-image.md) evidence with the real EL0 image and BSP. Reassess revocation and privileged aliases. Apply the lifecycle table below even when the change occurs before E3.
 
----
+## Milestone E0 — Fixed userspace services
+
+[T-090](../../analysis/tasks/phase-e/T-090-decide-fixed-services.md) owns the [bootstrap contract](#adr-e0-fixed-services). [T-091](../../analysis/tasks/phase-e/T-091-demonstrate-fixed-services.md) demonstrates it after Acceptance. Use separately built, trusted EL0 images on `virt`, a fixed manifest and explicit grants. Record who creates each endpoint, who starts each image and what can be observed before readiness. Keep the ordinary hello demo available.
+
+**Pass.** A client obtains a real reply from an isolated service. Exercise early request, unavailable service, denied access and exhausted capacity with defined outcomes and no leaked authority. Show bounded completion or a declared stop, with real guest observations and release coverage. Report the task, capability, frame and queue budget. A fixed workload grants no dynamic loading or restart rights.
+
+### Operator experience
+
+Start with a finite scripted request and an observable reply. By E3, provide a read-only diagnostic view over a reviewed local channel. The following labels express user needs. They do not reserve syscalls or promise a shell.
+
+| Question | Example command | Usable outcome |
+|---|---|---|
+| What can I inspect? | `help` | Available commands and units fit a small terminal. Unknown input gives a short hint. |
+| Is time advancing? | `uptime` | A monotonic interval with units or an explicit unavailable result. |
+| What is running? | `tasks` | Bounded list of permitted labels and states. No raw addresses or capability values. |
+| What capacity remains? | `memory` | Named totals, units and an explicit truncation or unavailable indication. |
+| Did recovery succeed? | `services` | Ready, starting, stopped or degraded with a bounded restart count. |
+
+Exercise empty, invalid, long and repeated requests. Bound parsing, response length and wait time. Document how to exit or reconnect. Input requires separate authority and a transport decision. The output-only [Console](../../../hal/src/console.rs) cannot receive commands. A host-driven guest channel can precede UART input. Compare the actual results with the fixture and keep privileged diagnostics out of production defaults.
 
 ## Milestone E1 — Userspace driver template
 
-A template crate and guide for writing a userspace driver task. A driver holds a `MemoryRegionCap` for its device's MMIO, an `IrqCap` for its interrupt line, and an `EndpointCap` pair for its service interface.
+Accept [the driver task structure](#adr-e1-driver-task-structure). Publish a compiling template and `docs/guides/write-a-driver.md`. Specify the service interface, synchronization model, error vocabulary, MMIO extent, IRQ ownership, delivery, acknowledgement and shutdown. Treat capability names as design choices until the corresponding interfaces exist.
 
-### Sub-breakdown
-
-1. **[ADR-E1-driver-task-structure](#adr-e1-driver-task-structure) — Driver task structure.** Single-threaded vs. multi-threaded; how does a driver receive IRQ notifications (endpoint + notify); error / restart semantics.
-2. **Template crate** `tyrne-driver-template/` — a skeleton a new driver copies from.
-3. **Guide** `docs/guides/write-a-driver.md`.
-
-### Acceptance criteria
-
-- The filed record for [ADR-E1-driver-task-structure](#adr-e1-driver-task-structure) is Accepted.
-- Template compiles and documents the driver's service interface.
+Exercise a modeled device in a separate guest task with explicit memory, IRQ and endpoint grants, plus missing and wrong grants. Validate the typed device access path under [ADR-0038](../../decisions/0038-mmu-translate-and-user-access.md). Test timeouts and duplicate notifications. Keep physical device access behind the integration review.
 
 ## Milestone E2 — Log service
 
-A userspace service that receives log records from kernel and other userspace tasks via a capability-gated endpoint and emits them to the console (and later, to persistent storage).
+Accept [the log format](#adr-e2-log-wire-format) under the [logging standard](../../standards/logging-and-observability.md). Deliver the kernel facade and a userspace receiver with explicit sender authority, versioning, size limits, redaction and loss accounting. Route regular kernel and service logs through it after readiness. Preserve a bounded independent emergency console for early boot and failure.
 
-### Sub-breakdown
-
-1. **[ADR-E2-log-wire-format](#adr-e2-log-wire-format) — Log wire format.** Binary (postcard / custom TLV); versioned; structured key-value per [logging-and-observability.md](../../standards/logging-and-observability.md).
-2. **`tyrne-log` facade** in the kernel — the `log!` / `info!` / `warn!` macros encoded in the facade.
-3. **Log service task** — listens on its endpoint, reads records, renders to the console.
-
-### Acceptance criteria
-
-- The filed record for [ADR-E2-log-wire-format](#adr-e2-log-wire-format) is Accepted.
-- Kernel logs route through the service rather than direct UART writes (the boot console remains as emergency fallback).
+Demonstrate ordering within the promised scope, full queue, missing receiver and malformed record handling. Compare completion time and lost records with logging disabled, normal and saturated. Verify that a failed logger cannot stall unrelated services.
 
 ## Milestone E3 — Service manager / supervisor
 
-A task that starts, watches, and restarts other tasks per a config. The foundation of the init-task concept.
+Accept [the supervision strategy](#adr-e3-supervision-strategy). Define init ownership, fault endpoints, ready states, dependency order, retry ceiling and final degraded state. Use a fixed configuration first. Resolve the following gates **before** enabling the applicable feature, even if it is needed earlier than E3.
 
-### Sub-breakdown
+| Exposure | Required disposition |
+|---|---|
+| New EL0 operation, buffers or authority | Reassess the [Phase C contract](phase-c.md), caller binding, rights, user copies and mapping policy. Require real guest acceptance and rejection evidence. |
+| Destroy, repeated creation or restart | Prove quiescence, waiter and endpoint cleanup, revoke and drain, safe reuse of IDs, generations, tables and backing, and rollback of incomplete starts. Resolve exhaustion at a recoverable boundary. |
+| Multiple memory owners or domain restart | [ADR-0057](../../decisions/0057-phase-c-isolated-owner.md) still limits the isolated controller to one claim per boot. Require a new reviewed design before changing that scope. |
+| Wider loading, privileged writes or deployment | Reassess the privileged writable executable alias and reserved ADR-0034. Record and satisfy the resulting requirements before exposure. |
+| DMA or shared device buffers | Before first use, prove ownership, coherence, cancellation, completion and safe reuse with every observer accounted for. The QEMU no-IOMMU baseline grants no isolation for a new device. |
 
-1. **[ADR-E3-supervision-strategy](#adr-e3-supervision-strategy) — Supervision strategy.** Always-restart / N-failures-then-give-up / operator-controlled.
-2. **Supervisor task** that reads a config (compile-time initial, filesystem-based later).
-3. **Fault-endpoint plumbing** — each supervised task has its fault endpoint held by the supervisor.
+**Pass.** Start, detect a controlled failure, restart a real guest service, observe a successful client reply and exhaust the restart policy in a separate run. Compare live resources across repeated cycles. Confirm stale clients receive a defined response and unrelated services continue. Demonstrate the operator view, including degraded state. A full reboot cannot count as a service restart.
 
-### Acceptance criteria
+## Integration on Pi 4
 
-- The filed record for [ADR-E3-supervision-strategy](#adr-e3-supervision-strategy) is Accepted.
-- A deliberately-crashing test task is restarted by the supervisor per the configured policy.
+Require [D8](phase-d.md#milestone-d8--qemu-parity-on-pi-4) and reviewed E0–E3. Replay the fixed service exchange, template fixture, bounded log saturation, recovery, exhaustion and read-only view on the board. Use a declared board-compatible test channel and the same semantic assertions. Record any instrumentation differences. The fixture can remain synthetic here. Resolve differences before E4. Repeat affected D8 controls on the combined source.
 
 ## Milestone E4 — Storage driver
 
-QEMU: virtio-blk. Pi 4: SD card via the SDHCI-like controller on BCM2711. The driver exposes a block-device service interface.
+Accept [the block interface](#adr-e4-block-device-interface). Qualify a userspace virtual block driver on QEMU and the selected Pi storage controller on dedicated disposable media. Document the controller choice, sector bounds, completion model, cancellation, DMA disposition and capability scope. Keep boot and recovery media protected.
 
-### Sub-breakdown
-
-1. **[ADR-E4-block-device-interface](#adr-e4-block-device-interface) — Block-device service interface.** Synchronous / asynchronous read-write; sector size; capability model.
-2. **`tyrne-driver-virtio-blk`** — the first real non-trivial driver.
-3. **`tyrne-driver-sdhci-bcm2711`** — the Pi 4 counterpart (may be stubbed until later).
-
-### Acceptance criteria
-
-- The filed record for [ADR-E4-block-device-interface](#adr-e4-block-device-interface) is Accepted.
-- A userspace client can read and write sectors through the storage service.
+Verify reads and writes through a client across restart, range rejection, short transfers, unavailable media and interrupted requests. Compare the recorded bytes and resource use. A stub cannot qualify the physical path.
 
 ## Milestone E5 — Simple filesystem
 
-A read-mostly filesystem service on top of E4. Initial choice may be read-only (e.g., something like BootFS or a custom simple layout) with write support added later.
-
-### Sub-breakdown
-
-1. **[ADR-E5-filesystem-choice](#adr-e5-filesystem-choice) — Filesystem choice.** Build a simple one, port an existing crate (`littlefs`, `ext4`-via-crate, a log-structured FS like F2FS-style for flash-friendly wear-levelling), or start with a read-only block layout and add write support incrementally. Weighed against portability, `no_std + alloc` compatibility, crash-consistency guarantees, and the smart-home target's preference for flash-friendly wear-levelling.
-2. **Filesystem service task** implementing the chosen approach.
-3. **Storage capability flow** — the filesystem service has the block-device capability; it grants named-file capabilities to clients.
-
-### Acceptance criteria
-
-- The filed record for [ADR-E5-filesystem-choice](#adr-e5-filesystem-choice) is Accepted.
-- A userspace client can open, read, and (at minimum) list files through the filesystem service.
+Accept [the filesystem choice](#adr-e5-filesystem-choice). State the durability and corruption model and whether the first interface is read-only. Limit block authority to the service and issue scoped file access to clients. Show listing, opening and reading known files after remount, plus missing, denied and invalid entries. Verify clean failure on an incomplete image. Any write claim requires its own interrupted-write and recovery evidence. A read-only filesystem cannot satisfy an update design that requires writable files.
 
 ## Milestone E6 — Network stack integration
 
-`smoltcp` or similar, in a userspace network service, using virtio-net on QEMU.
+Accept [the stack choice](#adr-e6-network-stack) and review its license, dependencies, memory footprint and maintenance. Deliver a capability-gated service, virtual NIC and an explicitly selected, policy-compliant **wired Pi transport**. Record controller ownership, buffers, recovery and the DMA decision. No library or controller is pre-approved.
 
-### Sub-breakdown
-
-1. **[ADR-E6-network-stack](#adr-e6-network-stack) — Network stack choice.** smoltcp is the probable answer; this ADR commits to it or to an alternative, covering `no_std + alloc` compatibility, license, and maintenance.
-2. **`tyrne-driver-virtio-net`** driver.
-3. **Network service task** wrapping the stack with a capability-gated interface.
-
-### Acceptance criteria
-
-- The filed record for [ADR-E6-network-stack](#adr-e6-network-stack) is Accepted.
-- Loopback works; a test client completes a TCP three-way handshake with a server on the host.
+Prove loopback and a host TCP handshake on `virt`. In an isolated lab, verify physical link, bidirectional payload integrity, loss, reconnect and bounded resource use with a test peer on the target board. These tests use synthetic data and no home credentials. F3 owns the protected hub trial. If the board transport is unavailable, E6 stays open.
 
 ### Phase E closure
 
-Business review. The system now has enough plumbing to support a real end-user deployment, which is Phase F.
+Run the combined services on both targets with the same workload and a recorded resource budget. Repeat storage and network activity across a supervised failure. Require the [result record](../execution.md#record-a-result), applicable reviews and a reproducible operator guide. Then start F lab work and G preparation. Home installation still requires F5.
 
 ## ADR ledger for Phase E
 
@@ -108,6 +82,7 @@ Business review. The system now has enough plumbing to support a real end-user d
 
 | Planned identity | Purpose | Milestone | Historical aliases / notes |
 |-----|---------|----------------|------|
+| <a id="adr-e0-fixed-services"></a>ADR-E0-fixed-services | Fixed userspace service bootstrap and exchange | E0 | Added 2026-12-13. Allocate at filing. |
 | <a id="adr-e1-driver-task-structure"></a>ADR-E1-driver-task-structure | Driver task structure | E1 | Historical aliases (superseded 2026-10-13): ADR-0047; renumbered 2026-05-22, was ADR-0037 (cascade from the Phase C/D renumbering, which shifted onto Phase E's old range) |
 | <a id="adr-e2-log-wire-format"></a>ADR-E2-log-wire-format | Log wire format | E2 | Historical aliases (superseded 2026-10-13): ADR-0048; renumbered 2026-05-22, was ADR-0038 (cascade) |
 | <a id="adr-e3-supervision-strategy"></a>ADR-E3-supervision-strategy | Supervision strategy | E3 | Historical aliases (superseded 2026-10-13): ADR-0049; renumbered 2026-05-22, was ADR-0039 (cascade) |
@@ -123,11 +98,13 @@ The former tentative-number workflow is superseded by the dated identity workflo
 
 ## Open questions carried into Phase E
 
-- Whether a unified "service interface" pattern emerges that multiple services share, or each service designs its own interface.
-- Sync vs. async driver model.
-- Where smoltcp fits in licensing and `cargo-vet` posture.
+- **E0 / E1** decide which message and readiness conventions can be shared, and when synchronous work needs an asynchronous boundary.
+- **E2 / E3** choose the local diagnostic channel, observable fields and loss policy. No implicit input authority.
+- **E4 / E6** identify usable board controllers and decide buffer ownership before choosing a stack. Record third-party approval and licensing separately.
 
----
+## Reading the July inventory
+
+Reconcile the historical entries below against the selected source. The first group belongs at the earliest authority change, usually E0 or E1. The second belongs before the first reclaim path, at latest E3. The third informs E0 runtime and E2 observability. Reconcile polish where each interface is introduced. Record dispositions against the [B.2 fixes](../../analysis/tasks/phase-b2/README.md) and [C limitations](../../analysis/reports/2026-12-12-phase-c-checklist.md) before reusing line-level advice.
 
 ## Review-derived work items (2026-07-15 full-repository review)
 

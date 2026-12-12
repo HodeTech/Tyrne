@@ -1,5 +1,9 @@
 # Phase B — Real userspace
 
+**Closed 2026-06-01.** [B0–B6 review](../../analysis/reviews/business-reviews/2026-06-01-phase-b-closure.md) · [Tasks](../../analysis/tasks/phase-b/README.md)
+
+Read the opening instructions and forecasts below as history. [B.2](phase-b2.md) followed B6. At D8 reproduce a separately built EL0 task and successful exit in both console modes. Only the debug-console image should print its greeting. [E0](phase-e.md#milestone-e0--fixed-userspace-services) needs a distinct proof for multiple services.
+
 **Exit bar:** A userspace task (a real separate binary, not a kernel-level stub) runs in its own address space, with its own capability table, and can make syscalls back into the kernel.
 
 **Exit-quality prerequisite — Miri.** Before Phase B is declared complete, **a green `cargo +nightly miri test` (Stacked Borrows) run over the host-test suite is a Phase-B exit prerequisite**, not merely a per-PR gate — with particular weight on `kernel/src/sched/**` and `kernel/src/ipc/**`, where the raw-pointer scheduler/IPC bridge trades the borrow checker's compile-time non-aliasing guarantee for the documented no-`&mut`-across-`context_switch` invariant (ADR-0021 / [UNSAFE-2026-0014](../../audits/unsafe-log.md)). Miri is the only mechanical verifier of that invariant; the 2026-04-21 security review made the aliasing discipline the #1 Phase-B blocker. The `miri` CI job is blocking-by-construction (no `continue-on-error`) per [`infrastructure.md` §"Miri as a blocking gate"](../../standards/infrastructure.md#miri-as-a-blocking-gate); this line records the milestone-exit requirement. (Closes master-review finding MR-009; recorded at B4 closure, 2026-05-28.)

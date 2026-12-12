@@ -1,64 +1,31 @@
 # Phase H — Platform expansion
 
-**Exit bar:** `bsp-pi5`, `bsp-jetson` (CPU-only), and one RISC-V BSP each boot and run the Phase A / B / E subset on real hardware.
+**Exit bar.** Pi 5, a CPU-only Jetson and an MMU-capable RISC-V board each run the common service scenario on physical hardware. Keep [platform tiers](../../decisions/0004-target-platforms.md) and release obligations distinct. Mobile belongs to [I](phase-i.md).
 
-**Scope:** Prove that the HAL abstraction is real. Each new BSP is mostly additive and stresses the HAL interfaces written in Phase A.
+## Common port contract
 
-**Out of scope:** Mobile (Phase I); new architectural features; rework of HAL traits (those are a signal that the abstraction was wrong, resolved via ADR).
+Bring-up may start after D8 under [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md). A port receives credit only after the tested E0–E3 subset is available. Use the [BSP procedure](../../../.agents/skills/add-bsp/SKILL.md) and [evidence guide](../execution.md). Keep one new port selected at a time.
 
----
+1. Establish a compliant firmware path and name the exact board, ISA, toolchain, boot medium, diagnostic channel and restoration method. Record exclusions before acquiring target-specific dependencies.
+2. Repeat the D sequence by outcome, from observable reset through interrupts, timer, firmware map and translation. Record platform equivalents for architecture-specific mechanisms.
+3. Require A6 request and reply, B6 isolated user entry and exit, E0 fixed exchange, E1 driver fixture, E2 saturation and E3 observed restart and degraded state. Repeat the physical observations and report resource costs against the same scenario on Pi 4.
+4. State the multicore scope and repeat relevant C evidence before making any multicore claim. H1 retains the full D8 requirement. Any HAL change needs its own decision and regression checks on existing targets.
 
 ## Milestone H1 — `bsp-pi5`
 
-Raspberry Pi 5 uses BCM2712 (Cortex-A76) with a new RP1 southbridge that handles peripherals differently than Pi 4.
-
-### Sub-breakdown
-
-1. **[ADR-H1-pi5-differences](#adr-h1-pi5-differences) — Pi 5 differences.** RP1 southbridge, peripheral topology, console routing, GIC changes.
-2. **New BSP** `bsp-pi5/` — mirrors `bsp-pi4`'s shape with Pi 5 specifics.
-3. **QEMU parity** — Phase A / B features work on Pi 5.
-4. **Additive expectation**: the HAL trait surfaces do not change; any change is a signal for an ADR that reviews whether the HAL was wrong.
-
-### Acceptance criteria
-
-- The filed record for [ADR-H1-pi5-differences](#adr-h1-pi5-differences) is Accepted.
-- Pi 5 boots and runs the test suite from Phase D's parity list.
+Accept [the Pi 5 differences](#adr-h1-pi5-differences) with the actual peripheral topology, console routing, interrupt controller and firmware. Build the new BSP, reproduce the common contract and repeat the complete D8 parity matrix on Pi 5. Capture any common HAL assumptions that needed revision.
 
 ## Milestone H2 — `bsp-jetson` (CPU-only)
 
-NVIDIA Jetson Orin Nano / Orin NX / AGX Orin as aarch64 boards. Per [ADR-0004](../../decisions/0004-target-platforms.md), the GPU is out of scope (proprietary blob).
-
-### Sub-breakdown
-
-1. **[ADR-H2-jetson-boot-chain](#adr-h2-jetson-boot-chain) — Jetson boot chain.** CBoot / U-Boot sequence, where Tyrne inserts itself.
-2. **New BSP** `bsp-jetson/` with the specific Jetson model(s) supported.
-3. **`config` documentation** for users setting up Jetson hardware.
-
-### Acceptance criteria
-
-- The filed record for [ADR-H2-jetson-boot-chain](#adr-h2-jetson-boot-chain) is Accepted.
-- A Jetson board boots Tyrne to the Phase A / B exit bar.
-- Release notes are explicit: Jetson's GPU / NPU are inaccessible.
+Choose one exact model. Accept [the boot-chain decision](#adr-h2-jetson-boot-chain) before implementation. Record all boot prerequisites, supported CPU peripherals, recovery path and device setup. Require the common contract. Exclude proprietary acceleration and make GPU and NPU limits explicit in the guide and release notes.
 
 ## Milestone H3 — First RISC-V BSP
 
-Candidate: an MMU-capable RISC-V board — e.g., a SiFive HiFive Unmatched / Unleashed or a StarFive VisionFive 2. The first non-aarch64 target — validates that `Cpu`, `Mmu`, `IrqController`, `Timer` abstract correctly across architectures. MMU-less RISC-V microcontrollers (ESP32-C6, ESP32-C3, RP2350-RISCV, etc.) are deliberately out of scope for H3 because they cannot exercise the `Mmu` trait; if a future ADR decides to cover no-MMU targets, that is a separate milestone with its own acceptance criteria.
-
-### Sub-breakdown
-
-1. **[ADR-H3-riscv-target](#adr-h3-riscv-target) — RISC-V target choice.** Specific board, specific ISA subset (RV32 vs. RV64, extensions).
-2. **`Cpu` / `Mmu` / `IrqController` extensions or splits** if needed — e.g., RISC-V's PLIC differs from GIC enough that an adapter or sibling trait may be warranted. If so, an ADR captures the architectural separation.
-3. **New BSP** `bsp-<target>/`.
-4. **Parity tests** on real hardware for the Phase A / B subset.
-
-### Acceptance criteria
-
-- The filed record for [ADR-H3-riscv-target](#adr-h3-riscv-target) is Accepted.
-- RISC-V BSP boots Tyrne; the test suite runs within the architecture's capabilities.
+Accept [the target decision](#adr-h3-riscv-target) with a documented, available MMU-capable board. Decide ISA width, extensions, privilege levels, firmware, ABI, interrupt and translation mechanisms. Review any architecture split before modifying the HAL. Demonstrate the same common contract on silicon using the selected architecture's isolation boundary. An MMU-less target needs a separate decision and cannot meet H3.
 
 ### Phase H closure
 
-Business review. The HAL abstraction has been tested by three architecturally distinct targets (Pi 5, Jetson, RISC-V); any leaks in the abstraction surface here.
+Compare all three physical records, reusable tests, differences, per-tier CI and manual release obligations. Document which common interfaces held and which needed decisions. Do not inherit a hardware capability, assurance claim or benchmark from another port.
 
 ## ADR ledger for Phase H
 
@@ -72,11 +39,13 @@ Business review. The HAL abstraction has been tested by three architecturally di
 
 ## Open questions carried into Phase H
 
-- Whether any HAL trait needs a v2 to accommodate architectural differences that Phase A could not foresee.
-- The degree to which BSPs should share helper code (e.g., a `bsp-arm-gic` crate between Pi 4 / Pi 5 / Jetson) vs. remaining independent.
-- Whether to target a specific RISC-V profile (e.g., RVA22) or stay minimal.
+- **Each port** decides whether a shared helper pays for its maintenance burden. Require evidence from two real users before extracting board-specific code.
+- **H3** resolves ISA profile and any HAL split. A different privilege model requires an explicit mapping to the service checks.
+- **First selected open accelerator, H or later** triggers the [NPU trait decision](../../decisions/0015-ai-integration-stance.md). No accelerator is needed for the three ports.
 
----
+## Reading the July inventory
+
+Reconcile the test-HAL parity findings at the first corresponding port and the abstraction findings before any trait change. Use the current [HAL chapter](../../architecture/hal.md) and the actual QEMU and Pi implementations. Preserve the historical issues below as inputs to review.
 
 ## Review-derived work items (2026-07-15 full-repository review)
 

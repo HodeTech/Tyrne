@@ -1,168 +1,72 @@
 # Phase D — Raspberry Pi 4 (first real hardware)
 
-> **D1 planning, 2026-12-12.** [B.2 closed](../../analysis/reports/2026-12-12-pr50-merged-source.md) and [C closed](../../analysis/reports/2026-12-12-pr51-merged-source.md). [T-086](../../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md) and its dependent [T-087](../../analysis/tasks/phase-d/T-087-scaffold-pi4-bsp.md) are Draft. No Pi 4 code or board result is claimed. The following planning notes preserve the original gate.
+**Planning · D1 selected.** [B.2](../../analysis/reports/2026-12-12-pr50-merged-source.md) and [C](../../analysis/reports/2026-12-12-pr51-merged-source.md) closed on 2026-12-12. There is no Pi BSP, supported revision or physical result yet. [Current focus](../current.md) owns task state.
 
-> **Planning clarification (2026-10-13).** Live planned ADRs use the stable purpose identities in this file's ledger under Accepted [ADR-0043](../../decisions/0043-documentation-corpus-consistency.md). This supersedes only the tentative-number/re-sequencing statements in the dated 2026-10-11 snapshot below. The Phase B.2 implementation gate remains unchanged; real governance ADR-0040 remains numeric.
+**Exit bar.** Boot `bsp-pi4` on a declared physical Pi 4 and reproduce A6, B6 and the full C1–C5 contract. QEMU `virt` remains the regression target. Keep board policy in the BSP and review any change to a shared HAL contract. Application drivers belong to [E](phase-e.md).
 
-> **Gate (2026-10-11):** no Phase D milestone opens and no Phase D implementation task leaves `Draft` while [Phase B.2](phase-b2.md) is open ([ADR-0040](../../decisions/0040-phase-b2-consolidation-bridge.md), rule 2). The ADR numbers in this file's ledger are tentative placeholders that still collide with Phase C's; task T-054 re-sequences them.
+## Execution order
 
-**Exit bar:** `bsp-pi4` boots on a real Pi 4 with the demonstrated Phase A and B features and the full Phase C exit contract. Use the [merged QEMU source](../../analysis/reports/2026-12-12-pr51-merged-source.md#hardware-handoff) and account for subsequent changes at D8.
+Follow **D1 → D3 → D7 → D2 → D4 → D6 → D5 → D8** under [ADR-0058](../../decisions/0058-hardware-and-service-milestones.md). Numbers preserve existing references. Start with observable reset, add interrupts and time, validate the firmware map before using it for general allocation, then establish parity. The [runbook](../execution.md) covers equipment delays, operator steps, failure triage and evidence.
 
-**Scope:** A second BSP (`bsp-pi4`) with its own reset, UART, timer, GIC-400, MMU setup; a DTB parser (`tyrne-dt`) so the kernel learns board topology at runtime; SD-card boot. HAL traits that worked for QEMU continue to work; differences are isolated to the BSP.
-
-**Out of scope:** Drivers beyond boot and board qualification belong to Phase E. Wi-Fi remains deferred. Sharing HAL code alone cannot establish multicore parity.
-
----
+The first three milestones use only a board-specific, reviewed early memory and device window. If that window cannot be established independently of the tree, stop and bring the necessary read-only validation into the boot decision before access. Keep later general parsing and reconciliation in D6.
 
 ## Milestone D1 — `bsp-pi4` scaffolding
 
-Start with [T-086](../../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md), the boot flow decision. Once the decision is Accepted, [T-087](../../analysis/tasks/phase-d/T-087-scaffold-pi4-bsp.md) will add a minimal reset path in a new BSP crate for `aarch64-unknown-none`. HAL implementations follow in later milestones.
-
-### Sub-breakdown
-
-1. **[ADR-D1-pi4-boot-flow](#adr-d1-pi4-boot-flow) — Pi 4 boot flow.** Load address under Pi firmware (`kernel_address` in `config.txt`); Pi firmware's initial CPU mode; what `config.txt` settings Tyrne expects.
-2. **New crate** `bsp-pi4/` with its own `Cargo.toml`, `build.rs`, `linker.ld`, `boot.s`, `main.rs`, `console.rs` — mirroring `bsp-qemu-virt` structure.
-3. **Pi firmware interaction** — `config.txt` documentation and the expected load / entry addresses.
-4. **Placeholder main** that just spins in `wfe`; no console yet (D3 adds that).
-
-### Acceptance criteria
-
-- The filed record for [ADR-D1-pi4-boot-flow](#adr-d1-pi4-boot-flow) is Accepted.
-- `cargo build --target aarch64-unknown-none -p tyrne-bsp-pi4` produces an ELF.
-- `config.txt` example committed alongside.
-
----
-
-## Milestone D2 — GIC-400 implementation
-
-Pi 4 uses GIC-400 (a GICv2 implementation). The `IrqController` impl differs from `bsp-qemu-virt`'s GICv2 only in base addresses and board specifics — QEMU virt is GICv2, Pi 4 is GIC-400 (also GICv2); no IOMMU in v1, per ADR-0036.
-
-### Sub-breakdown
-
-1. **[ADR-D2-gic400-register-layout](#adr-d2-gic400-register-layout) — GIC-400 register layout.** Distributor / CPU-interface base addresses on BCM2711; register offsets used; which features are used vs. ignored.
-2. **`IrqController` impl** in `bsp-pi4/src/irq.rs`.
-3. **Tests** — host-side register layout; the real verification is D8 on hardware.
-
-### Acceptance criteria
-
-- `IrqController` trait is implemented for Pi 4.
-- Implementation compiles and passes host-side layout tests.
-
----
+1. [T-086](../../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md) files [the boot flow decision](#adr-d1-pi4-boot-flow). Record revision and firmware provenance, permitted image composition, entry state, reset ownership, memory and reservations, initial stack and secondary disposition. Separate documentary guarantees from observations owed at D7 and D8.
+2. After Acceptance and T-086 completion, [T-087](../../analysis/tasks/phase-d/T-087-scaffold-pi4-bsp.md) builds a separate BSP crate, linker script and reset path ending in a parked placeholder. Supply a matching `config.txt` example.
+3. Inspect entry, segments, initial stack, BSS and all reserved extents on a clean `cargo build --target aarch64-unknown-none -p tyrne-bsp-pi4`. Verify applicable [pre-Rust obligations](../../standards/bsp-boot-checklist.md), unsupported entry stops and the ordinary QEMU regression. Record a D1 review. No console or media claim follows from the ELF.
 
 ## Milestone D3 — Pi 4 PL011 UART
 
-Pi 4 has both a mini-UART and a PL011 (UART0). We use the PL011 for diagnostic output, with the board-specific baud-rate init that QEMU skipped.
+[T-088](../../analysis/tasks/phase-d/T-088-enable-pi4-serial-output.md) owns the [console decision](#adr-d3-pi4-console) and implementation. PL011 is the candidate. Compare it with mini-UART and verify controller, ownership, pin mux, clock, baud and initialization on the named configuration. Document any change to the candidate.
 
-### Sub-breakdown
-
-1. **[ADR-D3-pi4-console](#adr-d3-pi4-console) — Pi 4 console choice.** PL011 vs. mini-UART; which pins; what baud rate; whether GPIO pin-muxing is part of the BSP or out of scope.
-2. **PL011 init sequence** — baud-rate register programming (QEMU's PL011 is pre-initialized; Pi's is not).
-3. **`Console` impl** in `bsp-pi4/src/console.rs` using the same trait as `bsp-qemu-virt` with the Pi-specific init.
-4. **Tests** — host-side: none meaningful (hardware behaviour); D7 exercises it on real hardware.
-
-### Acceptance criteria
-
-- The filed record for [ADR-D3-pi4-console](#adr-d3-pi4-console) is Accepted.
-- `Console` impl compiles; the first real-hardware smoke will validate it.
-
----
-
-## Milestone D4 — ARM generic timer on Pi 4
-
-The generic timer works like on QEMU; the difference is the frequency (from `CNTFRQ_EL0`) and any Pi-specific interrupt routing.
-
-### Sub-breakdown
-
-1. **`Timer` impl** in `bsp-pi4/src/timer.rs`, reading `CNTFRQ_EL0` for frequency.
-2. **Interrupt-line number** for the timer IRQ on Pi 4 (PPI, line number per BCM2711).
-3. **Tests** — parity with `bsp-qemu-virt` where possible.
-
-### Acceptance criteria
-
-- `Timer` impl compiles; frequency reporting is correct when tested on hardware (D7 / D8 validation).
-
----
-
-## Milestone D5 — MMU on Pi 4
-
-MMU activation on Pi 4. Memory layout is different (RAM at `0x0000_0000` on Pi vs. `0x4000_0000` on QEMU); peripherals at high addresses.
-
-### Sub-breakdown
-
-1. **[ADR-D5-pi4-memory-layout](#adr-d5-pi4-memory-layout) — Pi 4 memory layout.** Kernel load address; peripheral window (`0xFE00_0000` class on BCM2711); identity vs. high-half choices here.
-2. **`Mmu` impl** — inherits VMSAv8 from QEMU's impl; differences in the linker script and the MMIO mapping tables.
-3. **Cache maintenance** — Pi 4 specifics (cache lines, I/D separation, which invalidate sequences are necessary).
-4. **Tests** — B2's test suite applied to Pi 4.
-
-### Acceptance criteria
-
-- The filed record for [ADR-D5-pi4-memory-layout](#adr-d5-pi4-memory-layout) is Accepted.
-- Kernel runs with the MMU on on Pi 4.
-
----
-
-## Milestone D6 — DTB parser (`tyrne-dt`)
-
-A userspace-agnostic library crate that parses a flattened device tree into a typed structure. Used by the BSP at boot to read what the firmware told it about the machine.
-
-### Sub-breakdown
-
-1. **[ADR-D6-dtb-parsing](#adr-d6-dtb-parsing) — DTB parsing scope.** Full FDT spec support vs. a minimal read-only subset; zero-copy vs. owned parsing; allocation strategy (probably `no_std + alloc` with an arena).
-2. **New crate** `tyrne-dt/` — separate from `tyrne-hal` so BSPs opt in.
-3. **Parser API** — `DeviceTree::from_bytes(ptr) -> Result<DeviceTree, Error>`; iterators over nodes; property lookup.
-4. **Pi 4 integration** — `kernel_entry` parses the DTB passed in `x0` and emits a `BootInfo` struct.
-5. **Host tests** — parse known fixtures (QEMU-generated DTB, Pi 4 DTB samples).
-
-### Acceptance criteria
-
-- The filed record for [ADR-D6-dtb-parsing](#adr-d6-dtb-parsing) is Accepted.
-- `tyrne-dt` parses a real DTB into typed records.
-- `bsp-pi4` uses it at boot; the kernel's `BootInfo` contains at least memory-map and UART-address entries read from the DTB.
-
----
+Require an Accepted decision, a bounded [output-only Console](../../../hal/src/console.rs) implementation, host tests for calculations and busy handling, and linked markers for the build, entry and pre-park stages. Document truncation. Treat modeled output as a diagnostic. D7 owns the physical verdict.
 
 ## Milestone D7 — SD-card boot
 
-The kernel image, along with firmware, `config.txt`, and any boot files, is placed on an SD card; the Pi 4 boots from that card.
+[T-089](../../analysis/tasks/phase-d/T-089-verify-pi4-cold-boot.md) produces a reproducible staging directory, manifest and `docs/guides/boot-pi4.md`. Follow the [cold-boot procedure](../execution.md#prepare-and-run-d7). Keep externally provisioned prerequisites separate from Tyrne output.
 
-### Sub-breakdown
+Pass only with repeatable physical serial identification on the declared board, a distinct-build control, rejection of an old or incomplete trace and a successful replay from the guide. Account for silent runs. A firmware splash, model output or single unidentifiable greeting is insufficient. Timer delivery, interactive input and kernel parity remain open.
 
-1. **Image packaging** — a script in `tools/` that produces an `sdcard/` directory (or a `.img` file) ready to be written with `dd`.
-2. **First real-hardware boot** — runs the D3 console output; the maintainer sees the kernel greeting on a USB-UART cable.
-3. **Guide** — `docs/guides/boot-pi4.md` walking through building, writing to SD, connecting UART, booting.
+## Milestone D2 — GIC-400 implementation
 
-### Acceptance criteria
+Accept [the controller decision](#adr-d2-gic400-register-layout) before implementing `IrqController`. Verify the actual interrupt map, bounds, priorities including private interrupts, routing, CPU interfaces, source identity and full acknowledgement/completion discipline. Reconcile the [QEMU GICv2 scope](../../decisions/0036-qemu-virt-gicv2-no-iommu-v1.md) with board-specific differences.
 
-- Kernel prints its greeting on Pi 4 hardware via the PL011 UART.
-- Guide is reproducible.
+Require host layout and limit tests, a board build and observed delivery and completion of a controlled source with installed vectors. Check spurious handling without completing a nonexistent interrupt. Use a dedicated test path. Preserve [cooperative masking](../../decisions/0055-cooperative-interrupt-mask.md).
 
----
+## Milestone D4 — ARM generic timer on Pi 4
+
+Implement `Timer` using the verified frequency and board interrupt route. Test unit conversion, deadline bounds and disarm behavior. Compare measured intervals with an independent time reference using declared tolerances. Demonstrate repeated delivery, acknowledgement, rearm and quiescence on the boot CPU. Cover per-CPU ownership and preemption at D8. No frequency is inherited from QEMU.
+
+## Milestone D6 — DTB parser (`tyrne-dt`)
+
+Accept [the parsing scope](#adr-d6-dtb-parsing). Establish trusted readable bounds before reading the header, account for reservations and validate cell widths, offsets, sizes and bus translations. Decide ownership and allocation for use before general memory initialization. Avoid an allocator that depends on the result being parsed.
+
+Require a typed, bounded, read-only library with QEMU and real Pi fixtures plus truncated, conflicting and unsupported cases. Derive at least usable memory and UART information in `BootInfo` on hardware. Reconcile these with D1–D4. Any mismatch stops general mapping until the cause is understood.
+
+## Milestone D5 — MMU on Pi 4
+
+Accept [the layout decision](#adr-d5-pi4-memory-layout). Reconcile linker regions, device attributes, firmware reservations, bootstrap and high-half aliases, table ownership, code publication and the actual cache topology. Review privileged image permissions and the [reserved section decision](../../decisions/README.md) before widening write authority.
+
+Carry over applicable B2 and B3 tests. Verify the actual translation and privilege settings, root switch, high-half continuation and UART continuity on the board. Run the A6 exchange and B6 exit with one executing CPU before the multicore matrix. A translation discrepancy blocks D8.
 
 ## Milestone D8 — QEMU parity on Pi 4
 
-The [T-085 handoff](../../analysis/reports/2026-12-12-pr51-merged-source.md#hardware-handoff) sets the integrated QEMU baseline at `c9f97e28c20399f2e90ebbfde4af521801da0604`. Record any subsequent changes on the exact source used for D8.
+Start from the [integrated comparison](../../analysis/reports/2026-12-12-pr51-merged-source.md#hardware-handoff) at `c9f97e28c20399f2e90ebbfde4af521801da0604`. Account for every subsequent relevant change. Repeat the virtual controls and the [physical matrix](../../analysis/reports/2026-12-12-phase-c-verification.md#hardware-handoff) on the exact candidate. Define board observables independently of QMP. Run debug and release, relevant console modes and one, two and four CPU configurations. One CPU supplies control cases only.
 
-Validate that baseline on the declared Pi 4 revision with the actual firmware, build profiles and image digests.
+| Contract | Physical evidence required |
+|---|---|
+| Reset, A6, B6 | Repeat D7 on the integrated image. Record the EL transition, request and reply, separate EL0 entry, authorized output when enabled, exit and completion with output disabled. |
+| C1 and C2 | Verify real startup conduit, membership, rejection, per-CPU stacks and bounds, register ownership, empty-root transitions and local state. Recheck stack use on linked board binaries. |
+| C3 | Show non-yielding rotation, timer ownership, full acknowledgement and synchronous and asynchronous register preservation. Preserve cooperative masking on the ordinary path. |
+| C4 | Demonstrate cross-core transfer, denied operations, idle wake without timer rescue and bounded stop with a peer holding shared state. |
+| C5 | Demonstrate code visibility on each executing CPU, shareability, ordering, access drain, permission reduction, stale-root rejection, delayed completion and safe reuse. Include cache clean and instruction synchronization evidence. |
 
-### Sub-breakdown
-
-1. **Run the two-task IPC demo** (A6) on Pi 4.
-2. **Run the first userspace "hello"** (B6) on Pi 4.
-3. **Exercise C1–C5 on the board.** Verify secondary startup, per-core ownership, asynchronous state preservation, preemption, remote IPC, idle wake, fault stop and the mapping-invalidation and backing-lifetime protocol.
-4. **Business review.**
-
-### Acceptance criteria
-
-- A6/B6 and C1–C5 produce their expected hardware behavior with exact source and build identity, negative controls and retained physical observations.
-- Verify the full C exit contract on hardware. An older baseline cannot waive any part of it.
-- Review records any hardware-specific learnings for future BSPs.
+Retain independent observations, negative controls, deadlines and the [result record](../execution.md#record-a-result). A skipped physical case remains open. Record board-specific performance separately from QEMU.
 
 ### Phase D closure
 
-Business review; the phase is the most significant in terms of validating that "portable code" claim. Phase E (driver model) follows.
-
----
+Require the full matrix, reconciled deviations, applicable implementation, security and performance reviews, business review and maintainer approval. D8 can finish independently of E. Repeat the early E scenario at the [integration check](phase-e.md#integration-on-pi-4) before device work. Apply [Tier 2](../../decisions/0004-target-platforms.md) build and release obligations to a supported port.
 
 ## ADR ledger for Phase D
 
@@ -181,14 +85,27 @@ The former tentative-number workflow is superseded by the dated identity workflo
 
 ## Open questions carried into Phase D
 
-- Whether we target Pi 4 rev 1.4 specifically or accept a range.
-- USB-to-TTL cable model the guide assumes (community standards).
+| Owner | Evidence that settles the question |
+|---|---|
+| D1 | Exact revision range, boot mode and allowable prerequisites with authoritative references. Limit claims to configurations actually exercised. |
+| D3 | Controller and adapter compatibility, pins, clock and terminal settings recorded for the target. |
+| D7 | Which firmware assumptions hold on the named board, evidenced by the capture and reproducible manifest. |
+| D8 | Secondary start, coherence and timing verified by paired board observations. Revisit incompatible HAL assumptions by decision. |
 
 ## Resolved
 
-- **SD-image composition including the Pi's closed-source firmware blobs.** Resolved per [ADR-0004](../../decisions/0004-target-platforms.md): closed-source blobs that sit *below* the kernel (e.g., the VC4 stage-0 firmware on Pi 4) are out of our blob-policy scope. The SD image may therefore include them when that is the only way to boot the hardware.
+[ADR-0058](../../decisions/0058-hardware-and-service-milestones.md) withdraws the previous inference that ADR-0004 authorized bundling closed firmware. No proprietary blobs in the Tyrne build, staging directory or [release artifacts](../../standards/release.md#security-gates). D1 must identify a compliant configuration and any external prerequisites before support is claimed.
 
----
+## Reading the July inventory
+
+The historical text below preserves old file positions and suggested fixes. Recheck the exact current sources before adoption. Assign each applicable finding a verified disposition in the owning milestone review.
+
+| Original group | Current decision point |
+|---|---|
+| Privilege and register hygiene | D1 checks initial state, stack and FP access before Rust. D8 repeats the [SVC](../../decisions/0048-svc-fp-state-preservation.md) and asynchronous preservation checks. |
+| MMU and TLB | D5 reconciles descriptors, permissions and the [activation contract](../../decisions/0051-pinned-core-state.md). D8 requires [physical completion](../../decisions/0054-shared-translation-completion.md). |
+| Boot and controller | D1 and D7 check image paths and release bounds. D3 tests bounded transmit. D2 and D4 check private priorities, source, acknowledgement and timer identity. |
+| Tooling and polish | Reuse [B.2 dispositions](../../analysis/tasks/phase-b2/README.md) where the source matches. Re-evaluate board-specific differences, audit entries, test coverage and benchmark profiles before D8. |
 
 ## Review-derived work items (2026-07-15 full-repository review)
 

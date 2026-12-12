@@ -3,14 +3,14 @@
 The live pointer to selected work, task states and review triggers. Dated banners and earlier live-state/Notes snapshots are preserved in [current-archive.md](current-archive.md); the full plan is in [phases/](phases/).
 
 <!-- current-state:start -->
-## Live state — 2026-12-12
+## Live state — 2026-12-13
 
 - **Active phase:** [D — Raspberry Pi 4](phases/phase-d.md), planning.
 - **Selected track:** D1
 - **Active task:** None. The first decision is in Draft.
 - **Working branch:** development.
 - **Last closed phase:** [C — Multi-core](phases/phase-c.md), nine tasks Done after [PR 51 verification](../analysis/reports/2026-12-12-pr51-merged-source.md) and maintainer authorization.
-- **Phase inventory:** 2 tasks — 2 Draft; see the [task index](../analysis/tasks/phase-d/README.md).
+- **Phase inventory:** 4 tasks — 4 Draft; see the [task index](../analysis/tasks/phase-d/README.md).
 
 ### Selected task states
 
@@ -21,13 +21,13 @@ The live pointer to selected work, task states and review triggers. Dated banner
 
 ### Next work and review triggers
 
-Review the [sequencing proposal](../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md) before revising the plan.
-Settle the [Pi 4 boot flow](phases/phase-d.md#adr-d1-pi4-boot-flow) before adding the BSP.
-Confirm the board revision, firmware and entry assumptions and plan the first physical observations.
-Review the proposed decision before acceptance. The next milestone review follows the D1 build and configuration example.
-No board implementation has started. [D8](phases/phase-d.md#milestone-d8--qemu-parity-on-pi-4) must cover the full C1–C5 contract on hardware.
+1. Start with [T-086](../analysis/tasks/phase-d/T-086-decide-pi4-boot-flow.md). Establish a compliant revision, firmware and entry contract. Record which observations need a physical board. Review the proposed boot decision before Acceptance.
+2. After T-086 is Done, build the parked ELF and matching configuration under T-087. Review D1 before selecting more work. No Pi implementation or hardware result exists yet.
+3. Prefer [D3 and D7](phases/phase-d.md#execution-order) for a repeatable serial cold boot. If hardware or platform compliance blocks progress, follow the [documented selection rules](execution.md#choose-the-next-experiment) for the [E0 drafts](../analysis/tasks/phase-e/README.md). D8 still needs physical A6, B6 and all of C1–C5.
 
 ### Last reviews
+
+The [strategic review](../analysis/reviews/business-reviews/2026-12-13-roadmap-preparation.md) and [ADR-0058](../decisions/0058-hardware-and-service-milestones.md) explain the revised order. The [prior D1 snapshot](current-archive.md#d1-before-the-roadmap-revision) preserves the original selection.
 
 The [Phase C closure review](../analysis/reviews/business-reviews/2026-12-12-phase-c-closure.md) and [independent approval audit](../analysis/reports/2026-12-12-pr51-approval.md) cover the nine completed tasks.
 The [prior checkpoint](current-archive.md#phase-c-before-the-pr-51-closure-update) preserves each milestone review.

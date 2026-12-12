@@ -6,7 +6,7 @@
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-086](T-086-decide-pi4-boot-flow.md)
-- **Informs:** [D2 GIC-400](../../../roadmap/phases/phase-d.md#milestone-d2--gic-400-implementation) and [D7 SD-card boot](../../../roadmap/phases/phase-d.md#milestone-d7--sd-card-boot)
+- **Informs:** [D2 GIC-400](../../../roadmap/phases/phase-d.md#milestone-d2--gic-400-implementation) and [D7 SD-card boot](../../../roadmap/phases/phase-d.md#milestone-d7--sd-card-boot), [T-088](T-088-enable-pi4-serial-output.md) and the normal [T-090](../phase-e/T-090-decide-fixed-services.md) selection
 - **ADRs required:** [ADR-D1-pi4-boot-flow](../../../roadmap/phases/phase-d.md#adr-d1-pi4-boot-flow) must be Accepted before implementation
 
 ---
@@ -35,7 +35,7 @@ GIC, UART, timer and MMU drivers, DTB parsing, SD-card bring-up and hardware par
 ## Approach
 
 Follow [add-bsp](../../../../.agents/skills/add-bsp/SKILL.md) within the D1 boundary.
-Check the generated ELF against T-086 before using the layout as the basis for D2.
+Check the generated ELF against T-086 before using the layout as the basis for D3. Verify that no later allocator, general parser or physical console is needed.
 
 ## Definition of done
 
@@ -58,3 +58,4 @@ T-086 owns the firmware contract. No load address, entry state or hardware resul
 | Date | Reviewer | Note |
 |------|----------|------|
 | 2026-12-12 | Codex | Drafted the remaining D1 deliverables. Implementation waits for T-086. |
+| 2026-12-13 | Codex | Aligned the early boot boundary and handoff with ADR-0058. Status remains Draft. |
