@@ -278,7 +278,7 @@ jobs:
           qemu-system-aarch64 --version | tee "$SMOKE_EVIDENCE/qemu-version.txt"
       - name: Install pinned nightly + aarch64 target
         run: |
-          rustup toolchain install "$NIGHTLY_PIN" --component llvm-tools-preview --no-self-update
+          rustup toolchain install "$NIGHTLY_PIN" --component clippy --component llvm-tools-preview --no-self-update
           rustup override set "$NIGHTLY_PIN"
           rustup target add aarch64-unknown-none --toolchain "$NIGHTLY_PIN"
           rustc -Vv > "$SMOKE_EVIDENCE/rustc-version.txt"

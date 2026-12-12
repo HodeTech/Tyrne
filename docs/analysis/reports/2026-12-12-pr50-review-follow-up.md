@@ -33,11 +33,11 @@ Git recognizes only `Audit: UNSAFE-2026-0030` in the historical `ed3b393` traile
 
 ```text
 Refs: ADR-0040, ADR-0045, ADR-0047, ADR-0048
-Security-Review: b2step9_r2_security at 6551167
+Security-Review: b2step9_r2_security at 6551167, pr50_r2_security at 679e9d6
 Audit: UNSAFE-2026-0030, UNSAFE-2026-0034
 ```
 
-Check the exact final message with `git interpret-trailers --parse` before confirming squash. Include the independent PR follow-up security reviewer once the review is recorded.
+The three-line trailer block passed `git interpret-trailers --parse`. Check the actual final message again before confirming squash.
 
 ## Independent review rounds
 
@@ -46,3 +46,7 @@ Round 1 reviewed `82333e6`. `pr50_r1_code` and `pr50_r1_security` requested stro
 The code review reproduced an ELF attribution issue using ordinary synthetic input files. The harness now takes a private byte snapshot before any iteration, hashes it, and passes it to every boot. Tests replace the original Cargo file while the harness runs and ensure the two sample launches retain the original digest and workload. A late greeting after the timing marker fails the benchmark. The bounded PL011 amendment now links the prior separate security approval.
 
 Both reviewers independently reproduced the eight historical stack bounds and verified the isolated EL1 fixture. The security reviewer independently verified the existing local raw archive's outer digest and all 530 payloads. The Git-based reproduction supplies reviewer-accessible stack inputs and does not depend on that archive. The archived historical raw streams remain local.
+
+Round 2 code reviewer `pr50_r2_code` approved `679e9d6` with no blocking findings. All twelve performance fixtures, ordinary on/off reports, debug and release host tests, named EL0 and disabled-release guards, and the dedicated EL1 fixture passed. The reviewer rebuilt the eight ordinary BSP profile/feature combinations at both `24b3a74` and `679e9d6`. Each pair had matching `.text` digests and static bounds. The minimum margin remained 2,080 bytes.
+
+Round 2 security reviewer `pr50_r2_security` approved `679e9d6`. Capability authority, trust boundaries, memory safety, kernel-mode discipline, logging and the v1 threat model passed. Cryptography and new dependency reviews were inapplicable. The review verified all four named host boundary cases, the exact EL1 mapper fixture, the fake MMU batch invalidation, the performance inputs, the local archive's 530 payloads and the eight stack bounds. The QEMU job now installs Clippy explicitly on its pinned nightly, which resolves a Low toolchain setup dependency found in this round. Actionlint confirmed the updated job. There are zero unresolved follow-up review findings. The approved T-067 evidence obligation stays open until its production trigger.

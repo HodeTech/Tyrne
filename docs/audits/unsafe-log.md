@@ -984,3 +984,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Rejected alternatives:** An opaque host root cannot use the production walker. Installing the scratch root would unnecessarily expose test mappings to hardware translation. Leaving its allocations live would alter subsequent boot capacity.
 - **Reviewed by:** Implementing agent. Separate security review of the implementation is recorded after the review rounds.
 - **Status:** Active.
+
+**Review recording (2026-12-12, PR #50):** Independent security reviewer `pr50_r2_security` approves the fixture at `679e9d6`. The recorded SAFETY proofs cover the unique PMM frames, never-installed root, descriptor-only numeric PA values and reclaim-after-unmap and local invalidation. [Review follow-up](../analysis/reports/2026-12-12-pr50-review-follow-up.md#independent-review-rounds)
