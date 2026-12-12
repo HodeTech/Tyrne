@@ -33,13 +33,11 @@
  * pre-zeros them before `mmu_bootstrap` / `build_high_half_tables` run.
  */
 
-/* tyrne_hal::KERNEL_HIGH_HALF_OFFSET — kept in sync by a compile-time assert
- * in bsp-qemu-virt/src/main.rs. Forward limit: this offset (and the migration
- * mask in main.rs) bound the direct map to the low 4 GiB of PA; a BSP with
- * > 4 GiB RAM / high peripherals (e.g. Pi 4) needs a different offset. */
-KERNEL_HH_OFFSET       = 0xFFFFFFFF00000000;
-KERNEL_IMAGE_PHYS_BASE = 0x40080000;
-KBASE                  = KERNEL_HH_OFFSET + KERNEL_IMAGE_PHYS_BASE;
+/* build.rs supplies the BSP memory values from src/memory_layout.rs.
+ * Rust checks the link offset against the HAL's direct-map offset. */
+KBASE = KERNEL_HH_OFFSET + KERNEL_IMAGE_PHYS_BASE;
+
+OUTPUT_ARCH(aarch64)
 
 /* ELF entry: the LOW physical address of `_start` (MMU is off at reset). */
 ENTRY(_start_phys)
@@ -65,6 +63,11 @@ SECTIONS {
     .data : AT(ADDR(.data) - KERNEL_HH_OFFSET) ALIGN(8) {
         *(.data .data.*)
     }
+
+    .got : AT(ADDR(.got) - KERNEL_HH_OFFSET) {
+        KEEP(*(.got .got.plt))
+    }
+    ASSERT(SIZEOF(.got) == 0, "kernel: .got must be empty (kernel image must be non-PIC)")
 
     .bss : AT(ADDR(.bss) - KERNEL_HH_OFFSET) ALIGN(8) {
         __bss_start = .;
@@ -111,6 +114,13 @@ SECTIONS {
 
     /* Low physical address of `_start`, used as the forced-low ELF entry. */
     _start_phys = _start - KERNEL_HH_OFFSET;
+    ASSERT(_start_phys == KERNEL_IMAGE_PHYS_BASE,
+        "kernel: physical entry must match the configured image base")
+    ASSERT(KERNEL_IMAGE_PHYS_BASE >= PMM_EXTENT_START,
+        "kernel: image starts below the PMM RAM window")
+    ASSERT(ALIGN(__stack_top - KERNEL_HH_OFFSET, 4096) <= PMM_EXTENT_END,
+        "kernel: image and page-rounded boot stack exceed the PMM RAM window")
+
 
     /DISCARD/ : {
         *(.comment)

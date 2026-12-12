@@ -30,7 +30,7 @@
 //! [adr-0021]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0021-raw-pointer-scheduler-ipc-bridge.md
 //! [principles]: https://github.com/HodeTech/Tyrne/blob/main/docs/standards/architectural-principles.md
 
-use tyrne_hal::{Console, Mmu};
+use tyrne_hal::{Console, Mmu, VirtAddr};
 
 use crate::cap::{CapError, CapHandle, CapKind, CapRights, CapabilityTable};
 use crate::ipc::{ipc_recv, ipc_send, IpcQueues};
@@ -228,7 +228,7 @@ fn sys_recv<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) -> SyscallR
 )]
 fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) -> SyscallReturn {
     let cons_cap = decode_required_cap_handle(args[0]);
-    let ptr = args[1] as usize;
+    let ptr = VirtAddr(args[1] as usize);
     let len = args[2] as usize;
 
     // Gate 1 — capability (authority). Validate before any output or any read
@@ -364,6 +364,8 @@ mod tests {
     use crate::syscall::user_access::UserAccessWindow;
     #[cfg(debug_assertions)]
     use tyrne_hal::MappingFlags;
+    #[cfg(debug_assertions)]
+    use tyrne_hal::VirtAddr;
     use tyrne_hal::{Mmu, PhysAddr, PhysFrame};
     #[cfg(debug_assertions)]
     use tyrne_test_hal::FakeUserMem;
@@ -993,7 +995,7 @@ mod tests {
             &console,
             mem.mmu(),
             mem.address_space(),
-            UserAccessWindow::new(mem.base_va(), mem.region_len()),
+            UserAccessWindow::new(VirtAddr(mem.base_va()), mem.region_len()),
             encode_cap_handle(Some(cons_cap)),
             mem.base_va() as u64,
             payload.len() as u64,
@@ -1019,7 +1021,7 @@ mod tests {
             &console,
             mem.mmu(),
             mem.address_space(),
-            UserAccessWindow::new(mem.base_va(), mem.region_len()),
+            UserAccessWindow::new(VirtAddr(mem.base_va()), mem.region_len()),
             encode_cap_handle(Some(cap)),
             (mem.base_va() + 1) as u64,
             bytes.len() as u64,
@@ -1036,7 +1038,7 @@ mod tests {
             &rejected_console,
             mem.mmu(),
             mem.address_space(),
-            UserAccessWindow::new(mem.base_va(), mem.region_len()),
+            UserAccessWindow::new(VirtAddr(mem.base_va()), mem.region_len()),
             encode_cap_handle(Some(cap)),
             (mem.base_va() + 1) as u64,
             (ABI_CONSOLE_LIMIT + 1) as u64,
@@ -1208,7 +1210,7 @@ mod tests {
             &console,
             mem.mmu(),
             mem.address_space(),
-            UserAccessWindow::new(mem.base_va(), mem.region_len()),
+            UserAccessWindow::new(VirtAddr(mem.base_va()), mem.region_len()),
             encode_cap_handle(Some(cons_cap)),
             mem.base_va() as u64,
             message.len() as u64,
@@ -1238,7 +1240,7 @@ mod tests {
             &console,
             mem.mmu(),
             mem.address_space(),
-            UserAccessWindow::new(mem.base_va(), mem.region_len()),
+            UserAccessWindow::new(VirtAddr(mem.base_va()), mem.region_len()),
             encode_cap_handle(Some(cons_cap)),
             mem.base_va() as u64,
             len as u64,
@@ -1264,7 +1266,7 @@ mod tests {
             &console,
             &mmu,
             &task_as,
-            UserAccessWindow::new(0x50_0000, 16),
+            UserAccessWindow::new(VirtAddr(0x50_0000), 16),
             encode_cap_handle(Some(cons_cap)),
             0x40_0000,
             11,
@@ -1300,7 +1302,7 @@ mod tests {
             &console,
             mem.mmu(),
             mem.address_space(),
-            UserAccessWindow::new(mem.base_va(), mem.region_len()),
+            UserAccessWindow::new(VirtAddr(mem.base_va()), mem.region_len()),
             encode_cap_handle(Some(cons_cap)),
             mem.base_va() as u64,
             19,
@@ -1329,7 +1331,7 @@ mod tests {
         mem.write(0, &[0xEE; 4096]);
         // Window spans two pages; only page 0 is mapped. The buffer starts late
         // in page 0 and runs into the unmapped page 1.
-        let wide = UserAccessWindow::new(mem.base_va(), 2 * 4096);
+        let wide = UserAccessWindow::new(VirtAddr(mem.base_va()), 2 * 4096);
         let effect = run_console_write(
             &mut table,
             &console,

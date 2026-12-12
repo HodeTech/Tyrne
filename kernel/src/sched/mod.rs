@@ -46,7 +46,7 @@
 //! [ADR-0019]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0019-scheduler-shape.md
 //! [ADR-0020]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0020-cpu-trait-v2-context-switch.md
 
-use tyrne_hal::{ContextSwitch, Cpu, IrqGuard};
+use tyrne_hal::{ContextSwitch, Cpu, IrqGuard, VirtAddr};
 
 use crate::cap::{CapHandle, CapObject, CapabilityTable};
 use crate::ipc::{
@@ -485,9 +485,9 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
         unsafe {
             cpu.init_user_context(
                 &mut self.contexts[idx],
-                user_entry,
-                user_sp,
-                kernel_stack_top,
+                VirtAddr(user_entry),
+                VirtAddr(user_sp),
+                VirtAddr(kernel_stack_top as usize),
             );
         }
         // Enqueue before writing task_states / task_handles so a QueueFull
@@ -509,7 +509,7 @@ impl<C: ContextSwitch + Cpu> Scheduler<C> {
         // yields `None` (→ fail-closed) rather than a dereferenceable `Some(null)`.
         self.task_cap_tables[idx] = (!cap_table.is_null()).then_some(cap_table);
         self.task_user_windows[idx] = Some(UserAccessWindow::new(
-            user_entry,
+            VirtAddr(user_entry),
             user_sp.saturating_sub(user_entry),
         ));
         Ok(())
@@ -1685,9 +1685,9 @@ mod tests {
         unsafe fn init_user_context(
             &self,
             ctx: &mut Self::TaskContext,
-            user_entry: usize,
-            user_sp: usize,
-            kernel_stack_top: *mut u8,
+            user_entry: VirtAddr,
+            user_sp: VirtAddr,
+            kernel_stack_top: VirtAddr,
         ) {
             // SAFETY: delegates to the shared
             // `FakeContextSwitch::init_user_context`, which records the
@@ -1919,7 +1919,10 @@ mod tests {
         assert_eq!(sched.task_cap_tables[0], Some(table_ptr));
         assert_eq!(
             sched.task_user_windows[0],
-            Some(UserAccessWindow::new(user_entry, user_sp - user_entry))
+            Some(UserAccessWindow::new(
+                VirtAddr(user_entry),
+                user_sp - user_entry
+            ))
         );
         assert_eq!(sched.ready.len(), 1);
         // … but seeded via the EL0 first-entry path (not init_context): the
@@ -1979,7 +1982,10 @@ mod tests {
         );
         assert_eq!(
             sched.current_user_window(),
-            Some(UserAccessWindow::new(user_entry, user_sp - user_entry))
+            Some(UserAccessWindow::new(
+                VirtAddr(user_entry),
+                user_sp - user_entry
+            ))
         );
     }
 
@@ -2627,9 +2633,9 @@ mod tests {
         unsafe fn init_user_context(
             &self,
             _ctx: &mut Self::TaskContext,
-            _user_entry: usize,
-            _user_sp: usize,
-            _kernel_stack_top: *mut u8,
+            _user_entry: VirtAddr,
+            _user_sp: VirtAddr,
+            _kernel_stack_top: VirtAddr,
         ) {
         }
     }

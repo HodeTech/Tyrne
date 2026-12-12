@@ -57,7 +57,7 @@ These are implemented interfaces, not provisional Phase-A sketches. Their exact 
 |-----------|----------|
 | `context_switch(current, next)` | Save current callee-saved state and restore an initialized next context while IRQs are masked. The saving call returns when that original task is later resumed. |
 | `init_context(ctx, entry, stack_top)` | Seed a non-returning EL1 entry on a live, aligned stack. |
-| `init_user_context(ctx, user_entry, user_sp, kernel_stack_top)` | Seed first entry to EL0; caller supplies valid user mappings and an adequate live kernel trap stack, and activates the task AS before dispatch. |
+| `init_user_context(ctx, user_entry, user_sp, kernel_stack_top)` | Seed first entry to EL0 from three `VirtAddr` values. The caller supplies valid user mappings and an adequate live kernel trap stack, and activates the task AS before dispatch. |
 
 The QEMU context saves `x19`–`x28`, FP/LR/SP and `d8`–`d15` (lower 64 bits of `v8`–`v15`), as required by the cooperative ABI. This is not full asynchronous FP/SIMD preservation.
 

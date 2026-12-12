@@ -7,6 +7,8 @@
 //!
 //! [ADR-0020]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0020-cpu-trait-v2-context-switch.md
 
+use crate::mmu::VirtAddr;
+
 /// Context-switch extension for BSPs that support cooperative task switching.
 ///
 /// Separate from [`Cpu`][crate::Cpu] to preserve `Cpu`'s object-safety.
@@ -122,8 +124,8 @@ pub trait ContextSwitch: Send + Sync {
     unsafe fn init_user_context(
         &self,
         ctx: &mut Self::TaskContext,
-        user_entry: usize,
-        user_sp: usize,
-        kernel_stack_top: *mut u8,
+        user_entry: VirtAddr,
+        user_sp: VirtAddr,
+        kernel_stack_top: VirtAddr,
     );
 }

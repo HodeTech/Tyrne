@@ -69,7 +69,7 @@ use crate::cap::{CapError, CapHandle, CapKind, CapObject, CapRights, Capability,
 use crate::mm::{
     cap_create_address_space, cap_map, cap_unmap, AddressSpaceArena, AddressSpaceError, Pmm,
 };
-use tyrne_hal::{MappingFlags, Mmu, VirtAddr, PAGE_SIZE};
+use tyrne_hal::{MappingFlags, Mmu, PhysAddr, VirtAddr, PAGE_SIZE};
 
 /// Compute the exact number of intermediate page-table frames
 /// (L1 + L2 + L3 tables) `cap_map` will allocate for the loader's
@@ -601,8 +601,8 @@ pub fn load_image<M: Mmu, const N: usize, const R: usize>(
     // resident images live in PMM-reserved memory by ADR-0035) but
     // defensive against BSP misconfiguration. Pre-state-change; no
     // rollback needed.
-    let image_pa_start = tyrne_hal::kernel_va_to_phys(image.as_ptr() as usize);
-    let image_pa_end = image_pa_start.saturating_add(image.len());
+    let image_pa_start = tyrne_hal::kernel_va_to_phys(VirtAddr(image.as_ptr() as usize));
+    let image_pa_end = PhysAddr(image_pa_start.0.saturating_add(image.len()));
     if pmm.could_yield_pa_overlapping(image_pa_start..image_pa_end) {
         return Err(LoadError::ImageOverlapsAllocatableMemory);
     }

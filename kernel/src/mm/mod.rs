@@ -141,5 +141,5 @@ pub(crate) fn phys_frame_kernel_ptr(frame: tyrne_hal::PhysFrame) -> *mut u8 {
     // Direct-map rebase: kernel VA = KERNEL_HIGH_HALF_OFFSET + pa (ADR-0033).
     // The helper is infallible (`wrapping_add` + cast); only the *dereference*
     // at the call site is `unsafe` and carries the audit-log entry.
-    tyrne_hal::phys_to_kernel_va(frame.as_usize()) as *mut u8
+    tyrne_hal::phys_to_kernel_va(frame.addr()).0 as *mut u8
 }

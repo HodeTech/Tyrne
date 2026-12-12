@@ -63,10 +63,13 @@ use tyrne_kernel::sched::{
     ipc_recv_and_yield, ipc_send_and_yield, register_idle, start, yield_now, Scheduler,
 };
 
+use memory_layout::{KERNEL_IMAGE_START, PMM_EXTENT_END, PMM_EXTENT_START};
+
 mod console;
 mod cpu;
 mod exceptions;
 mod gic;
+mod memory_layout;
 mod mmu;
 mod mmu_bootstrap;
 mod syscall;
@@ -96,15 +99,6 @@ use gic::{QemuVirtGic, QEMU_VIRT_GIC_CPU_INTERFACE_BASE, QEMU_VIRT_GIC_DISTRIBUT
 // runtime caller.
 //
 // [ADR-0012]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0012-boot-flow-qemu-virt.md
-
-/// PMM-managed extent base PA. Matches `linker.ld` `MEMORY` `RAM`
-/// `ORIGIN` for QEMU virt.
-const PMM_EXTENT_START: usize = 0x4000_0000;
-/// PMM-managed extent end PA (exclusive). 128 MiB above the start.
-const PMM_EXTENT_END: usize = 0x4800_0000;
-/// Kernel image load address (per linker.ld `.text.boot` placement and
-/// QEMU virt's `-kernel` discipline).
-const KERNEL_IMAGE_START: usize = 0x4008_0000;
 
 /// PMM bitmap byte count: 32 768 frames / 8 bits = 4 096 bytes.
 /// Sized at compile time per the BSP's static RAM extent; if the
@@ -136,18 +130,10 @@ type BspPmm = Pmm<PMM_BITMAP_BYTES, PMM_RESERVED_RANGES>;
 /// [adr-0012]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0012-boot-flow-qemu-virt.md
 const PL011_UART_BASE: usize = 0x0900_0000;
 
-// Pin the HAL high-half offset to the literal the linker script (`KBASE =
-// KERNEL_HH_OFFSET + KERNEL_IMAGE_PHYS_BASE`) and the migration path assume.
-// A drift between the linker's hardcoded value and `tyrne_hal` would silently
-// corrupt every high-half VA↔PA computation (ADR-0033 / T-022); fail the build
-// instead.
-//
-// Gated on the kernel build: `KERNEL_HIGH_HALF_OFFSET` is `0` on any non
-// `target_os = "none"` build (host/IDE analysis, incl. an aarch64 host), where
-// this assert is irrelevant — without the guard it would fire a spurious
-// failure under rust-analyzer / a hosted `cargo check` on Apple Silicon.
+// The same BSP offset is passed to the linker. Match it against the
+// bare-metal HAL offset that the direct map and migration use.
 #[cfg(all(target_arch = "aarch64", target_os = "none"))]
-const _: () = assert!(KERNEL_HIGH_HALF_OFFSET == 0xFFFF_FFFF_0000_0000);
+const _: () = assert!(KERNEL_HIGH_HALF_OFFSET as u64 == memory_layout::KERNEL_LINK_OFFSET);
 
 // ─── StaticCell ───────────────────────────────────────────────────────────────
 //
@@ -1036,7 +1022,8 @@ extern "C" fn kernel_main_high() -> ! {
     //
     // SAFETY: the PL011 UART reached via its high-half alias is the same
     // device, exclusively owned in v1. Audit: UNSAFE-2026-0001.
-    let console = unsafe { Pl011Uart::new(tyrne_hal::phys_to_kernel_va(PL011_UART_BASE)) };
+    let console =
+        unsafe { Pl011Uart::new(tyrne_hal::phys_to_kernel_va(PhysAddr(PL011_UART_BASE)).0) };
     // SAFETY: constructed exactly once; single-core v1; we are at EL1 (the EL
     // drop completed in boot.s). See QemuVirtCpu::new # Safety. Audit: UNSAFE-2026-0006.
     let cpu = unsafe { QemuVirtCpu::new() };
@@ -1097,8 +1084,9 @@ extern "C" fn kernel_main_high() -> ! {
     // `addr_of!` resolves HIGH here (kernel_main_high runs in the high half),
     // so convert the symbol's high-half VA back to its PA for the PMM's
     // physical-frame reservation (ADR-0033 §Negative — addr_of!-as-PA fix).
-    let stack_top_addr = tyrne_hal::kernel_va_to_phys(core::ptr::addr_of!(__stack_top) as usize);
-    let stack_top_aligned_up = stack_top_addr.saturating_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    let stack_top_addr =
+        tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__stack_top) as usize));
+    let stack_top_aligned_up = stack_top_addr.0.saturating_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
     let pmm_extent = PhysFrameRange::new(PhysAddr(PMM_EXTENT_START), PhysAddr(PMM_EXTENT_END));
     let pmm_reserved = [
         // (1) QEMU firmware-reserved region: PMM extent start
@@ -1164,8 +1152,8 @@ extern "C" fn kernel_main_high() -> ! {
     let l0_root = {
         // `addr_of!` resolves HIGH (high-half execution); the L0 root is named
         // by its PA, so convert back (ADR-0033 §Negative — addr_of!-as-PA fix).
-        let pa = tyrne_hal::kernel_va_to_phys(core::ptr::addr_of!(__boot_pt_l0) as usize);
-        tyrne_hal::PhysFrame::from_aligned(PhysAddr(pa))
+        let pa = tyrne_hal::kernel_va_to_phys(VirtAddr(core::ptr::addr_of!(__boot_pt_l0) as usize));
+        tyrne_hal::PhysFrame::from_aligned(pa)
             .expect("L0 root must be 4 KiB-aligned per linker.ld `.boot_pt` reservation")
     };
 
@@ -1385,8 +1373,8 @@ extern "C" fn kernel_main_high() -> ! {
         // Audit: UNSAFE-2026-0019.
         let gic = unsafe {
             QemuVirtGic::new(
-                tyrne_hal::phys_to_kernel_va(QEMU_VIRT_GIC_DISTRIBUTOR_BASE),
-                tyrne_hal::phys_to_kernel_va(QEMU_VIRT_GIC_CPU_INTERFACE_BASE),
+                tyrne_hal::phys_to_kernel_va(PhysAddr(QEMU_VIRT_GIC_DISTRIBUTOR_BASE)).0,
+                tyrne_hal::phys_to_kernel_va(PhysAddr(QEMU_VIRT_GIC_CPU_INTERFACE_BASE)).0,
             )
         };
         // SAFETY: single-core; no concurrent writer to GIC static yet.
@@ -1702,7 +1690,7 @@ fn panic(info: &PanicInfo) -> ! {
         core::arch::asm!("mov {}, sp", out(reg) sp, options(nostack, nomem, preserves_flags));
     }
     let uart_base = if sp >= KERNEL_HIGH_HALF_OFFSET {
-        tyrne_hal::phys_to_kernel_va(PL011_UART_BASE)
+        tyrne_hal::phys_to_kernel_va(PhysAddr(PL011_UART_BASE)).0
     } else {
         PL011_UART_BASE
     };

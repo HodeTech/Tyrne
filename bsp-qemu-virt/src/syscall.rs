@@ -8,7 +8,7 @@
 //! - [`SyscallTrapFrame`] — the `#[repr(C)]` mirror of the register frame the
 //!   `tyrne_sync_trampoline` in `vectors.s` saves (`x0`–`x30` + `SP_EL0` +
 //!   `ELR_EL1` + `SPSR_EL1`); its field order and offsets must match the asm
-//!   `stp` sequence byte-for-byte (a compile-time `size_of` guard catches drift).
+//!   `stp` sequence byte-for-byte. Compile-time checks pin size, alignment and offsets.
 //! - [`syscall_entry`] — reads the syscall number + arguments from the saved
 //!   frame, builds a [`SyscallContext`] from the BSP statics, calls
 //!   [`tyrne_kernel::syscall::dispatch`], and applies the returned
@@ -83,11 +83,27 @@ pub struct SyscallTrapFrame {
     elr_spsr: [u64; 2],
 }
 
-// The trampoline reserves exactly 272 bytes and writes through fixed offsets
-// mirroring the field order above. A size/layout drift between the asm and this
-// `#[repr(C)]` would corrupt saved registers on every syscall; this guard fails
-// the build before that can ship. (Mirrors the `TrapFrame` 192-byte guard.)
+// The layout table in vectors.s supplies these offsets. The trampoline
+// preserves 16-byte stack alignment when it reserves the frame.
 const _: () = assert!(core::mem::size_of::<SyscallTrapFrame>() == 272);
+const _: () = assert!(16_usize.is_multiple_of(core::mem::align_of::<SyscallTrapFrame>()));
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x0_x1) == 0x00);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x2_x3) == 0x10);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x4_x5) == 0x20);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x6_x7) == 0x30);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x8_x9) == 0x40);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x10_x11) == 0x50);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x12_x13) == 0x60);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x14_x15) == 0x70);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x16_x17) == 0x80);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x18_x19) == 0x90);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x20_x21) == 0xA0);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x22_x23) == 0xB0);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x24_x25) == 0xC0);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x26_x27) == 0xD0);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x28_x29) == 0xE0);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, x30_sp_el0) == 0xF0);
+const _: () = assert!(core::mem::offset_of!(SyscallTrapFrame, elr_spsr) == 0x100);
 
 // The B5 whole-RAM-extent `SYSCALL_USER_WINDOW_LEN` is gone: post-gate-#3
 // (T-026) the user-access window is **per task**, sourced from the scheduler's

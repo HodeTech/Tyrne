@@ -68,14 +68,14 @@ const PAGE_MASK: usize = PAGE_SIZE - 1;
 /// `USER` check in [`copy_from_user`] / [`copy_to_user`].
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct UserAccessWindow {
-    base: usize,
+    base: VirtAddr,
     len: usize,
 }
 
 impl UserAccessWindow {
     /// Construct a window covering the half-open VA range `[base, base + len)`.
     #[must_use]
-    pub const fn new(base: usize, len: usize) -> Self {
+    pub const fn new(base: VirtAddr, len: usize) -> Self {
         Self { base, len }
     }
 
@@ -87,7 +87,10 @@ impl UserAccessWindow {
     /// [`SyscallError::FaultAddress`].
     #[must_use]
     pub const fn empty() -> Self {
-        Self { base: 0, len: 0 }
+        Self {
+            base: VirtAddr(0),
+            len: 0,
+        }
     }
 
     /// Validate that `[ptr, ptr + len)` lies wholly within this window.
@@ -99,7 +102,7 @@ impl UserAccessWindow {
     /// # Errors
     ///
     /// [`SyscallError::FaultAddress`] if the range wraps or is not contained.
-    pub fn validate(&self, ptr: usize, len: usize) -> Result<(), SyscallError> {
+    pub fn validate(&self, ptr: VirtAddr, len: usize) -> Result<(), SyscallError> {
         if len == 0 {
             // Empty range touches no bytes; trivially in-bounds.
             return Ok(());
@@ -148,7 +151,7 @@ fn has_copy_permissions(flags: MappingFlags, require_write: bool) -> bool {
 pub(crate) fn probe_user_pages<M: Mmu>(
     mmu: &M,
     task_as: &M::AddressSpace,
-    user_ptr: usize,
+    user_ptr: VirtAddr,
     len: usize,
     require_write: bool,
 ) -> Result<(), SyscallError> {
@@ -158,10 +161,10 @@ pub(crate) fn probe_user_pages<M: Mmu>(
     let end = user_ptr
         .checked_add(len)
         .ok_or(SyscallError::FaultAddress)?;
-    let mut page = user_ptr & !PAGE_MASK;
+    let mut page = VirtAddr(user_ptr.0 & !PAGE_MASK);
     while page < end {
         let (_frame, flags) = mmu
-            .translate(task_as, VirtAddr(page))
+            .translate(task_as, page)
             .map_err(|_| SyscallError::FaultAddress)?;
         if !has_copy_permissions(flags, require_write) {
             return Err(SyscallError::FaultAddress);
@@ -173,7 +176,7 @@ pub(crate) fn probe_user_pages<M: Mmu>(
         // `page < end` guard terminates after the last page is probed. The
         // range's no-wrap property was already proven by the `end` `checked_add`
         // above; this is purely the cursor walk.
-        page = page.saturating_add(PAGE_SIZE);
+        page = VirtAddr(page.0.saturating_add(PAGE_SIZE));
     }
     Ok(())
 }
@@ -195,7 +198,7 @@ pub fn copy_from_user<M: Mmu>(
     mmu: &M,
     task_as: &M::AddressSpace,
     window: &UserAccessWindow,
-    user_ptr: usize,
+    user_ptr: VirtAddr,
     dst: &mut [u8],
 ) -> Result<(), SyscallError> {
     let len = dst.len();
@@ -212,6 +215,8 @@ pub fn copy_from_user<M: Mmu>(
     let end = user_ptr
         .checked_add(len)
         .ok_or(SyscallError::FaultAddress)?;
+    let user_ptr = user_ptr.0;
+    let end = end.0;
     let mut cur = user_ptr;
     while cur < end {
         let page_base = cur & !PAGE_MASK;
@@ -277,7 +282,7 @@ pub fn copy_to_user<M: Mmu>(
     mmu: &M,
     task_as: &M::AddressSpace,
     window: &UserAccessWindow,
-    user_ptr: usize,
+    user_ptr: VirtAddr,
     src: &[u8],
 ) -> Result<(), SyscallError> {
     let len = src.len();
@@ -294,6 +299,8 @@ pub fn copy_to_user<M: Mmu>(
     let end = user_ptr
         .checked_add(len)
         .ok_or(SyscallError::FaultAddress)?;
+    let user_ptr = user_ptr.0;
+    let end = end.0;
     let mut cur = user_ptr;
     while cur < end {
         let page_base = cur & !PAGE_MASK;
@@ -349,7 +356,7 @@ mod tests {
 
     /// The whole-region window for `mem` (the cheap range first-gate).
     fn whole_window(mem: &FakeUserMem) -> UserAccessWindow {
-        UserAccessWindow::new(mem.base_va(), mem.region_len())
+        UserAccessWindow::new(VirtAddr(mem.base_va()), mem.region_len())
     }
 
     const UVA: usize = 0x40_0000; // a synthetic, page-aligned user base VA
@@ -367,7 +374,7 @@ mod tests {
             mem.mmu(),
             mem.address_space(),
             &whole_window(&mem),
-            UVA,
+            VirtAddr(UVA),
             &mut dst,
         )
         .expect("in-range user page copy must succeed");
@@ -379,7 +386,7 @@ mod tests {
             mem.mmu(),
             mem.address_space(),
             &whole_window(&mem),
-            UVA + 8,
+            VirtAddr(UVA + 8),
             &mut dst2,
         )
         .expect("interior copy");
@@ -394,7 +401,7 @@ mod tests {
             mem.mmu(),
             mem.address_space(),
             &whole_window(&mem),
-            UVA + 2,
+            VirtAddr(UVA + 2),
             &payload,
         )
         .expect("in-range copy_to_user");
@@ -415,7 +422,7 @@ mod tests {
             mem.mmu(),
             mem.address_space(),
             &whole_window(&mem),
-            UVA + PAGE_SIZE - 16,
+            VirtAddr(UVA + PAGE_SIZE - 16),
             &mut dst,
         )
         .expect("cross-page copy");
@@ -437,7 +444,7 @@ mod tests {
                 mem.mmu(),
                 mem.address_space(),
                 &whole_window(&mem),
-                UVA,
+                VirtAddr(UVA),
                 &mut dst
             ),
             Err(SyscallError::FaultAddress)
@@ -451,14 +458,14 @@ mod tests {
         // FaultAddress. The window is widened past the single mapped page so the
         // range gate passes and the translate gate is the one that rejects.
         let mem = FakeUserMem::new(UVA, 1, MappingFlags::USER | MappingFlags::WRITE);
-        let wide = UserAccessWindow::new(UVA, 2 * PAGE_SIZE); // page 1 is unmapped
+        let wide = UserAccessWindow::new(VirtAddr(UVA), 2 * PAGE_SIZE); // page 1 is unmapped
         let mut dst = [0u8; 8];
         assert_eq!(
             copy_from_user(
                 mem.mmu(),
                 mem.address_space(),
                 &wide,
-                UVA + PAGE_SIZE,
+                VirtAddr(UVA + PAGE_SIZE),
                 &mut dst
             ),
             Err(SyscallError::FaultAddress)
@@ -471,14 +478,14 @@ mod tests {
         // probe pass faults before page 0's bytes are copied into `dst`.
         let mem = FakeUserMem::new(UVA, 1, MappingFlags::USER | MappingFlags::WRITE);
         mem.write(PAGE_SIZE - 8, &[9; 8]);
-        let wide = UserAccessWindow::new(UVA, 2 * PAGE_SIZE);
+        let wide = UserAccessWindow::new(VirtAddr(UVA), 2 * PAGE_SIZE);
         let mut dst = [0u8; 16]; // 8 bytes from page 0, 8 from the unmapped page 1
         assert_eq!(
             copy_from_user(
                 mem.mmu(),
                 mem.address_space(),
                 &wide,
-                UVA + PAGE_SIZE - 8,
+                VirtAddr(UVA + PAGE_SIZE - 8),
                 &mut dst
             ),
             Err(SyscallError::FaultAddress)
@@ -500,7 +507,7 @@ mod tests {
                 mem.mmu(),
                 mem.address_space(),
                 &whole_window(&mem),
-                UVA,
+                VirtAddr(UVA),
                 &payload
             ),
             Err(SyscallError::FaultAddress)
@@ -533,14 +540,20 @@ mod tests {
                     mem.mmu(),
                     mem.address_space(),
                     &window,
-                    address,
+                    VirtAddr(address),
                     &mut destination
                 ),
                 Err(SyscallError::FaultAddress)
             );
             assert_eq!(destination, [0xAA; 4]);
             assert_eq!(
-                copy_to_user(mem.mmu(), mem.address_space(), &window, address, &[0xBB; 4]),
+                copy_to_user(
+                    mem.mmu(),
+                    mem.address_space(),
+                    &window,
+                    VirtAddr(address),
+                    &[0xBB; 4]
+                ),
                 Err(SyscallError::FaultAddress)
             );
             assert_eq!(mem.read(offset, original.len()), original);
@@ -552,7 +565,13 @@ mod tests {
         let mem = FakeUserMem::new(UVA, 1, MappingFlags::USER);
         let unaligned_unmapped = UVA + PAGE_SIZE + 1;
         assert_eq!(
-            probe_user_pages(mem.mmu(), mem.address_space(), unaligned_unmapped, 0, false),
+            probe_user_pages(
+                mem.mmu(),
+                mem.address_space(),
+                VirtAddr(unaligned_unmapped),
+                0,
+                false
+            ),
             Ok(())
         );
     }
@@ -568,10 +587,10 @@ mod tests {
         // SAFETY: the inner FakeMmu stores `root` without dereferencing it.
         let as_ =
             unsafe { mmu.create_address_space(PhysFrame::from_aligned(PhysAddr(0x1000)).unwrap()) };
-        let window = UserAccessWindow::new(UVA, PAGE_SIZE);
+        let window = UserAccessWindow::new(VirtAddr(UVA), PAGE_SIZE);
         let mut dst = [0u8; 8];
         assert_eq!(
-            copy_from_user(&mmu, &as_, &window, UVA, &mut dst),
+            copy_from_user(&mmu, &as_, &window, VirtAddr(UVA), &mut dst),
             Err(SyscallError::FaultAddress)
         );
         assert_eq!(dst, [0; 8], "no byte copied from a block-mapped leaf");
@@ -583,10 +602,16 @@ mod tests {
     fn copy_from_user_out_of_window_faults_before_translate() {
         let mem = FakeUserMem::new(UVA, 1, MappingFlags::USER | MappingFlags::WRITE);
         // Window covers a different region than the pointer we read.
-        let window = UserAccessWindow::new(UVA + PAGE_SIZE, PAGE_SIZE);
+        let window = UserAccessWindow::new(VirtAddr(UVA + PAGE_SIZE), PAGE_SIZE);
         let mut dst = [0u8; 8];
         assert_eq!(
-            copy_from_user(mem.mmu(), mem.address_space(), &window, UVA, &mut dst),
+            copy_from_user(
+                mem.mmu(),
+                mem.address_space(),
+                &window,
+                VirtAddr(UVA),
+                &mut dst
+            ),
             Err(SyscallError::FaultAddress)
         );
     }
@@ -594,10 +619,16 @@ mod tests {
     #[test]
     fn copy_from_user_overrun_past_window_end_faults() {
         let mem = FakeUserMem::new(UVA, 1, MappingFlags::USER | MappingFlags::WRITE);
-        let window = UserAccessWindow::new(UVA, 4); // shorter than the 8-byte read
+        let window = UserAccessWindow::new(VirtAddr(UVA), 4); // shorter than the 8-byte read
         let mut dst = [0u8; 8];
         assert_eq!(
-            copy_from_user(mem.mmu(), mem.address_space(), &window, UVA, &mut dst),
+            copy_from_user(
+                mem.mmu(),
+                mem.address_space(),
+                &window,
+                VirtAddr(UVA),
+                &mut dst
+            ),
             Err(SyscallError::FaultAddress)
         );
     }
@@ -615,23 +646,29 @@ mod tests {
                 mem.mmu(),
                 mem.address_space(),
                 &window,
-                0xDEAD_0000,
+                VirtAddr(0xDEAD_0000),
                 &mut dst
             ),
             Ok(())
         );
         let src: [u8; 0] = [];
         assert_eq!(
-            copy_to_user(mem.mmu(), mem.address_space(), &window, 0xDEAD_0000, &src),
+            copy_to_user(
+                mem.mmu(),
+                mem.address_space(),
+                &window,
+                VirtAddr(0xDEAD_0000),
+                &src
+            ),
             Ok(())
         );
     }
 
     #[test]
     fn wrapping_range_faults() {
-        let window = UserAccessWindow::new(0, usize::MAX);
+        let window = UserAccessWindow::new(VirtAddr(0), usize::MAX);
         assert_eq!(
-            window.validate(usize::MAX - 2, 8),
+            window.validate(VirtAddr(usize::MAX - 2), 8),
             Err(SyscallError::FaultAddress)
         );
     }
@@ -640,11 +677,11 @@ mod tests {
     fn validate_exact_window_fit_is_ok() {
         // Pure range-gate check (no translation): exact fit (end == window_end)
         // is in bounds; one byte past faults.
-        let window = UserAccessWindow::new(0x1000, 0x100);
-        assert_eq!(window.validate(0x1000, 0x100), Ok(()));
-        assert_eq!(window.validate(0x1080, 0x80), Ok(()));
+        let window = UserAccessWindow::new(VirtAddr(0x1000), 0x100);
+        assert_eq!(window.validate(VirtAddr(0x1000), 0x100), Ok(()));
+        assert_eq!(window.validate(VirtAddr(0x1080), 0x80), Ok(()));
         assert_eq!(
-            window.validate(0x1000, 0x101),
+            window.validate(VirtAddr(0x1000), 0x101),
             Err(SyscallError::FaultAddress)
         );
     }
@@ -659,10 +696,16 @@ mod tests {
         mem.write(0, &[7, 8, 9, 10]);
         // Window [top_page, usize::MAX] — len = PAGE_SIZE - 1, non-wrapping (a
         // full PAGE_SIZE would itself wrap and be rejected by the range gate).
-        let window = UserAccessWindow::new(top_page, PAGE_SIZE - 1);
+        let window = UserAccessWindow::new(VirtAddr(top_page), PAGE_SIZE - 1);
         let mut dst = [0u8; 4];
-        copy_from_user(mem.mmu(), mem.address_space(), &window, top_page, &mut dst)
-            .expect("a valid range ending in the top page must not spuriously fault");
+        copy_from_user(
+            mem.mmu(),
+            mem.address_space(),
+            &window,
+            VirtAddr(top_page),
+            &mut dst,
+        )
+        .expect("a valid range ending in the top page must not spuriously fault");
         assert_eq!(dst, [7, 8, 9, 10]);
     }
 
@@ -670,10 +713,16 @@ mod tests {
     fn copy_to_user_range_ending_in_top_page_does_not_spuriously_fault() {
         let top_page = usize::MAX & !(PAGE_SIZE - 1);
         let mem = FakeUserMem::new(top_page, 1, MappingFlags::USER | MappingFlags::WRITE);
-        let window = UserAccessWindow::new(top_page, PAGE_SIZE - 1);
+        let window = UserAccessWindow::new(VirtAddr(top_page), PAGE_SIZE - 1);
         let source = [7, 8, 9, 10];
-        copy_to_user(mem.mmu(), mem.address_space(), &window, top_page, &source)
-            .expect("a valid range ending in the top page must not spuriously fault");
+        copy_to_user(
+            mem.mmu(),
+            mem.address_space(),
+            &window,
+            VirtAddr(top_page),
+            &source,
+        )
+        .expect("a valid range ending in the top page must not spuriously fault");
         assert_eq!(mem.read(0, source.len()), source);
     }
 }

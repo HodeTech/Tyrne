@@ -37,7 +37,7 @@
 use core::arch::{asm, naked_asm};
 
 use tyrne_hal::timer::{ns_to_ticks, resolution_ns_for_freq, ticks_to_ns};
-use tyrne_hal::{ContextSwitch, CoreId, Cpu, IrqController, IrqNumber, IrqState, Timer};
+use tyrne_hal::{ContextSwitch, CoreId, Cpu, IrqController, IrqNumber, IrqState, Timer, VirtAddr};
 
 use crate::GIC;
 
@@ -601,9 +601,9 @@ impl ContextSwitch for QemuVirtCpu {
     unsafe fn init_user_context(
         &self,
         ctx: &mut Self::TaskContext,
-        user_entry: usize,
-        user_sp: usize,
-        kernel_stack_top: *mut u8,
+        user_entry: VirtAddr,
+        user_sp: VirtAddr,
+        kernel_stack_top: VirtAddr,
     ) {
         // The cooperative `context_switch_asm` restores x19–x28 then `ret`s to
         // `lr`. Seed the context so the first restore lands in `enter_el0` with
@@ -616,13 +616,13 @@ impl ContextSwitch for QemuVirtCpu {
         // (no `unsafe` op); the actual hardware unsafety lives in `enter_el0`'s
         // `ERET` asm and in the caller's param contract (`# Safety` above).
         // Audit: UNSAFE-2026-0032.
-        ctx.x19_x28[0] = user_entry as u64;
-        ctx.x19_x28[1] = user_sp as u64;
+        ctx.x19_x28[0] = user_entry.0 as u64;
+        ctx.x19_x28[1] = user_sp.0 as u64;
         // `as *const ()` first: a direct fn-item→integer cast trips
         // `function_casts_as_integer` (matches the `kernel_main_high` pattern
         // in `main.rs`).
         ctx.lr = enter_el0 as *const () as u64;
-        ctx.sp = kernel_stack_top as u64;
+        ctx.sp = kernel_stack_top.0 as u64;
     }
 }
 

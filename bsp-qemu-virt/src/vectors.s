@@ -117,13 +117,8 @@ tyrne_vectors:
  * the trampoline doesn't need to save them. (If a future preemption
  * scheme needs the full register set, the trampoline grows.)
  */
-// The 192-byte stack carve-out and the per-`stp` byte offsets below mirror
-// the Rust-side `TrapFrame` `#[repr(C)]` definition; a size or layout drift
-// would corrupt every saved register on every IRQ. The compile-time guard
-// `const _: () = assert!(core::mem::size_of::<TrapFrame>() == 192)` next to
-// the `TrapFrame` definition in `bsp-qemu-virt/src/exceptions.rs` fails the
-// build before the drift can reach an IRQ. Update both sides together if
-// the frame ever grows.
+// exceptions.rs checks this frame size, every field offset and the
+// 16-byte stack alignment against the Rust TrapFrame at compile time.
 tyrne_irq_curr_el_trampoline:
     sub     sp, sp, #192
     stp     x0,  x1,  [sp, #0x00]
@@ -171,9 +166,8 @@ tyrne_irq_curr_el_trampoline:
  * panic path: those are out of scope for T-021's syscall arc.
  *
  * Frame layout (272 bytes; 16-byte aligned) — MUST match the
- * `#[repr(C)] SyscallTrapFrame` in `src/syscall.rs` byte-for-byte; the
- * `const _: () = assert!(size_of::<SyscallTrapFrame>() == 272)` guard
- * there fails the build on drift:
+ * `#[repr(C)] SyscallTrapFrame` in `src/syscall.rs`. Compile-time checks
+ * pin the size, every field offset and the required stack alignment:
  *   [sp + 0x00] x0,  x1        [sp + 0x80] x16, x17
  *   [sp + 0x10] x2,  x3        [sp + 0x90] x18, x19
  *   [sp + 0x20] x4,  x5        [sp + 0xA0] x20, x21

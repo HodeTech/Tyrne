@@ -104,12 +104,22 @@ impl fmt::Debug for TrapFrame {
     }
 }
 
-// The trampoline in `vectors.s` reserves exactly 192 bytes of stack
-// for the frame and writes through fixed offsets that mirror the
-// field order above. A drift between the asm and the Rust `repr(C)`
-// would corrupt saved registers on every IRQ; this compile-time guard
-// fails the build before that can ship.
+// The layout table in vectors.s supplies these offsets. The trampoline
+// preserves 16-byte stack alignment when it reserves the frame.
 const _: () = assert!(core::mem::size_of::<TrapFrame>() == 192);
+const _: () = assert!(16_usize.is_multiple_of(core::mem::align_of::<TrapFrame>()));
+const _: () = assert!(core::mem::offset_of!(TrapFrame, x0_x1) == 0x00);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, x2_x3) == 0x10);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, x4_x5) == 0x20);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, x6_x7) == 0x30);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, x8_x9) == 0x40);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, x10_x11) == 0x50);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, x12_x13) == 0x60);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, x14_x15) == 0x70);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, x16_x17) == 0x80);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, x18_lr) == 0x90);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, elr_spsr) == 0xA0);
+const _: () = assert!(core::mem::offset_of!(TrapFrame, _reserved) == 0xB0);
 
 /// Class encoding passed by the unhandled-trampoline to [`panic_entry`].
 ///

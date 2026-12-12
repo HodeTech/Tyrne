@@ -17,7 +17,7 @@
 //! [`ContextSwitch`]: tyrne_hal::ContextSwitch
 
 use std::sync::Mutex;
-use tyrne_hal::ContextSwitch;
+use tyrne_hal::{ContextSwitch, VirtAddr};
 
 /// Saved register state for one cooperative task, as modelled by
 /// [`FakeContextSwitch`].
@@ -194,15 +194,15 @@ impl ContextSwitch for FakeContextSwitch {
     unsafe fn init_user_context(
         &self,
         ctx: &mut Self::TaskContext,
-        user_entry: usize,
-        user_sp: usize,
-        kernel_stack_top: *mut u8,
+        user_entry: VirtAddr,
+        user_sp: VirtAddr,
+        kernel_stack_top: VirtAddr,
     ) {
         ctx.initialized = true;
         ctx.is_user = true;
-        ctx.entry_addr = user_entry;
-        ctx.user_sp = user_sp;
-        ctx.stack_top = kernel_stack_top as usize;
+        ctx.entry_addr = user_entry.0;
+        ctx.user_sp = user_sp.0;
+        ctx.stack_top = kernel_stack_top.0;
         self.locked().init_count += 1;
     }
 }
@@ -210,7 +210,7 @@ impl ContextSwitch for FakeContextSwitch {
 #[cfg(test)]
 mod tests {
     use super::{FakeContextSwitch, FakeTaskContext};
-    use tyrne_hal::ContextSwitch;
+    use tyrne_hal::{ContextSwitch, VirtAddr};
 
     fn never_returns() -> ! {
         panic!("FakeContextSwitch never calls task entry points")
@@ -264,7 +264,14 @@ mod tests {
         // (b) `ktop` is one-past a live 512-byte kernel stack; `user_entry` /
         //     `user_sp` are opaque integers the fake only records, never derefs.
         // (c) The trait method is `unsafe` by contract; no safe shim exists.
-        unsafe { cs.init_user_context(&mut ctx, user_entry, user_sp, ktop) };
+        unsafe {
+            cs.init_user_context(
+                &mut ctx,
+                VirtAddr(user_entry),
+                VirtAddr(user_sp),
+                VirtAddr(ktop as usize),
+            );
+        }
 
         assert!(ctx.initialized);
         assert!(ctx.is_user);
@@ -286,7 +293,14 @@ mod tests {
 
         // SAFETY: opaque integers + a one-past-end ptr; the fake only records,
         // never dereferences them or performs a real EL0 entry.
-        unsafe { cs.init_user_context(&mut ctx, 0x0080_0000, 0x0080_2000, ktop) };
+        unsafe {
+            cs.init_user_context(
+                &mut ctx,
+                VirtAddr(0x0080_0000),
+                VirtAddr(0x0080_2000),
+                VirtAddr(ktop as usize),
+            );
+        }
         assert!(ctx.is_user);
         assert_eq!(ctx.user_sp, 0x0080_2000);
 

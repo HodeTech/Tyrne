@@ -362,7 +362,7 @@ impl Mmu for QemuVirtMmu {
         };
 
         // Read the L3 leaf descriptor through the high-half direct map.
-        let l3_ptr = phys_to_kernel_va(l3_table.as_usize()) as *const u64;
+        let l3_ptr = phys_to_kernel_va(l3_table.addr()).0 as *const u64;
         // SAFETY: `l3_table` is a 4 KiB frame; `l3_idx < ENTRIES_PER_TABLE`;
         // read-only, in-bounds, through the high-half direct map. Audit:
         // UNSAFE-2026-0025.
@@ -510,7 +510,7 @@ unsafe fn walk_and_install_leaf(
     // L3 leaf write or clear. The page-table frame is reached through the
     // high-half direct map (ADR-0033 / T-022) — `phys_to_kernel_va(pa)` — not
     // identity, since the kernel runs high post-migration.
-    let l3_ptr = phys_to_kernel_va(l3_table.as_usize()) as *mut u64;
+    let l3_ptr = phys_to_kernel_va(l3_table.addr()).0 as *mut u64;
 
     // SAFETY: `l3_table` is a 4 KiB frame; `l3_idx < 512`; the offset
     // stays within the frame. Volatile access prevents the compiler
@@ -575,7 +575,7 @@ unsafe fn walk_or_alloc_table(
 
     // Reached through the high-half direct map (ADR-0033 / T-022), not
     // identity — the kernel runs high post-migration.
-    let parent_ptr = phys_to_kernel_va(parent_table.as_usize()) as *mut u64;
+    let parent_ptr = phys_to_kernel_va(parent_table.addr()).0 as *mut u64;
     // SAFETY: `parent_table` is a 4 KiB frame; `idx < 512`. Audit:
     // UNSAFE-2026-0025.
     let slot_ptr = unsafe { parent_ptr.add(idx) };

@@ -48,9 +48,9 @@ pub const PAGE_SIZE: usize = 4096;
 /// value; the BSP carries a compile-time `assert!` pinning the two in sync.
 ///
 /// **Forward limit (Pi 4 / large images).** This offset bounds the direct map
-/// to the **low 4 GiB** of PA — `phys_to_kernel_va(pa)` for `pa ≥ 4 GiB` wraps
-/// — and the `kernel_entry` migration mask (`OFFSET | (addr & 0xFFFF_FFFF)`)
-/// assumes the kernel image PA is below 4 GiB. A future BSP with > 4 GiB RAM
+/// to the **low 4 GiB** of PA. `phys_to_kernel_va(pa)` rejects addresses
+/// outside that window, and the `kernel_entry` migration mask
+/// (`OFFSET | (addr & 0xFFFF_FFFF)`) assumes the kernel image PA is below 4 GiB. A future BSP with > 4 GiB RAM
 /// or peripherals above 4 GiB (e.g. the Raspberry Pi 4) needs a different
 /// offset **and** a revisited mask before this pattern is carried over.
 ///
@@ -101,7 +101,7 @@ pub const KERNEL_HIGH_HALF_OFFSET: usize = 0;
 /// [ADR-0033]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0033-kernel-high-half-migration.md
 #[must_use]
 #[inline]
-pub const fn phys_to_kernel_va(pa: usize) -> usize {
+pub const fn phys_to_kernel_va(pa: PhysAddr) -> VirtAddr {
     // On the kernel build (OFFSET != 0) the direct map covers only the low
     // 4 GiB of PA; catch an out-of-window PA early. On host builds (OFFSET == 0,
     // identity) the check short-circuits — any host address is valid. Hard
@@ -110,10 +110,10 @@ pub const fn phys_to_kernel_va(pa: usize) -> usize {
     // the check is a single predictable branch on a value that cannot occur in
     // v1, and also rejects an out-of-window arg at const-eval time).
     assert!(
-        KERNEL_HIGH_HALF_OFFSET == 0 || pa < 0x1_0000_0000,
+        KERNEL_HIGH_HALF_OFFSET == 0 || pa.0 < 0x1_0000_0000,
         "phys_to_kernel_va: PA outside the low-4 GiB high-half direct map",
     );
-    KERNEL_HIGH_HALF_OFFSET.wrapping_add(pa)
+    VirtAddr(KERNEL_HIGH_HALF_OFFSET.wrapping_add(pa.0))
 }
 
 /// Translate a kernel high-half direct-map virtual address back to its
@@ -139,7 +139,7 @@ pub const fn phys_to_kernel_va(pa: usize) -> usize {
 /// [ADR-0033]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0033-kernel-high-half-migration.md
 #[must_use]
 #[inline]
-pub const fn kernel_va_to_phys(va: usize) -> usize {
+pub const fn kernel_va_to_phys(va: VirtAddr) -> PhysAddr {
     // On the kernel build (OFFSET != 0) `va` must be a high-half direct-map VA
     // whose recovered PA lands in the low 4 GiB; the `wrapping_sub` catches both
     // a below-window VA (wraps high) and an above-window VA. On host builds
@@ -148,11 +148,12 @@ pub const fn kernel_va_to_phys(va: usize) -> usize {
     // OFFSET is 0 on host.) Hard `assert!` (fires in release too) so a wrapped
     // out-of-window VA fail-stops rather than becoming a wild pointer (CLAUDE.md
     // #1; mirrors `phys_to_kernel_va`).
+    let pa = va.0.wrapping_sub(KERNEL_HIGH_HALF_OFFSET);
     assert!(
-        KERNEL_HIGH_HALF_OFFSET == 0 || va.wrapping_sub(KERNEL_HIGH_HALF_OFFSET) < 0x1_0000_0000,
+        KERNEL_HIGH_HALF_OFFSET == 0 || pa < 0x1_0000_0000,
         "kernel_va_to_phys: VA outside the high-half direct-map window",
     );
-    va.wrapping_sub(KERNEL_HIGH_HALF_OFFSET)
+    PhysAddr(pa)
 }
 
 /// A virtual address.
@@ -163,9 +164,96 @@ pub const fn kernel_va_to_phys(va: usize) -> usize {
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct VirtAddr(pub usize);
 
+impl VirtAddr {
+    /// Add a byte offset, returning `None` on address overflow.
+    #[must_use]
+    #[inline]
+    pub const fn checked_add(self, bytes: usize) -> Option<Self> {
+        match self.0.checked_add(bytes) {
+            Some(addr) => Some(Self(addr)),
+            None => None,
+        }
+    }
+
+    /// Add a byte offset modulo the address width.
+    #[must_use]
+    #[inline]
+    pub const fn wrapping_add(self, bytes: usize) -> Self {
+        Self(self.0.wrapping_add(bytes))
+    }
+
+    /// Round up to the next aligned address, keeping an aligned address intact.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `alignment` is zero or not a power of two, or if the
+    /// rounded address exceeds `usize::MAX`.
+    #[must_use]
+    #[inline]
+    pub const fn align_up(self, alignment: usize) -> Self {
+        Self(align_address_up(self.0, alignment))
+    }
+
+    /// Check alignment. Zero and non-power-of-two alignments return false.
+    #[must_use]
+    #[inline]
+    pub const fn is_aligned_to(self, alignment: usize) -> bool {
+        alignment.is_power_of_two() && self.0.is_multiple_of(alignment)
+    }
+}
+
 /// A physical address.
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct PhysAddr(pub usize);
+
+impl PhysAddr {
+    /// Add a byte offset, returning `None` on address overflow.
+    #[must_use]
+    #[inline]
+    pub const fn checked_add(self, bytes: usize) -> Option<Self> {
+        match self.0.checked_add(bytes) {
+            Some(addr) => Some(Self(addr)),
+            None => None,
+        }
+    }
+
+    /// Add a byte offset modulo the address width.
+    #[must_use]
+    #[inline]
+    pub const fn wrapping_add(self, bytes: usize) -> Self {
+        Self(self.0.wrapping_add(bytes))
+    }
+
+    /// Round up to the next aligned address, keeping an aligned address intact.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `alignment` is zero or not a power of two, or if the
+    /// rounded address exceeds `usize::MAX`.
+    #[must_use]
+    #[inline]
+    pub const fn align_up(self, alignment: usize) -> Self {
+        Self(align_address_up(self.0, alignment))
+    }
+
+    /// Check alignment. Zero and non-power-of-two alignments return false.
+    #[must_use]
+    #[inline]
+    pub const fn is_aligned_to(self, alignment: usize) -> bool {
+        alignment.is_power_of_two() && self.0.is_multiple_of(alignment)
+    }
+}
+
+const fn align_address_up(addr: usize, alignment: usize) -> usize {
+    assert!(
+        alignment.is_power_of_two(),
+        "alignment must be a nonzero power of two"
+    );
+    let mask = alignment.wrapping_sub(1);
+    let upper = addr.wrapping_add(mask);
+    assert!(upper >= addr, "aligned address exceeds usize::MAX");
+    upper & !mask
+}
 
 /// A [`PAGE_SIZE`]-aligned physical address.
 ///
@@ -603,4 +691,72 @@ pub trait Mmu: Send + Sync {
 
     /// Invalidate every TLB entry on the current core.
     fn invalidate_tlb_all(&self);
+}
+
+#[cfg(test)]
+mod address_tests {
+    extern crate std;
+
+    use super::{kernel_va_to_phys, phys_to_kernel_va, PhysAddr, VirtAddr, PAGE_SIZE};
+
+    #[test]
+    fn address_addition_checks_or_wraps_at_width_boundary() {
+        assert_eq!(
+            PhysAddr(0).checked_add(PAGE_SIZE - 1),
+            Some(PhysAddr(PAGE_SIZE - 1))
+        );
+        assert_eq!(
+            VirtAddr(0).checked_add(PAGE_SIZE - 1),
+            Some(VirtAddr(PAGE_SIZE - 1))
+        );
+        assert_eq!(
+            PhysAddr(usize::MAX).checked_add(0),
+            Some(PhysAddr(usize::MAX))
+        );
+        assert_eq!(
+            VirtAddr(usize::MAX).checked_add(0),
+            Some(VirtAddr(usize::MAX))
+        );
+        assert_eq!(PhysAddr(usize::MAX).checked_add(1), None);
+        assert_eq!(VirtAddr(usize::MAX).checked_add(1), None);
+        assert_eq!(PhysAddr(usize::MAX).wrapping_add(1), PhysAddr(0));
+        assert_eq!(VirtAddr(usize::MAX).wrapping_add(1), VirtAddr(0));
+    }
+
+    #[test]
+    fn alignment_handles_zero_last_bytes_and_unit_alignment() {
+        for (value, alignment, expected) in [
+            (0, PAGE_SIZE, 0),
+            (PAGE_SIZE - 1, PAGE_SIZE, PAGE_SIZE),
+            (PAGE_SIZE, PAGE_SIZE, PAGE_SIZE),
+            (usize::MAX, 1, usize::MAX),
+            (
+                usize::MAX & !(PAGE_SIZE - 1),
+                PAGE_SIZE,
+                usize::MAX & !(PAGE_SIZE - 1),
+            ),
+        ] {
+            assert_eq!(PhysAddr(value).align_up(alignment), PhysAddr(expected));
+            assert_eq!(VirtAddr(value).align_up(alignment), VirtAddr(expected));
+            assert_eq!(PhysAddr(value).is_aligned_to(alignment), value == expected);
+            assert_eq!(VirtAddr(value).is_aligned_to(alignment), value == expected);
+        }
+        for invalid in [0, 3] {
+            assert!(!PhysAddr(0).is_aligned_to(invalid));
+            assert!(!VirtAddr(0).is_aligned_to(invalid));
+            assert!(std::panic::catch_unwind(|| PhysAddr(0).align_up(invalid)).is_err());
+            assert!(std::panic::catch_unwind(|| VirtAddr(0).align_up(invalid)).is_err());
+        }
+        assert!(std::panic::catch_unwind(|| PhysAddr(usize::MAX).align_up(PAGE_SIZE)).is_err());
+        assert!(std::panic::catch_unwind(|| VirtAddr(usize::MAX).align_up(PAGE_SIZE)).is_err());
+    }
+
+    #[test]
+    fn typed_direct_map_round_trips_host_addresses() {
+        for value in [0, PAGE_SIZE - 1, usize::MAX] {
+            let va: VirtAddr = phys_to_kernel_va(PhysAddr(value));
+            assert_eq!(va, VirtAddr(value));
+            assert_eq!(kernel_va_to_phys(va), PhysAddr(value));
+        }
+    }
 }

@@ -416,7 +416,7 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
         // kernel VA = KERNEL_HIGH_HALF_OFFSET + pa. On the host test harness
         // the offset is 0 (identity), so the test's real host-backed frames
         // are written in place.
-        let pa_ptr = tyrne_hal::phys_to_kernel_va(pa_usize) as *mut u8;
+        let pa_ptr = tyrne_hal::phys_to_kernel_va(frame.addr()).0 as *mut u8;
 
         // Mark allocated. Reached only after the fallible `from_aligned`
         // above succeeded, so the counters/bitmap and the handed-out
@@ -631,13 +631,13 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
     /// [adr-0027]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0027-kernel-virtual-memory-layout.md
     /// [unsafe-27]: https://github.com/HodeTech/Tyrne/blob/main/docs/audits/unsafe-log.md
     #[must_use]
-    pub fn could_yield_pa_overlapping(&self, pa_range: core::ops::Range<usize>) -> bool {
+    pub fn could_yield_pa_overlapping(&self, pa_range: core::ops::Range<PhysAddr>) -> bool {
         // Empty (or inverted) range cannot overlap anything.
         if pa_range.start >= pa_range.end {
             return false;
         }
-        let extent_start = self.extent.start.0;
-        let extent_end = self.extent.end.0;
+        let extent_start = self.extent.start;
+        let extent_end = self.extent.end;
         // Disjoint from extent → cannot overlap a yieldable frame.
         if pa_range.end <= extent_start || pa_range.start >= extent_end {
             return false;
@@ -660,9 +660,13 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
         // `clipped_end - 1`. Identical to the former per-frame loop's
         // bounds — see the equivalence test.
         let start_idx = clipped_start
-            .saturating_sub(extent_start)
+            .0
+            .saturating_sub(extent_start.0)
             .wrapping_div(PAGE_SIZE);
-        let end_idx = clipped_end.saturating_sub(extent_start).div_ceil(PAGE_SIZE);
+        let end_idx = clipped_end
+            .0
+            .saturating_sub(extent_start.0)
+            .div_ceil(PAGE_SIZE);
 
         // Interval-coverage walk in frame-index space. `cursor` is the
         // first frame index in the window not yet proven reserved.
@@ -684,12 +688,12 @@ impl<const N: usize, const R: usize> Pmm<N, R> {
                 let r_start_idx = range
                     .start
                     .0
-                    .saturating_sub(extent_start)
+                    .saturating_sub(extent_start.0)
                     .wrapping_div(PAGE_SIZE);
                 let r_end_idx = range
                     .end
                     .0
-                    .saturating_sub(extent_start)
+                    .saturating_sub(extent_start.0)
                     .wrapping_div(PAGE_SIZE);
                 if r_start_idx <= cursor && cursor < r_end_idx {
                     covering_end = Some(r_end_idx);
@@ -1292,7 +1296,9 @@ mod tests {
         // documented conservatism (over-approximation).
         let allocated_range = base..base.saturating_add(4096);
         assert!(
-            pmm.could_yield_pa_overlapping(allocated_range),
+            pmm.could_yield_pa_overlapping(
+                PhysAddr(allocated_range.start)..PhysAddr(allocated_range.end)
+            ),
             "helper must over-conservatively report an Allocated \
              frame as a yield candidate (regardless of the live \
              bitmap bit)"
@@ -1306,7 +1312,7 @@ mod tests {
         let base2 = ptr2 as usize;
         let pmm2 = pmm_over_backing(ptr2, 4, &[(0, 1)]);
         assert!(
-            !pmm2.could_yield_pa_overlapping(base2..base2.saturating_add(4096)),
+            !pmm2.could_yield_pa_overlapping(PhysAddr(base2)..PhysAddr(base2.saturating_add(4096))),
             "helper must exclude reserved-range frames"
         );
     }
@@ -1435,7 +1441,7 @@ mod tests {
             ];
 
             for q in queries {
-                let interval = pmm.could_yield_pa_overlapping(q.clone());
+                let interval = pmm.could_yield_pa_overlapping(PhysAddr(q.start)..PhysAddr(q.end));
                 let per_frame = could_yield_pa_overlapping_per_frame(&pmm, q.clone());
                 assert_eq!(
                     interval, per_frame,

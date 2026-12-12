@@ -10,13 +10,27 @@
 //! it is produced by `tools/build-userland.sh` (ADR-0039), which must run
 //! before `cargo kernel-build`.
 
+#[path = "src/memory_layout.rs"]
+mod memory_layout;
+
+use memory_layout::{KERNEL_IMAGE_START, KERNEL_LINK_OFFSET, PMM_EXTENT_END, PMM_EXTENT_START};
+
 fn main() {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
         .expect("CARGO_MANIFEST_DIR must be set by Cargo when running build scripts");
 
+    for (symbol, value) in [
+        ("KERNEL_IMAGE_PHYS_BASE", KERNEL_IMAGE_START as u64),
+        ("KERNEL_HH_OFFSET", KERNEL_LINK_OFFSET),
+        ("PMM_EXTENT_START", PMM_EXTENT_START as u64),
+        ("PMM_EXTENT_END", PMM_EXTENT_END as u64),
+    ] {
+        println!("cargo:rustc-link-arg=--defsym={symbol}={value:#x}");
+    }
     println!("cargo:rustc-link-arg=-T{manifest_dir}/linker.ld");
     println!("cargo:rerun-if-changed=linker.ld");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/memory_layout.rs");
     println!("cargo:rerun-if-changed=src/boot.s");
     println!("cargo:rerun-if-changed=src/vectors.s");
 
