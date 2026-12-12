@@ -20,7 +20,8 @@
 //!    the range spans, the copy resolves the user VA through the task's own
 //!    translation regime ([`Mmu::translate`][translate]) and **requires
 //!    [`MappingFlags::USER`]** (plus [`MappingFlags::WRITE`] for the write
-//!    direction). This is the confused-deputy defence: a kernel (non-`USER`)
+//!    direction) and rejects [`MappingFlags::DEVICE`] for both directions.
+//!    This is the confused-deputy defence: a kernel (non-`USER`)
 //!    page that merely falls in-window is rejected with
 //!    [`SyscallError::FaultAddress`], so an EL0 caller cannot name privileged
 //!    memory ([phase-b §B6 gate #1][gate1]). The translated frame is rebased to
@@ -30,8 +31,8 @@
 //! **All-or-nothing (two-pass).** Both copy entry points first *probe* every
 //! spanned page (translate + permission check); only if every page passes does
 //! the copy phase run. A fault on the probe pass moves **zero** bytes — no
-//! prefix is committed on a mid-range fault. (`console_write` adds its own
-//! whole-range probe so a multi-chunk emit is likewise all-or-nothing.)
+//! prefix is committed on a mid-range fault. `console_write` adds its own
+//! whole-range probe before submitting any chunk to its best-effort sink.
 //!
 //! This replaces the v1 identity-map int-to-pointer dereference (B5, when the
 //! only `SVC` caller was an EL1 kernel stub on the identity-mapped bootstrap AS).
@@ -120,20 +121,27 @@ impl UserAccessWindow {
     }
 }
 
+fn has_copy_permissions(flags: MappingFlags, require_write: bool) -> bool {
+    flags.contains(MappingFlags::USER)
+        && !flags.contains(MappingFlags::DEVICE)
+        && (!require_write || flags.contains(MappingFlags::WRITE))
+}
+
 /// Probe every page the range `[user_ptr, user_ptr + len)` spans: resolve it
 /// through `task_as` ([`Mmu::translate`][tyrne_hal::Mmu::translate]) and require
 /// [`MappingFlags::USER`] (plus [`MappingFlags::WRITE`] when `require_write`).
+/// [`MappingFlags::DEVICE`] is rejected in either direction.
 ///
 /// This is the **all-or-nothing probe pass**: a single failing page rejects the
 /// whole copy before any byte moves. `console_write` also calls it directly to
-/// make a multi-chunk emit all-or-nothing. `len` must be non-zero (callers
-/// short-circuit a zero-length copy before probing).
+/// reject an invalid multi-chunk request before submitting any output. A
+/// zero-length range succeeds without a translation lookup.
 ///
 /// # Errors
 ///
 /// [`SyscallError::FaultAddress`] on a wrap, a translate failure
 /// ([`MmuError::NotMapped`][nm] / [`MmuError::BlockMapped`][bm]), or a leaf
-/// missing the required permission.
+/// missing the required permission or marked as device memory.
 ///
 /// [nm]: tyrne_hal::MmuError::NotMapped
 /// [bm]: tyrne_hal::MmuError::BlockMapped
@@ -144,6 +152,9 @@ pub(crate) fn probe_user_pages<M: Mmu>(
     len: usize,
     require_write: bool,
 ) -> Result<(), SyscallError> {
+    if len == 0 {
+        return Ok(());
+    }
     let end = user_ptr
         .checked_add(len)
         .ok_or(SyscallError::FaultAddress)?;
@@ -152,10 +163,7 @@ pub(crate) fn probe_user_pages<M: Mmu>(
         let (_frame, flags) = mmu
             .translate(task_as, VirtAddr(page))
             .map_err(|_| SyscallError::FaultAddress)?;
-        if !flags.contains(MappingFlags::USER) {
-            return Err(SyscallError::FaultAddress);
-        }
-        if require_write && !flags.contains(MappingFlags::WRITE) {
+        if !has_copy_permissions(flags, require_write) {
             return Err(SyscallError::FaultAddress);
         }
         // Advance with `saturating_add`, not `checked_add`: a valid (non-
@@ -182,7 +190,7 @@ pub(crate) fn probe_user_pages<M: Mmu>(
 /// # Errors
 ///
 /// [`SyscallError::FaultAddress`] if the range is out of the window, wraps, or
-/// any spanned page fails to translate to a `USER` leaf.
+/// any spanned page fails to translate to a non-device `USER` leaf.
 pub fn copy_from_user<M: Mmu>(
     mmu: &M,
     task_as: &M::AddressSpace,
@@ -213,7 +221,7 @@ pub fn copy_from_user<M: Mmu>(
         let (frame, flags) = mmu
             .translate(task_as, VirtAddr(page_base))
             .map_err(|_| SyscallError::FaultAddress)?;
-        if !flags.contains(MappingFlags::USER) {
+        if !has_copy_permissions(flags, /* require_write */ false) {
             return Err(SyscallError::FaultAddress);
         }
         let dst_off = cur.wrapping_sub(user_ptr);
@@ -231,9 +239,8 @@ pub fn copy_from_user<M: Mmu>(
         // range-rem) >= 1` and `cur < end`, so `[cur, cur+run)` is in range and
         // `dst_off + run <= len` (the `dst` write stays in-bounds). (2)
         // **Ownership + permission** — the probe pass proved every spanned page
-        // translates to a `USER` leaf; this pass re-checks `USER`, so the source
-        // frame is genuinely the task's own user page (the confused-deputy
-        // defence — a kernel page is rejected, never read). (3) **Disjointness**
+        // translates to a non-device `USER` leaf; this pass re-checks both
+        // properties before reading the mapped source. (3) **Disjointness**
         // — `dst` is a kernel buffer; the source is a userspace page; distinct
         // allocations / address regions, so `core::ptr::copy` (conservative
         // memmove) moves between non-overlapping memory. (4) **No interleaving**
@@ -263,7 +270,7 @@ pub fn copy_from_user<M: Mmu>(
 /// # Errors
 ///
 /// [`SyscallError::FaultAddress`] if the range is out of the window, wraps, or
-/// any spanned page fails to translate to a writable `USER` leaf.
+/// any spanned page fails to translate to a writable non-device `USER` leaf.
 ///
 /// [adr-0030]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0030-syscall-abi.md
 pub fn copy_to_user<M: Mmu>(
@@ -296,7 +303,7 @@ pub fn copy_to_user<M: Mmu>(
         let (frame, flags) = mmu
             .translate(task_as, VirtAddr(page_base))
             .map_err(|_| SyscallError::FaultAddress)?;
-        if !flags.contains(MappingFlags::USER) || !flags.contains(MappingFlags::WRITE) {
+        if !has_copy_permissions(flags, /* require_write */ true) {
             return Err(SyscallError::FaultAddress);
         }
         let src_off = cur.wrapping_sub(user_ptr);
@@ -304,7 +311,7 @@ pub fn copy_to_user<M: Mmu>(
         // The invariants from [`copy_from_user`] hold with the direction
         // reversed: range validity (`window.validate` + the `run`/`cur`
         // arithmetic), ownership+permission (the probe proved every page is a
-        // writable `USER` leaf; re-checked here), disjointness (`src` is a
+        // writable, non-device `USER` leaf; re-checked here), disjointness (`src` is a
         // kernel buffer, the destination a userspace page — distinct regions),
         // and no single-core interleaving under the `DAIF`-masked SVC handler.
         // `core::ptr::copy` is the conservative memmove. Audit: UNSAFE-2026-0030.
@@ -327,7 +334,7 @@ pub fn copy_to_user<M: Mmu>(
     reason = "tests may use pragmas forbidden in production kernel code"
 )]
 mod tests {
-    use super::{copy_from_user, copy_to_user, UserAccessWindow};
+    use super::{copy_from_user, copy_to_user, probe_user_pages, UserAccessWindow};
     use crate::syscall::error::SyscallError;
     use tyrne_hal::{MappingFlags, Mmu, PhysAddr, PhysFrame, VirtAddr, PAGE_SIZE};
     use tyrne_test_hal::{BlockMappedMmu, FakeUserMem};
@@ -506,6 +513,51 @@ mod tests {
     }
 
     #[test]
+    fn both_copy_directions_reject_device_pages_without_partial_copy() {
+        let normal = MappingFlags::USER | MappingFlags::WRITE;
+        let mem = FakeUserMem::with_page_flags(UVA, 2, |page| {
+            if page == 0 {
+                normal
+            } else {
+                normal | MappingFlags::DEVICE
+            }
+        });
+        let window = whole_window(&mem);
+        for offset in [PAGE_SIZE, PAGE_SIZE - 2] {
+            let original = [1, 2, 3, 4];
+            mem.write(offset, &original);
+            let mut destination = [0xAA; 4];
+            let address = UVA + offset;
+            assert_eq!(
+                copy_from_user(
+                    mem.mmu(),
+                    mem.address_space(),
+                    &window,
+                    address,
+                    &mut destination
+                ),
+                Err(SyscallError::FaultAddress)
+            );
+            assert_eq!(destination, [0xAA; 4]);
+            assert_eq!(
+                copy_to_user(mem.mmu(), mem.address_space(), &window, address, &[0xBB; 4]),
+                Err(SyscallError::FaultAddress)
+            );
+            assert_eq!(mem.read(offset, original.len()), original);
+        }
+    }
+
+    #[test]
+    fn empty_probe_never_translates_an_unaligned_address() {
+        let mem = FakeUserMem::new(UVA, 1, MappingFlags::USER);
+        let unaligned_unmapped = UVA + PAGE_SIZE + 1;
+        assert_eq!(
+            probe_user_pages(mem.mmu(), mem.address_space(), unaligned_unmapped, 0, false),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn copy_from_user_block_mapped_page_faults() {
         // A 2 MiB block-mapped leaf (e.g. the bootstrap kernel map) is not a
         // 4 KiB user page; `translate` returns `BlockMapped`, which the probe
@@ -612,5 +664,16 @@ mod tests {
         copy_from_user(mem.mmu(), mem.address_space(), &window, top_page, &mut dst)
             .expect("a valid range ending in the top page must not spuriously fault");
         assert_eq!(dst, [7, 8, 9, 10]);
+    }
+
+    #[test]
+    fn copy_to_user_range_ending_in_top_page_does_not_spuriously_fault() {
+        let top_page = usize::MAX & !(PAGE_SIZE - 1);
+        let mem = FakeUserMem::new(top_page, 1, MappingFlags::USER | MappingFlags::WRITE);
+        let window = UserAccessWindow::new(top_page, PAGE_SIZE - 1);
+        let source = [7, 8, 9, 10];
+        copy_to_user(mem.mmu(), mem.address_space(), &window, top_page, &source)
+            .expect("a valid range ending in the top page must not spuriously fault");
+        assert_eq!(mem.read(0, source.len()), source);
     }
 }

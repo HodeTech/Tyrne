@@ -65,9 +65,8 @@ pub enum SyscallError {
     ///
     /// [adr-0031]: https://github.com/HodeTech/Tyrne/blob/main/docs/decisions/0031-initial-syscall-set.md
     BadSyscallNumber,
-    /// An argument was structurally invalid in a way the syscall could detect
-    /// before performing its operation (reserved for future v1 syscalls that
-    /// validate argument shape; no v1 producer today).
+    /// An argument was structurally invalid. The debug `console_write` syscall
+    /// uses this status for requests larger than its permitted byte length.
     BadArgument,
     /// A user pointer (or `[ptr, ptr + len)` range) fell outside the active
     /// address space's accessible region, or the range wrapped past

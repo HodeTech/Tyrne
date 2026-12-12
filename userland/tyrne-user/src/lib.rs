@@ -68,12 +68,14 @@ pub struct SyscallError(
 
 /// Write `buf` to the debug console named by the capability word `cap`.
 ///
-/// Returns the number of bytes the kernel accepted on success, or the raw
+/// Requests may contain at most 4,096 bytes. Returns the number of bytes the
+/// kernel accepted for best-effort console submission, or the raw
 /// kernel status word on rejection (an absent/wrong capability, an
 /// out-of-window or untranslatable buffer, etc. — the kernel dispatcher is
 /// panic-free and fails closed). `cap` is a packed handle into the **caller's
 /// own** capability table (e.g. [`HELLO_CONSOLE_CAP`]); it grants nothing the
-/// task does not already hold.
+/// task does not already hold. Acceptance does not guarantee delivery to the
+/// physical console.
 ///
 /// # Errors
 ///

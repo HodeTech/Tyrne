@@ -43,7 +43,7 @@ mod irq_controller;
 pub mod mmu;
 pub mod timer;
 
-pub use console::{Console, FmtWriter};
+pub use console::{write_with_retry_budget, Console, FmtWriter};
 pub use context_switch::ContextSwitch;
 pub use cpu::{CoreId, Cpu, IrqGuard, IrqState};
 pub use irq_controller::{IrqController, IrqNumber};

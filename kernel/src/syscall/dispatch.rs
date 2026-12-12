@@ -48,6 +48,8 @@ use super::user_access::{copy_from_user, probe_user_pages, UserAccessWindow};
 /// then copies and emits in chunks of this size — bounding the kernel-stack
 /// footprint regardless of the userspace length argument.
 const CONSOLE_WRITE_CHUNK: usize = 256;
+/// Largest request accepted by syscall 5 after the capability check.
+const MAX_CONSOLE_WRITE_LEN: usize = 4096;
 
 /// The kernel state a single syscall dispatch reads and mutates.
 ///
@@ -210,14 +212,13 @@ fn sys_recv<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) -> SyscallR
 /// `console_write` (number `5`, debug-gated): emit a user buffer to the console.
 ///
 /// `x0` = debug-console cap handle, `x1` = user VA of the buffer, `x2` = length.
-/// Two independent gates, in order: (1) the **capability gate** — the cap must
-/// resolve, be [`CapKind::DebugConsole`], and carry [`CapRights::CONSOLE_WRITE`]
-/// (all builds; the [P1 / P4][principles] authority check); (2) the **debug
-/// gate** — number `5` only reaches here in a debug build ([`SyscallNumber::decode`]
-/// returns `None` for it in release). Only after the capability check passes is
-/// the buffer range validated and copied through [`copy_from_user`]; the raw
-/// user pointer is never dereferenced before both the cap check and the range
-/// check succeed.
+/// [`SyscallNumber::decode`] only exposes this syscall in debug builds. The cap
+/// must resolve, be [`CapKind::DebugConsole`], and carry
+/// [`CapRights::CONSOLE_WRITE`] (the [P1 / P4][principles] authority check).
+/// After authorization, lengths over [`MAX_CONSOLE_WRITE_LEN`] are rejected
+/// with [`SyscallError::BadArgument`] before validating or reading user memory.
+/// A successful call returns the number of bytes accepted for best-effort
+/// submission, which does not guarantee UART delivery.
 ///
 /// [principles]: https://github.com/HodeTech/Tyrne/blob/main/docs/standards/architectural-principles.md
 #[allow(
@@ -235,6 +236,10 @@ fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) ->
     // typed Cap-family error with the console untouched.
     if let Err(e) = validate_debug_console_cap(&*ctx.caller_table, cons_cap) {
         return SyscallReturn::error(SyscallError::from(e));
+    }
+
+    if len > MAX_CONSOLE_WRITE_LEN {
+        return SyscallReturn::error(SyscallError::BadArgument);
     }
 
     // Gate 2 — range (cheap first gate). Validate the WHOLE range up front.
@@ -299,7 +304,7 @@ fn sys_console_write<M: Mmu>(ctx: &mut SyscallContext<'_, M>, args: [u64; 6]) ->
         offset = next;
     }
 
-    // x1 = bytes written (all of them, on success).
+    // x1 = bytes accepted for best-effort submission.
     SyscallReturn::ok().with_payload::<0>(len as u64)
 }
 
@@ -344,9 +349,9 @@ fn validate_debug_console_cap(
               run_console_write threads the SyscallContext pieces"
 )]
 mod tests {
-    #[cfg(debug_assertions)]
-    use super::CONSOLE_WRITE_CHUNK;
     use super::{dispatch, SyscallContext};
+    #[cfg(debug_assertions)]
+    use super::{SyscallReturn, CONSOLE_WRITE_CHUNK, MAX_CONSOLE_WRITE_LEN};
     use crate::cap::{CapHandle, CapObject, CapRights, Capability, CapabilityTable};
     use crate::ipc::IpcError;
     use crate::ipc::IpcQueues;
@@ -997,6 +1002,95 @@ mod tests {
         assert_eq!(console.captured(), payload);
     }
 
+    #[test]
+    #[cfg(debug_assertions)]
+    fn console_write_accepts_its_exact_byte_limit() {
+        let (mut table, cap) = table_with_console_cap();
+        let console = FakeConsole::new();
+        let mem = FakeUserMem::new(0x40_0000, 2, MappingFlags::USER | MappingFlags::WRITE);
+        let bytes = vec![0x5A; MAX_CONSOLE_WRITE_LEN];
+        // An unaligned buffer of exactly one page spans two mappings.
+        mem.write(1, &bytes);
+        let effect = run_console_write(
+            &mut table,
+            &console,
+            mem.mmu(),
+            mem.address_space(),
+            UserAccessWindow::new(mem.base_va(), mem.region_len()),
+            encode_cap_handle(Some(cap)),
+            (mem.base_va() + 1) as u64,
+            bytes.len() as u64,
+        );
+        assert_eq!(
+            effect,
+            SyscallEffect::Resume(SyscallReturn::ok().with_payload::<0>(bytes.len() as u64))
+        );
+        assert_eq!(console.captured(), bytes);
+
+        let rejected_console = FakeConsole::new();
+        let effect = run_console_write(
+            &mut table,
+            &rejected_console,
+            mem.mmu(),
+            mem.address_space(),
+            UserAccessWindow::new(mem.base_va(), mem.region_len()),
+            encode_cap_handle(Some(cap)),
+            (mem.base_va() + 1) as u64,
+            (MAX_CONSOLE_WRITE_LEN + 1) as u64,
+        );
+        assert_eq!(
+            effect,
+            SyscallEffect::Resume(SyscallReturn::error(SyscallError::BadArgument))
+        );
+        assert!(rejected_console.captured().is_empty());
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn console_write_checks_authority_before_rejecting_oversized_requests() {
+        let (mut table, cap) = table_with_console_cap();
+        let console = FakeConsole::new();
+        let (mmu, space) = empty_mmu_as();
+        // A validly authorized oversize call reports BadArgument even if the
+        // range would fault. Without authority, the same length reports the
+        // capability error. No request here reaches a user-memory read.
+        for (word, expected) in [
+            (encode_cap_handle(Some(cap)), SyscallError::BadArgument),
+            (
+                NULL_CAP_HANDLE,
+                SyscallError::Cap(crate::cap::CapError::InvalidHandle),
+            ),
+        ] {
+            let effect = run_console_write(
+                &mut table,
+                &console,
+                &mmu,
+                &space,
+                UserAccessWindow::empty(),
+                word,
+                u64::MAX,
+                (MAX_CONSOLE_WRITE_LEN + 1) as u64,
+            );
+            assert_eq!(
+                effect,
+                SyscallEffect::Resume(SyscallReturn::error(expected))
+            );
+            assert!(console.captured().is_empty());
+        }
+        let empty = run_console_write(
+            &mut table,
+            &console,
+            &mmu,
+            &space,
+            UserAccessWindow::empty(),
+            encode_cap_handle(Some(cap)),
+            u64::MAX,
+            0,
+        );
+        assert_eq!(empty, SyscallEffect::Resume(SyscallReturn::ok()));
+        assert!(console.captured().is_empty());
+    }
+
     // ── console_write: capability gate ───────────────────────────────────────
 
     #[test]
@@ -1129,8 +1223,7 @@ mod tests {
     #[test]
     #[cfg(debug_assertions)] // console_write number 5 is debug-gated; release path tested separately
     fn console_write_spanning_multiple_chunks_emits_all_bytes() {
-        // Exercise the chunking loop: a buffer larger than one chunk (and
-        // larger than one page, so it also exercises the multi-page translate).
+        // Exercise the chunking loop with a buffer larger than one chunk.
         let (mut table, cons_cap) = table_with_console_cap();
         let console = FakeConsole::new();
         let len = CONSOLE_WRITE_CHUNK * 2 + 7;

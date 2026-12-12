@@ -4,7 +4,7 @@
 
 use core::ptr::{read_volatile, write_volatile};
 
-use tyrne_hal::Console;
+use tyrne_hal::{write_with_retry_budget, Console};
 
 /// PL011 UART driver, restricted to what [`Console`] needs.
 ///
@@ -22,6 +22,8 @@ const UARTDR: usize = 0x00;
 const UARTFR: usize = 0x18;
 // UARTFR.TXFF: transmit FIFO full.
 const UARTFR_TXFF: u32 = 1 << 5;
+// Bound the total full observations for one submitted slice. See ADR-0007.
+const FIFO_FULL_BUDGET: usize = 1024;
 
 impl Pl011Uart {
     /// Construct a `Pl011Uart` from its MMIO base address.
@@ -59,14 +61,14 @@ unsafe impl Sync for Pl011Uart {}
 
 impl Console for Pl011Uart {
     fn write_bytes(&self, bytes: &[u8]) {
-        for &byte in bytes {
+        write_with_retry_budget(bytes, FIFO_FULL_BUDGET, |byte| {
             // SAFETY: UARTFR and UARTDR are PL011 MMIO registers at
             // fixed offsets within a window whose ownership is
             // established in Pl011Uart::new's safety contract. Reading
             // UARTFR has no side effects; writing UARTDR queues a byte
-            // into the TX FIFO. Both accesses are volatile so the
-            // compiler must not reorder them with surrounding memory
-            // accesses.
+            // into the TX FIFO. Each attempt reads the flag and writes
+            // only if it observed room. Volatile access is required for
+            // MMIO and cannot be expressed through a safe Rust reference.
             // Audit: UNSAFE-2026-0005.
             unsafe {
                 // `saturating_add` for the base + register-offset
@@ -76,12 +78,13 @@ impl Console for Pl011Uart {
                 // are tiny compile-time constants — but a uniform idiom
                 // keeps the MMIO-arithmetic audit surface small.
                 let fr = self.base.saturating_add(UARTFR) as *const u32;
-                while read_volatile(fr) & UARTFR_TXFF != 0 {
-                    core::hint::spin_loop();
+                if read_volatile(fr) & UARTFR_TXFF != 0 {
+                    return false;
                 }
                 let dr = self.base.saturating_add(UARTDR) as *mut u32;
                 write_volatile(dr, u32::from(byte));
             }
-        }
+            true
+        });
     }
 }

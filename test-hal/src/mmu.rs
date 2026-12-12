@@ -612,6 +612,20 @@ impl FakeUserMem {
     /// allocation fails.
     #[must_use]
     pub fn new(base_va: usize, npages: usize, flags: MappingFlags) -> Self {
+        Self::with_page_flags(base_va, npages, |_| flags)
+    }
+
+    /// Build a region like [`Self::new`], choosing the flags by page index.
+    ///
+    /// # Panics
+    ///
+    /// Same as [`Self::new`], or if the fake MMU rejects a flag combination.
+    #[must_use]
+    pub fn with_page_flags(
+        base_va: usize,
+        npages: usize,
+        mut flags_for_page: impl FnMut(usize) -> MappingFlags,
+    ) -> Self {
         assert!(npages >= 1, "npages must be >= 1");
         assert!(
             base_va.is_multiple_of(PAGE_SIZE),
@@ -636,7 +650,7 @@ impl FakeUserMem {
                 &mut as_,
                 VirtAddr(base_va + i * PAGE_SIZE),
                 frame,
-                flags,
+                flags_for_page(i),
                 &mut fp,
             )
             .expect("fake map must succeed")
