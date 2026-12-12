@@ -763,6 +763,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 **Amendment (2026-12-12, T-084 second review): Construction and recovery.** Isolated roots come directly from the zeroed 0049 inventory, retained across every authorized walk. Ordinary and bootstrap constructors keep their own backing contracts. In the T-084 second review the host decorator and private BSP reject a selected rollback removal before any descriptor change. The leaf stays installed and its backing remains allocated.
 
+**Attribution (2026-12-12, T-084).** The shared implementation dates to 501bdfc, the first review controls to 604360d and second review corrections to e363155.
+
 ### UNSAFE-2026-0026 — PMM frame-zeroing via `core::ptr::write_bytes` in `Pmm::alloc_frame`
 
 - **Introduced:** 2026-05-10, [T-017 — Physical Memory Manager](../analysis/tasks/phase-b/T-017-physical-memory-manager.md) commit 2 (`kernel/src/mm/pmm.rs`'s `alloc_frame` body). New entry rather than an Amendment of UNSAFE-2026-0001 per the [ADR-0035 §Dependency chain step 5](../decisions/0035-physical-memory-manager.md#dependency-chain) adjudication-deferred verdict — UNSAFE-2026-0001's original scope ("`Pl011Uart::new(PL011_UART_BASE)` — wraps the MMIO base of the QEMU virt PL011 in the BSP's concrete `Console` type") is semantically distant from PMM frame-zeroing (writing 4 KiB of zeros to a PA derived from a freshly-allocated frame). The two operations share the surface-level shape "kernel-static / identity-mapped raw-pointer access" but differ on what they touch (typed MMIO base wrapper vs. RAM zero-fill), what they prove ownership through (well-known QEMU virt PL011 MMIO base address vs. just-set bitmap bit), and what their failure mode is (MMIO write to a wrong base = silent firmware confusion vs. RAM write to a wrong PA = bitmap-or-extent corruption). The honest record is a fresh entry with its own Operation / Invariants / Rejected-alternatives shape.
@@ -812,6 +814,8 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, commit 501bdfc and T-084 first review): Physical reuse.** The primary checks every newly allocated word before use and seeds only private unmapped data. The 0049 inventory returns each allocation under separate bounded PMM access after the final lease and sweep. A matching allocation count alone cannot justify reuse.
 
 **Amendment (2026-12-12, T-084 second review): Failed rollback.** The unpublished loader returns only successfully removed frames. A failed removal retains its original mapped allocation through whole-boot failure. Withdrawing the cap cannot authorize freeing the frame. Host exhaustion and the private guest verify this separately.
+
+**Attribution (2026-12-12, T-084).** The shared implementation dates to 501bdfc, the first review controls to 604360d and second review corrections to e363155.
 
 ### UNSAFE-2026-0027 — task-loader frame byte-copy via `core::ptr::copy_nonoverlapping` in `task_loader::load_image`
 
@@ -1360,6 +1364,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, T-084 second review): Control attribution and observation.** Commit 604360d introduced the extra held entry, leaving and second-pass observations, real post-IPC abort, wrong-root recovery and same-PA activation control. The second review pairs identical remote synchronization for the pre-broadcast and completed probes and distinguishes a controller observing a peer abort at the permit from an initiating failure.
 
+**Attribution (2026-12-12, T-084).** The shared implementation dates to 501bdfc, the first review controls to 604360d and second review corrections to e363155.
+
 ### UNSAFE-2026-0048 — Installed translation and permission observations
 
 - **Introduced:** 2026-12-12, T-084 under ADR-0054.
@@ -1374,6 +1380,8 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 
 **Amendment (2026-12-12, T-084 second review): Control attribution.** Commit 604360d added equal-data different-PA and stale activation controls. The T-084 second review checks TLBI site ownership in the private and ordinary images. The comparison case alone withholds the broadcast, reaches the same peer command and terminates without reuse.
 
+**Attribution (2026-12-12, T-084).** The shared implementation dates to 501bdfc, the first review controls to 604360d and second review corrections to e363155.
+
 ### UNSAFE-2026-0049 — Isolated page inventory
 
 - **Introduced:** 2026-12-12, T-084 under ADR-0054.
@@ -1383,3 +1391,5 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 - **Rejected alternatives:** PA equality alone cannot prove retirement or initialization. A general free operation on a copied handle would lose ownership and intermediate-table accounting.
 - **Reviewed by:** Implementing agent, independent verdicts recorded after source review.
 - **Status:** Active.
+
+**Review recording (2026-12-12, T-084):** [Independent security rounds](../analysis/reviews/security-reviews/2026-12-12-phase-c-memory.md) cover UNSAFE-2026-0047 through 0049 plus amended 0010, 0023 through 0026, 0030, 0035, 0041, 0042 and 0044 and the corresponding amendments.

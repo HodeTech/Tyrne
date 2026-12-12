@@ -2,7 +2,7 @@
 
 - **Phase:** C
 - **Milestone:** C5
-- **Status:** Draft
+- **Status:** In Progress
 - **Created:** 2026-12-12
 - **Author:** Codex (AI agent), opened on behalf of @cemililik
 - **Dependencies:** [T-084](T-084-complete-cross-core-memory-protocol.md)
