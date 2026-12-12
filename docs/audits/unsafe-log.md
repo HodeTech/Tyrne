@@ -557,6 +557,10 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 - **Reviewed by:** implementing agent, following `b2step7_r1_code` and `b2step7_r1_security`. Independent second security reviewer required before merge.
 
+**Amendment (2026-12-12, `89fdd4b`): Encode the exact VAE1 operand.** QEMU passes only VA[55:12] in bits [43:0] of the VAE1 argument. TTL and ASID stay zero even for a high-half kernel address. The existing completion barriers are unchanged. Host checks cover low and high aliases.
+
+- **Reviewed by:** implementing agent, following `b2step7_r2_code` and `b2step7_r2_security`. Independent second security reviewer required before merge.
+
 ### UNSAFE-2026-0025 — `QemuVirtMmu::map` / `unmap` page-table descriptor writes
 
 - **Introduced:** 2026-05-08, [T-016 — MMU activation](../analysis/tasks/phase-b/T-016-mmu-activation.md) Stage 4 (page-table-walk body of `Mmu::map` / `Mmu::unmap`).
@@ -605,6 +609,10 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 
 - **Reviewed by:** implementing agent, following `b2step7_r1_code` and `b2step7_r1_security`. Independent second security reviewer required before merge.
 
+**Amendment (2026-12-12, `89fdd4b`): Reject unsupported addresses before the table walk.** Map and unmap check aligned TTBR0 addresses, translate checks the TTBR0 range, and map verifies the 40-bit IPS output limit before any walk or allocation. Unmap validates the L3 page descriptor and resolves its frame before clearing the leaf. The root and table pages still require owned live QEMU direct-map backing. The host fake uses distinct-root construction, blocks a whole simulated page for an occupied-block fixture and allocates before committing, preserving the failure contract even if a host provider unwinds.
+
+- **Reviewed by:** implementing agent, following `b2step7_r2_code` and `b2step7_r2_security`. Independent second security reviewer required before merge.
+
 ### UNSAFE-2026-0026 — PMM frame-zeroing via `core::ptr::write_bytes` in `Pmm::alloc_frame`
 
 - **Introduced:** 2026-05-10, [T-017 — Physical Memory Manager](../analysis/tasks/phase-b/T-017-physical-memory-manager.md) commit 2 (`kernel/src/mm/pmm.rs`'s `alloc_frame` body). New entry rather than an Amendment of UNSAFE-2026-0001 per the [ADR-0035 §Dependency chain step 5](../decisions/0035-physical-memory-manager.md#dependency-chain) adjudication-deferred verdict — UNSAFE-2026-0001's original scope ("`Pl011Uart::new(PL011_UART_BASE)` — wraps the MMIO base of the QEMU virt PL011 in the BSP's concrete `Console` type") is semantically distant from PMM frame-zeroing (writing 4 KiB of zeros to a PA derived from a freshly-allocated frame). The two operations share the surface-level shape "kernel-static / identity-mapped raw-pointer access" but differ on what they touch (typed MMIO base wrapper vs. RAM zero-fill), what they prove ownership through (well-known QEMU virt PL011 MMIO base address vs. just-set bitmap bit), and what their failure mode is (MMIO write to a wrong base = silent firmware confusion vs. RAM write to a wrong PA = bitmap-or-extent corruption). The honest record is a fresh entry with its own Operation / Invariants / Rejected-alternatives shape.
@@ -638,6 +646,10 @@ Both forms are time-stamped so a reader can reconstruct the entry's state at any
 **Amendment (2026-12-12, `7554d78`): Clarify lifetime and the permanent direct map.** A releasing caller must end old mappings, borrows and uses and complete invalidation. The kernel's permanent direct map remains installed for the allocator. Generic rollback relies on the audited MMU's failure and unmap semantics, including synchronous local invalidation. Loader test fixtures drop the backing after the allocator and simulated address-space arena.
 
 - **Reviewed by:** implementing agent, following `b2step7_r1_code` and `b2step7_r1_security`. Independent second security reviewer required before merge.
+
+**Amendment (2026-12-12, `89fdd4b`): Complete the PMM constructor's adjacent rationale.** The caller owns the real unreserved writable backing. The numeric checks cannot distinguish allocatable RAM from a live region.
+
+- **Reviewed by:** implementing agent, following `b2step7_r2_code` and `b2step7_r2_security`. Independent second security reviewer required before merge.
 
 ### UNSAFE-2026-0027 — task-loader frame byte-copy via `core::ptr::copy_nonoverlapping` in `task_loader::load_image`
 
@@ -839,6 +851,10 @@ Neither change touches the `copy_nonoverlapping` site itself; both correct contr
 **Amendment (2026-12-12, `53f4e0c`): Keep queue publication after context initialization.** A read-only capacity check returns QueueFull before touching the context. A possible host context initializer unwind cannot publish an uninitialized task. Context and queue are exclusive during registration. Malformed stack checks still precede these steps.
 
 - **Reviewed by:** implementing agent, following `b2step7_r1_code` and `b2step7_r1_security`. Independent second security reviewer required before merge.
+
+**Amendment (2026-12-12, `89fdd4b`): Reconcile both registration callers.** Ordinary boot and the benchmark call sites now describe release-mode stack validation before registration. The existing caller proofs of stack backing, alignment and lifetime are retained.
+
+- **Reviewed by:** implementing agent, following `b2step7_r2_code` and `b2step7_r2_security`. Independent second security reviewer required before merge.
 
 ### UNSAFE-2026-0033 — `tyrne-user` EL0 syscall `svc #0` shims
 
